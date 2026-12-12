@@ -1,14 +1,66 @@
 # Presentation workflows
 
-Run `docgen init slides --kind presentation` and edit the presentation and profile. Use
-`docgen validate slides` to resolve the inputs, `docgen check slides` to inspect possible text
-overflow and overlaps, then `docgen build slides`. `docgen-slides` selects just this format.
-Use `docgen schema presentation` to inspect the typed models.
+[Home](../../README.md) · [Русский](REFERENCE.ru.md)
+
+Run `docgen init ./slides --kind presentation`, edit `slides/presentation.json` and run
+`docgen build ./slides`. The starter writes `slides/presentation.pptx`. Run `docgen check ./slides`
+to flag possible overflow and overlaps. Long text does not split into extra slides.
+
+[Fonts and layout](#fonts-and-layout) · [Charts](#editable-charts-and-compositions) · [Linked slides](#linking-a-deck-to-a-document) · [PowerPoint templates](#using-an-existing-deck)
+
+## Choose a slide
+
+List slides in order in `slides`, either inline or in a separate JSON file. Use
+`docgen describe slide two_column` to see the fields for one type.
+Each item in a bulleted list makes one paragraph. Use `\n` inside an item for a line break.
+
+| Content | Slide types |
+|---|---|
+| Opening, agenda and closing | `title`, `contents`, `sources`, `thanks` |
+| Text and lists | `text`, `bullets`, `two_column`, `quote` |
+| [Tables, pictures and charts](../data/REFERENCE.md#resource-bindings) | `table`, `figure`, `chart`, `gallery`, `charts` |
+| [Key numbers and milestones](#metrics-timelines-and-comparison-grids) | `metrics`, `steps`, `timeline` |
+| [Custom layouts](#editable-charts-and-compositions) | `composition` |
+| [Document content](#linking-a-deck-to-a-document) | `linked`, `outline` |
+
+## Fonts and layout
+
+Edit `styles/presentation.json` or set `style_profile` directly in your presentation.
+The [default profile](../config/defaults/presentation.json) includes every text role
+and layout box. This example left-aligns slide titles and gives them the accent color.
+
+```json
+{
+  "kind": "presentation_style",
+  "font_name": "Verdana",
+  "accent_color": "#245B85",
+  "styles": {"title": {"color_role": "accent", "alignment": "left"}},
+  "layout": {"content": {"x": 0.08, "width": 0.84}}
+}
+```
+
+Set `color_role` to `text`, `title` or `accent` to follow the matching palette color.
+A fixed `color` like `"#324152"` takes priority. Set it to `null` to follow the palette again.
+Use `cover_title` for the first slide and `closing_title` for a closing slide.
+
+Positions and dimensions in `layout` are fractions of the slide width and height.
+Boxes must fit on the slide. Set `content_with_subtitle` for slides with a subtitle and
+`column_gap` for the space between columns. Table column widths scale to the box.
+Images are centered and keep their proportions.
+
+Text roles inherit the profile's font and palette unless overridden. Changing one setting
+keeps the other defaults for that role or box. Use `text_margin_inches` for padding in text
+boxes and cells, `bullet` for the list marker and `table_header_fill_color` and
+`table_cell_fill_color` for cell backgrounds. Slide dimensions are in inches (1–56)
+and font sizes are in points (1–4000).
 
 ## Editable charts and compositions
 
 This complete project creates a title slide and a chart with commentary. PowerPoint can
 edit the data in the embedded workbook. Labels and series names are stored as literal text.
+
+<details>
+<summary>Chart and commentary · complete presentation.json</summary>
 
 ```json
 {
@@ -36,6 +88,8 @@ edit the data in the embedded workbook. Labels and series names are stored as li
   ]
 }
 ```
+
+</details>
 
 Every slide accepts optional `notes` and a positive integer `duration_seconds`. Duration
 sets the automatic advance time during the slide show. Omit it for manual advancement.
@@ -73,6 +127,9 @@ Define additional named slots in a profile, in fractions of the entire slide.
 
 This deck has two editable charts, a summary with a plotted result and a timeline.
 Replace literal values with `{{metric:name}}` for a calculated measure or `{{name}}` for a variable.
+
+<details>
+<summary>Examples of six slide types · complete presentation.json</summary>
 
 ```json
 {
@@ -118,6 +175,8 @@ Replace literal values with `{{metric:name}}` for a calculated measure or `{{nam
 }
 ```
 
+</details>
+
 - `metrics` takes a finite number or display string in `value`, a `label` and optional `detail`.
 - `steps` numbers each `title` automatically. `timeline` requires a `label` such as a date on each
   item. Both support `detail`. The `step` component in a composition uses an explicit label.
@@ -130,20 +189,13 @@ Replace literal values with `{{metric:name}}` for a calculated measure or `{{nam
   to right. Defaults in `layout.presets` are `metrics_columns` (3), `steps_columns` (4 for both
   steps and timelines), `media_columns` (2 for charts and galleries). `gap_x`, `gap_y` and
   `caption_height` are fractions of the full slide width or height.
-- The new text roles are `metric_value`, `metric_label`, `metric_detail`, `step_label`, `step_title`,
+- The text roles are `metric_value`, `metric_label`, `metric_detail`, `step_label`, `step_title`,
   `step_detail`, `quote` and `attribution`. Override typography in `styles`. Set local boxes of
   the same names or `step_rule` in `layout.presets`, in fractions of the enclosing cell or slot.
   The root profile's `accent_color` controls step rules and the default color of metric values,
   step labels and attributions. Explicit role colors take precedence.
 
-Both HTML previews include a keyboard-accessible data panel under built-in charts. Expand
-the panel to inspect exact values and toggle the comparison bars. Each numeric column has
-its own scale including zero. The controls work offline without scripts. Native Office charts
-appear as rendered images in the preview.
-
-Table resources may declare `merges` with zero-based `row`, `column`, and a `row_span` or
-`column_span` greater than one. The header counts as row zero if present. Leave all covered
-cells except the top left empty. Merges are preserved in both PowerPoint and HTML.
+PowerPoint and HTML preserve [merged table cells](../document/REFERENCE.md#merged-cells-and-continuation-tables).
 
 ## Linking a deck to a document
 
@@ -233,10 +285,4 @@ estimates wrapped text height from available font metrics, spacing, padding and 
 Install the presentation fonts locally for best results. Substituted fonts, existing slides and
 master graphics require inspection in PowerPoint. HTML includes only generated slides.
 
-## Installed slide renderers
-
-An allowed `docgen.slides` extension receives the slide base class when its factory runs.
-Its `render(model, context)` callback must append exactly one slide to `context.factory.prs`.
-It can return that slide or `None`. The generator attaches notes and advance timing to the
-new slide. A renderer that creates zero or multiple slides fails the build before replacement.
-See the [local automation guide](../interfaces/AUTOMATION.md) for plugin configuration.
+For custom slide types, see the [component SDK](../interfaces/SDK.md).

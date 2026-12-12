@@ -1,8 +1,33 @@
 # Local automation
 
+[Home](../../README.md) · [Русский](AUTOMATION.ru.md)
+
+## Command line
+
+For help with one command, run `docgen build --help`. If the executable is missing from your PATH, use `python -m docgen`. For a single generator, run `python -m pip install '.[document]'` or `python -m pip install '.[presentation]'` from the repository root. The base install includes charts. The `all` extra includes both generators, LaTeX conversion (`math`) and the MCP server (`mcp`).
+
+For scripts, `validate`, `check`, `inspect`, `preview` and `build` accept `--json`. Exit codes are `0` for success, `1` for errors and `2` for invalid command syntax.
+
+## Separate packages
+
+For a deployment with only one generator, download the matching component wheels from [GitHub Releases](https://github.com/h33h/docgen/releases). Put all wheels for the same version in one folder. Use a fresh environment because the components share import paths with the full `docgen` package.
+
+```bash
+python -m pip install --find-links ./wheels ./wheels/docgen_slides-*.whl
+docgen-slides build ./report
+```
+
+`docgen-slides` can read a linked document without the Word generator. Use `docgen-doc` for DOCX or install both generators together. Each pulls in `docgen-core` and `docgen-charts`. For chart export alone, install the charts wheel and run `docgen-charts export ./report --format svg`.
+
 ## MCP
 
-Install the optional `mcp` extra and register the `docgen` executable with the client as a local stdio server. Point the server at a dedicated workspace directory containing only projects that the client should access. Launch the server with `docgen mcp --root ./projects`. No network listener, model or API key is required. The server allows relative paths within its root and rejects parent traversal and symlink escapes. Builds can write only configured outputs. Editing tools can replace referenced source files inside that project. The MCP tools expose no arbitrary `-o`, shell command or Python expression.
+Install the `mcp` extra. Create a folder containing only projects the client should access. Configure your client to run this command as a local stdio server.
+
+```bash
+docgen mcp --root ./projects
+```
+
+No network listener, model or API key is required. Use relative paths inside the workspace. The server rejects parent traversal and symlink escapes. Builds replace configured outputs. Editing tools can replace referenced project files. There is no arbitrary `-o`, shell command or Python expression.
 
 | Tool | Purpose |
 |---|---|

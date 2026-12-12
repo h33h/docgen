@@ -1,95 +1,95 @@
-# Диплом и презентация из одного проекта
+# Build a report and slides together
 
-Для полной установки выполните из корня репозитория `python -m pip install '.[all]'` в окружении Python 3.10 или новее. Если уже установили `.[dev]`, все компоненты доступны.
+[Home](../../README.md) · [Русский](REFERENCE.ru.md)
 
-```bash
-docgen init ./diploma --template vsu/diploma-work@1
-docgen ui ./diploma
-```
-
-Укажите новую или пустую папку. В меню откройте «Переменные», заполните данные автора и нажмите Ctrl+S. Через F4 отредактируйте структуру, главы, таблицы и слайды. F6 запускает проверку, F7 создаёт предварительный просмотр в HTML, F5 собирает оба файла Office. Через F8 выберите дополнительные форматы. Для [оконного режима](../interfaces/INTERACTIVE.md) выполните `docgen gui ./diploma`.
-
-Шаблон ВГУ основан на требованиях 2023 года. Он содержит учебный пример с условными данными и редактируемыми формами. Сверьте правила и бланки с требованиями своей кафедры. Для работы без университетских требований используйте `--template research`. Все доступные варианты показывает `docgen templates list`.
-
-| Вид работы | Значение `--template` |
-|---|---|
-| Дипломная работа | `vsu/diploma-work@1` |
-| Дипломный проект с листом А3 | `vsu/diploma-project@1` |
-| Курсовая работа | `vsu/coursework@1` |
-| Реферат | `vsu/essay@1` |
-| Магистерская диссертация | `vsu/master-thesis@1` |
-
-У каждого варианта собственные состав разделов, титульный лист и правила. Во всех проектах можно редактировать презентацию независимо от документа.
-
-## Что менять в созданной папке
-
-| Файл | Назначение |
-|---|---|
-| `project.json` | Цели сборки и дополнительные форматы `exports` |
-| `variables.json` | Тема, ФИО, кафедра, руководитель и год |
-| `document.json` | Данные, метаданные, профиль и путь для DOCX |
-| `structure.json` | Состав, порядок и роли разделов, нумерация, разрывы страниц |
-| `requirements.json` | Требования для проверки структуры, оформления и объёма |
-| `formatting-rules.json` | Общие проверки полей, кегля, подписей и заголовков, наследуемые через `extends` |
-| `styles/document.json` | Поля, шрифты, абзацы, подписи и колонтитулы |
-| `styles/bibliography.json` | Форматы записей и группы языков библиографии |
-| `content/cover.json` и `content/assignment.json` | Титульная страница и задание |
-| `content/abstract.json` | Реферат, статистика и ключевые слова |
-| `content/theory.md` и `content/results.json` | Пример главы в Markdown и главы с таблицей и рисунком |
-| `resources/references.json` | Источники для цитат и библиографии |
-| `resources/results.csv` | Числовые данные для таблицы, диаграммы и расчётов |
-| `resources/metrics.json` и `resources/objects.json` | Расчёты и описание визуальных материалов |
-| `presentation.json` | Источник данных презентации и её собственные проверки |
-| `content/slides.json` и `styles/presentation.json` | Последовательность слайдов и их оформление |
-
-В этом примере основной шрифт — Times New Roman 13 пт, минимальный размер в правилах — 12 пт. Титульный лист учитывается без видимого номера. Задание исключено из нумерации, реферат начинается со страницы 2. Для другой схемы измените `page.start` и `page.show_number` у разделов.
-
-## Как синхронизировать результаты
-
-1. Измените значение в столбце `after` файла `resources/results.csv`, сохранив заголовки столбцов.
-2. Запустите `docgen inspect ./diploma`. Сравните метрики `before`, `after` и `change` для двух целей.
-3. Выполните `docgen build ./diploma --html --report --charts`. В папке `output` появятся `diploma.docx`, `defense.pptx`, две страницы HTML, отчёт и папка с графиками.
-4. Сверьте таблицу и фразу с `{{metric:change|comma}}` в главе с диаграммой на четвёртом слайде. Модификатор `|comma` задаёт десятичную запятую только при выводе числа. Измените абзац с `"id": "summary"` в `content/conclusion.json`. Повторная сборка обновит и слайд «Выводы».
-
-Для автоматической пересборки используйте `docgen watch ./diploma --html`. Остановить наблюдение можно через Ctrl+C. Сохраните идентификаторы `aim`, `goals` и `summary` при замене текста или измените ссылки на них в слайдах. Презентация читает исходный JSON документа, поэтому её можно собрать до генерации DOCX.
-
-## Проверки и итоговая сборка
+After [installation](../../README.md#installation), choose a new or empty folder.
 
 ```bash
-docgen validate ./diploma
-docgen check ./diploma
-docgen check ./diploma --layout
-docgen build ./diploma --pdf --report
+docgen init ./report --template research
+docgen build ./report --html
 ```
 
-`validate` проверяет входные файлы и ссылки. `check` применяет дополнительные требования. Демонстрационный текст содержит один цитируемый источник, поэтому появится предупреждение о рекомендованных 50 источниках. В демонстрационном заключении одна страница при минимуме в две, поэтому `--layout` сообщит об ошибке и вернёт код 1. Замените примеры материалом своей работы. Черновики можно собирать и при замечаниях к содержанию.
+Open `report/output/` to find `report.docx`, `slides.pptx` and two HTML previews. Run `docgen watch ./report --html` to rebuild on save.
 
-Для `--pdf` и `--layout` нужен LibreOffice или Microsoft Office на macOS. Запустите `docgen doctor`, чтобы увидеть выбранное приложение для каждого формата. В режиме `auto` предпочтение получают Word и PowerPoint. Если приложения нет или macOS сообщает, что нет разрешения на автоматизацию, используется доступный LibreOffice. Для первого запроса доступа выполните `docgen build ./diploma --pdf --engine microsoft`. Для сборки без графического интерфейса используйте `--engine libreoffice`. Путь к исполняемому файлу можно задать в `DOCGEN_SOFFICE`.
+## Change the content
 
-При первом экспорте через Microsoft Office разрешите запускающему приложению управлять Word и PowerPoint. В диалоге `Grant File Access` подтвердите выделенную папку в `~/Library/Caches/docgen/`. Для Word это `word-pdf`, для PowerPoint — `powerpoint-pdf`. После экспорта временные PDF удаляются, пустые папки остаются для повторных сборок.
+| File in `report/` | What it controls |
+|---|---|
+| `variables.json` | Title and author in both files |
+| `structure.json` | Section order and numbering |
+| `content/intro.json`, `content/results.json`, `content/conclusion.json` | Text, lists and placement of tables and figures |
+| `content/slides.json` | Slide order and links to the document |
+| `resources/results.csv` | Values in the table, chart and calculations |
+| `resources/metrics.json`, `resources/objects.json` | Calculations, labels and chart types |
+| `document.json`, `presentation.json` | Profiles, checks and output paths |
 
-Используйте один и тот же движок и шрифты при сборке и проверке. Например, задайте `export DOCGEN_PDF_ENGINE=libreoffice` в терминале. Проверьте название движка и число страниц в HTML-отчёте. Проверка страниц опирается на заголовки в PDF. Если границы разделов не удалось определить, проверьте их вручную. После правок в Word обновите поля и оглавление.
+Change a value in the `after` column of `resources/results.csv`. Rebuild and compare the table with the chart on slide four. Edit the paragraph with `"id": "summary"` in `content/conclusion.json` to update the last slide.
 
-Ограничение `pages` считает страницы в полном документе. Для `text_pages` генератор создаёт ещё одну временную версию без рисунков и таблиц и обрабатывает её тем же движком. В профиле дипломной работы из этого подсчёта также исключены задание, библиография, приложения и графические материалы. Предупреждение о рекомендуемом объёме 50–60 страниц появится, пока вы не заполните главы.
+Slides read the document JSON directly. If you rename `aim`, `goals` or `summary`, update their references in `content/slides.json`. Run `docgen validate ./report` to check the links.
 
-В `section_rules` задаются роли обязательных блоков, уникальность раздела, параметры нумерации и начало с новой страницы. Правила `headings` проверяют иерархию и написание заголовков. `mentions_before` требует ссылки на объект до его вставки. Используйте `docgen inspect ./diploma --json`, чтобы увидеть исходные файлы свойств оформления в `style_sources` и единицы вычисленных величин в `metric_units`.
+## Customize the output
 
-## Как адаптировать шаблон для другой работы
+Edit `report/styles/` to change [document styles](../document/REFERENCE.md#page-and-text-styles), [slide layouts](../presentation/REFERENCE.md#fonts-and-layout) and [chart colors](../data/REFERENCE.md#chart-appearance).
 
-Сохраните настроенный проект в отдельной папке и выполните `docgen init ./new-work --from ./diploma`. Команда проверяет проект и копирует всю папку, включая результаты предыдущих сборок. Для чистого шаблона заранее исключите из копируемой папки лишние материалы. Измените состав разделов в `structure.json`. Например, для перечня сокращений создайте `content/abbreviations.md` и добавьте в `sections` перед введением следующий объект.
+A style profile can contain just its `kind` and the properties you want to change. To restyle first-level headings, replace `styles/document.json` with this profile.
 
 ```json
 {
-  "type": "content",
-  "role": "abbreviations",
-  "title": "Сокращения",
-  "content_file": "content/abbreviations.md",
-  "page_break_before": true
+  "kind": "document_style",
+  "styles": {"heading_1": {"font_name": "Verdana", "color": "#245B85"}}
 }
 ```
 
-В `requirements.json` перечень уже учтён в `order`. Чтобы сделать раздел обязательным, добавьте `abbreviations` в `required_sections`. Для смены внешнего вида достаточно отредактировать соответствующий профиль в `styles`. Для подключения собственного бланка Word или презентации используйте `base_template` по правилам конкретного формата.
+To reuse a base style, rename `styles/presentation.json` to `styles/base.json`. Create a new `styles/presentation.json` with the overrides below. The `extends` path starts at the folder containing the main presentation configuration, here `report/`.
 
-Если нужен один результат, выполните `docgen-doc build ./diploma` или `docgen-slides build ./diploma`. Команда `docgen-charts export ./diploma --format svg` сохранит графики отдельно. Формат входных данных можно посмотреть через `docgen schema document`, `docgen describe block formula` или `docgen describe slide composition`.
+```json
+{
+  "kind": "presentation_style",
+  "extends": "styles/base.json",
+  "accent_color": "#245B85",
+  "styles": {"title": {"color_role": "accent", "alignment": "left"}}
+}
+```
 
-Подробнее о [блоках документа](../document/REFERENCE.md), [компоновке слайдов](../presentation/REFERENCE.md), [данных и расчётах](../data/REFERENCE.md), [собственных компонентах](../interfaces/SDK.md) и [локальном MCP](../interfaces/AUTOMATION.md).
+Run `docgen inspect ./report --json` to see where each setting came from in `style_sources`. In the [editor](../interfaces/INTERACTIVE.md), choose the format and open **Оформление**. Use Ctrl+S to save, F6 to check and F5 to build.
+
+## Reuse a template
+
+Copy just the style files to reuse a design. To reuse the whole project, run `docgen init ./new-report --from ./report`. This copies all files, including previous builds. Choose a destination outside the starter. Symlinks and special files are rejected.
+
+Run `docgen templates list` for available starters. To start from an existing Office file, set `base_template` in [Word](../document/REFERENCE.md#existing-word-templates) or [PowerPoint](../presentation/REFERENCE.md#using-an-existing-deck).
+
+## Build and check
+
+| Task | Command |
+|---|---|
+| Check JSON, input files and references | `docgen validate ./report` |
+| Also check editorial rules and slide overflow | `docgen check ./report` |
+| Build only the slides | `docgen build ./report --only presentation` |
+| Save the document elsewhere | `docgen build ./report --only document -o ./result.docx` |
+| Add HTML previews, a validation report and PNG charts | `docgen build ./report --html --report --charts` |
+| See accepted fields | `docgen schema document` or `docgen describe slide composition` |
+
+Add `"exports": ["html", "report"]` in `project.json` to generate those files on every build. Inputs and configured outputs must stay inside the target configuration directory. For one output, `-o` can point elsewhere.
+
+Use `template` to inherit a project configuration and `extends` to inherit a style profile or a `rules` file. Objects merge recursively and arrays are replaced. You can build drafts with editorial issues. Invalid JSON and broken references stop the build.
+
+**`docgen check ./report --fix` rewrites source JSON** to normalize spacing in paragraphs and lists. Add `--typography` for Russian quotation marks, dashes and number formatting. Review the changes before keeping them.
+
+## PDF
+
+Install LibreOffice or use Microsoft Office on macOS. Run `docgen doctor` to see which application docgen will use for each format without opening either one.
+
+```bash
+docgen doctor
+docgen build ./report --pdf --report
+docgen check ./report --layout
+```
+
+`--layout` checks page limits, headings, table continuations and missing slide text. For `text_pages`, docgen builds a temporary copy without figures, tables or sections listed in `exclude_roles`. Use the same engine and fonts for export and layout checks.
+
+- `--engine auto` prefers Word and PowerPoint on macOS, independently for each format. It tries LibreOffice if the relevant app is missing or macOS reports that automation access is unavailable.
+- `--engine libreoffice` runs in the background. Set `DOCGEN_SOFFICE` if the executable is outside the standard locations.
+- For `--engine microsoft`, sign in to Office on macOS and allow the launcher to control Word and PowerPoint under **Privacy & Security → Automation**. In **Grant File Access**, approve the offered `word-pdf` or `powerpoint-pdf` folder under `~/Library/Caches/docgen/`. Keep the folders to reuse the grants.
+
+`--engine` overrides `DOCGEN_PDF_ENGINE`. With neither set, `DOCGEN_SOFFICE` selects LibreOffice, otherwise the default is `auto`. If conversion fails, previous outputs are preserved. Choose another engine explicitly to retry.

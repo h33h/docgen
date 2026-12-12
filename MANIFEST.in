@@ -2,3 +2,4 @@ include tools/build_packages.py
 include CHANGELOG.md
 include AGENTS.md
 include tests/conftest.py
+include README.ru.md

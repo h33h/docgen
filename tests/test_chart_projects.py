@@ -256,11 +256,18 @@ def test_long_flows_keep_arrowheads_and_decision_nodes_inside_visible_bounds(tmp
         assert axes.viewLim.contains(bounds.x1, bounds.y1)
 
 
-def test_reference_runs_from_cli_and_does_not_import_office_backends(tmp_path):
+@pytest.mark.parametrize(
+    ("guide", "title"),
+    [
+        ("REFERENCE.md", "Mean change -37.8%"),
+        ("REFERENCE.ru.md", "Изменение среднего времени -37,8%"),
+    ],
+)
+def test_reference_runs_from_cli_and_does_not_import_office_backends(tmp_path, guide, title):
     import subprocess
     import sys
 
-    text = Path("docgen/data/REFERENCE.md").read_text(encoding="utf-8")
+    text = Path(f"docgen/data/{guide}").read_text(encoding="utf-8")
     config = json.loads(text.split("```json")[1].split("```")[0])
     write(tmp_path / "charts.json", config)
     result = subprocess.run(
@@ -283,7 +290,7 @@ raise SystemExit(main(['charts', 'export', sys.argv[1], '--format', 'svg']))
     assert result.returncode == 0, result.stderr
     chart = tmp_path / "output/charts/chart-001.svg"
     assert str(chart) in result.stdout
-    assert "Mean change -37.8%" in chart.read_text(encoding="utf-8")
+    assert title in chart.read_text(encoding="utf-8")
 
 
 def test_standalone_chart_uses_resolved_output_and_numeric_metric_values(tmp_path):

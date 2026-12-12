@@ -1,115 +1,44 @@
-# Управление проектами
+# Terminal and desktop editors
 
-Терминальный и оконный интерфейсы работают с теми же конфигурациями, что и команды
-`build`, `validate`, `check` и `preview`. Все операции выполняются локально.
+[Home](../../README.md) · [Русский](INTERACTIVE.ru.md)
 
-```bash
-docgen ui
-docgen ui ./project
-docgen gui ./project/project.json
-docgen-doc ui ./document.json
-docgen-slides gui ./project
-```
+Run `docgen ui ./report` in a terminal or `docgen gui ./report` for a desktop window. The desktop editor requires Python with Tk. In an interactive terminal, `docgen` alone opens the menu. With redirected input or output it prints help.
 
-В интерактивном терминале команда `docgen` без аргументов открывает меню. При
-перенаправлении ввода или вывода она печатает справку. Для оконного интерфейса
-`gui` требуется Python с Tk и графический рабочий стол.
+## Open a project
 
-## Начало работы
+1. Choose **Создать** to create a project in a new or empty folder. Choose **Открыть** for an existing folder or JSON file. For a [report and slides](../project/REFERENCE.md), open the folder containing `project.json` so edits are checked against both files.
+2. Select **Документ** for Word, **Презентация** for PowerPoint or **Оба формата** for both. The standalone tools `docgen-doc` and `docgen-slides` show only their own format.
+3. Edit **Переменные** for variables and **Оформление** for styles. Open **Структура** to edit content. With both formats selected, these editors open the document.
+4. Choose **Проверить** to check the project. Build with **Собрать**. The log shows where the files were saved. Building again replaces previous outputs.
 
-1. Выберите «Создать» и шаблон. Для документа или презентации отдельно есть
-   минимальные проекты. Шаблоны отчёта и академических работ ВГУ создают сразу
-   два связанных проекта с общими данными. Укажите новую или пустую папку.
-2. Для существующего проекта выберите «Открыть» и укажите папку или путь к
-   JSON. В папке с двумя независимыми конфигурациями укажите конкретный файл
-   или добавьте манифест `project.json`.
-3. Укажите формат в списке сверху или выберите раздел в дереве. Пункт
-   «Оба формата» действует на все результаты манифеста. В `docgen-doc` и
-   `docgen-slides` доступен только соответствующий формат.
-4. Заполните «Переменные» и проверьте «Оформление». В «Структуре» (F4)
-   отредактируйте главы, слайды, таблицы и диаграммы. Команды заново
-   загружают выбранные конфигурации с диска.
-5. Нажмите «Проверить», затем «Просмотр» или «Собрать». Пути к результатам
-   выводятся в журнале. Повторная сборка заменяет существующие выходные файлы.
+## Terminal shortcuts
 
-## Команды
-
-| Клавиша в терминале | Действие |
+| Key | Action |
 |---|---|
-| F2 | Открыть папку или JSON |
-| F3 | Создать проект из шаблона |
-| F4 | Открыть редактор структуры выбранного формата |
-| F5 | Собрать DOCX, PPTX или оба файла |
-| F6 | Проверить содержимое и правила выбранных конфигураций |
-| F7 | Записать отдельные HTML-страницы для предварительного просмотра |
-| F8 | Собрать файлы Office и отмеченные дополнительные результаты |
-| Ctrl+S | Сохранить переменные или профиль после проверки проекта |
-| Esc | Закрыть диалог без записи |
-| Ctrl+Q | Выйти из терминального интерфейса |
+| F2 / F3 | Open a project / create a project |
+| F4 | Edit sections, blocks, slides and resources |
+| F5 | Build the selected formats |
+| F6 | Check content and rules |
+| F7 | Write an HTML preview |
+| F8 | Choose additional exports for this build |
+| Ctrl+S | Check and save edits |
+| Esc | Cancel a dialog |
+| Ctrl+Q | Quit |
 
-«Валидация» проверяет конфигурацию и входные файлы. «Проверить» дополнительно
-показывает ошибки правил и предупреждения. Для проверки реальной разбивки страниц
-доступна команда `docgen check ./project --layout`. Чтобы использовать тот же
-движок, что при экспорте, укажите, например, `--engine libreoffice`.
+**Валидация** checks configuration and inputs. **Проверить** also evaluates project rules. For page layout, run `docgen check ./report --layout`.
 
-В «Экспорте» можно добавить графики PNG, HTML, отчёт о проверке и PDF.
-Для PDF выберите LibreOffice, Microsoft Office на macOS или автоматический выбор.
-Настройка действует на одну сборку. «По умолчанию» учитывает `DOCGEN_PDF_ENGINE`
-и путь `DOCGEN_SOFFICE`, заданные при запуске. Команда `docgen doctor` покажет,
-какие приложения доступны для документа и презентации.
-Если в `project.json` указан список `exports`, обычная сборка также создаёт эти файлы.
-Флажки в «Экспорте» позволяют добавить к ним другие форматы для текущей сборки.
-В оконном интерфейсе кнопка «Открыть HTML» показывает созданные страницы
-в системном браузере.
+Use **Экспорт** to add PNG charts, HTML, a validation report or [PDF](../project/REFERENCE.md#pdf). The selected PDF engine applies to this build. **По умолчанию** uses the environment settings. Formats in `project.json` under `exports` are always included. In the desktop app, **Открыть HTML** opens the generated previews in your browser.
 
-## Структура и содержимое
+## Change the content
 
-Для редактирования откройте проект целиком, чтобы проверка учитывала связанные
-слайды. Выберите «Документ» или «Презентация» и нажмите F4. В режиме «Оба
-формата» открывается документ. Путь под верхней панелью показывает, какой
-исходный файл будет изменён. Унаследованный список меняется в том файле,
-который его задаёт. Для других проектов, использующих этот файл, выполните
-проверку отдельно.
+- Select a section or slide and use **Внутрь** in the terminal or **Открыть содержимое** on the desktop to reach its blocks or components. In the terminal, press Enter to select a row. A Markdown chapter opens as a single text item.
+- Pick a type and choose **+ Новый**. Saving appends the item. Arrows reorder items immediately. Deletion requires confirmation.
+- To insert an image, add a resource under **Графики и изображения** first. Then add a figure block with its `ref` set to the resource ID. Follow the same order for tables. Edit shared resources in the document that owns them.
+- In the desktop editor, edit fields individually or enable **Исходный JSON** to see all properties. Enter arrays and nested values as JSON. F7 inside this editor previews unsaved values. Check the final layout in Office or PDF.
+- Drag a row to reorder it. In **Компоненты**, drag a component between slots on the preview. Two occupied slots swap their contents. A successful drop saves immediately.
 
-В первом списке выберите разделы, блоки главы, слайды, компоненты композиции,
-графики, таблицы или источники. Кнопка «Внутрь» в терминале и «Открыть
-содержимое» в окне переходят к блокам раздела или компонентам слайда.
-В терминале для выбора строки нажмите Enter. Внешняя глава Markdown
-открывается целиком. Ссылки и переменные сохраняются в исходном виде.
+## Save changes
 
-Выберите тип заготовки, нажмите «+ Новый» и отредактируйте параметры. При
-сохранении новый элемент добавляется в конец. Стрелки сразу меняют порядок
-внутри списка. Для удаления нужно подтвердить действие. Чтобы вставить
-рисунок, сначала добавьте ресурс в «Графики и изображения», затем в нужной
-главе создайте блок «Рисунок» и задайте его `ref`. Аналогично подключаются
-таблицы. Ресурсы связанной презентации редактируйте в документе, который
-ими владеет.
+Ctrl+S validates the open project before writing. Esc discards unsaved input, then closes the editor on a second press. If the file changed on disk, reopen the editor. A failed check leaves the source intact.
 
-В оконном редакторе можно менять поля по отдельности. Массивы и вложенные
-параметры вводятся в формате JSON. Флажок «Исходный JSON» открывает весь
-объект, включая возможность добавлять и удалять параметры. F7 внутри
-редактора обновляет эскиз с учётом несохранённых значений. Он показывает
-содержимое и относительные позиции, точную вёрстку проверьте в Office или PDF.
-Для изменения порядка перетащите строку на другое место в списке. В разделе
-«Компоненты» можно перетащить компонент между областями на эскизе слайда.
-Если обе области заняты, содержимое поменяется местами. Успешное
-перетаскивание сразу сохраняется.
-
-Ctrl+S сохраняет правки после проверки. Esc отменяет несохранённый ввод,
-повторное нажатие закрывает редактор. При ошибке исходные файлы остаются
-прежними. Например, удаление абзаца, используемого слайдом, блокируется
-при редактировании всего проекта. После внешней правки откройте редактор
-заново, чтобы получить свежие значения.
-
-## Редактор JSON
-
-В режиме «Оба формата» редактор открывает настройки документа. Для параметров
-презентации выберите её отдельно. Внешние переменные и профиль сохраняются в
-подключённом JSON. Встроенные поля сохраняются в конфигурации выбранного формата.
-Если презентация наследует переменные документа, её собственный объект
-`variables` задаёт локальные переопределения. Для общей правки выберите документ.
-
-Перед записью редактор проверяет предложенный JSON в памяти и загружает весь
-открытый проект с новыми значениями. Если значение неверно или файл изменился
-на диске, редактор отменяет запись. При изменении файла другим редактором
-заново откройте диалог, чтобы получить свежую версию.
+The path above the editor identifies the file that will change. External files and inherited lists are edited where they are defined. Check other projects sharing those files separately. Variables and references stay in their original form. Edit shared variables in the document or override them locally using the presentation’s `variables`.
