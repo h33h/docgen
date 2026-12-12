@@ -30,6 +30,12 @@ COMMANDS = {
     "docgen-doc": "docgen-doc",
     "docgen-slides": "docgen-slides",
 }
+DESCRIPTIONS = {
+    "docgen-core": "Load and validate docgen projects and run the shared CLI and interactive editors.",
+    "docgen-charts": "Render charts from docgen projects and export PNG and SVG files.",
+    "docgen-doc": "Generate editable DOCX documents from validated docgen projects.",
+    "docgen-slides": "Generate editable PPTX presentations from standalone or linked docgen projects.",
+}
 
 
 def partition(source: Path) -> dict[str, list[str]]:
@@ -54,6 +60,12 @@ def metadata(project, name):
         engine = "document" if name == "docgen-doc" else "presentation"
         dependencies = [f"docgen-charts=={version}", *extra[engine]]
     command = COMMANDS[name]
+    readme = (
+        f"# {name}\n\n{DESCRIPTIONS[name]}\n\n"
+        f"Install the matching component wheels from [GitHub Releases]({project['urls']['Releases']}) "
+        f"in an environment separate from the full docgen package. Run `{command} --help` to get started."
+    )
+    urls = "\n".join(f"{key} = {json.dumps(value)}" for key, value in project["urls"].items())
     return f"""
 [build-system]
 requires = ["setuptools>=68"]
@@ -62,8 +74,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "{name}"
 version = "{version}"
+description = {json.dumps(DESCRIPTIONS[name])}
+readme = {{text = {json.dumps(readme)}, content-type = "text/markdown"}}
 requires-python = "{project["requires-python"]}"
 dependencies = {json.dumps(dependencies)}
+
+[project.urls]
+{urls}
 
 [project.optional-dependencies]
 math = {json.dumps(extra["math"])}

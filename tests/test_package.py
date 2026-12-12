@@ -1,9 +1,21 @@
 from pathlib import Path
 
 from docgen import __version__
-from tools.build_packages import tomllib
+from tools.build_packages import COMMANDS, metadata, tomllib
 
 
 def test_package_exposes_version():
     project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert __version__ == project["version"] == "1.0.0rc1"
+
+
+def test_component_metadata_identifies_each_wheel_and_its_release():
+    project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
+    for package, script in COMMANDS.items():
+        component = tomllib.loads(metadata(project, package))["project"]
+        assert component["version"] == project["version"]
+        assert component["scripts"] == {script: project["scripts"][script]}
+        assert component["description"]
+        assert package in component["readme"]["text"]
+        assert component["readme"]["content-type"] == "text/markdown"
+        assert component["urls"] == project["urls"]

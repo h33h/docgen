@@ -1,0 +1,3 @@
+include tools/build_packages.py
+include CHANGELOG.md
+include AGENTS.md

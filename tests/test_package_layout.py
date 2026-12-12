@@ -1,6 +1,31 @@
 from pathlib import Path
 
 
+def test_source_archive_contains_component_builder_and_templates(tmp_path):
+    import shutil
+    import subprocess
+    import sys
+    import tarfile
+
+    for name in ("pyproject.toml", "README.md", "MANIFEST.in", "CHANGELOG.md", "AGENTS.md"):
+        shutil.copyfile(name, tmp_path / name)
+    for name in ("docgen", "tools", "tests"):
+        shutil.copytree(name, tmp_path / name, ignore=shutil.ignore_patterns("__pycache__"))
+    subprocess.run(
+        [sys.executable, "-c", "from setuptools.build_meta import build_sdist; build_sdist('dist')"],
+        cwd=tmp_path,
+        check=True,
+    )
+    with tarfile.open(next((tmp_path / "dist").glob("*.tar.gz"))) as archive:
+        files = {item.name.partition("/")[2] for item in archive if item.isfile()}
+    assert "tools/build_packages.py" in files
+    assert {"AGENTS.md", "README.md", "CHANGELOG.md"} <= files
+    assert "tests/test_package.py" in files
+    assert "docgen/pdf/microsoft.py" in files
+    assert "docgen/project/templates/catalog.json" in files
+    assert "docgen/project/templates/vsu/content/theory.md" in files
+
+
 def test_linked_deck_can_build_without_docx_package_files(tmp_path):
     import shutil
     import subprocess

@@ -25,7 +25,11 @@ presentation = ["python-pptx>=1.0", "XlsxWriter>=3.2.9"]
 math = ["latex2mathml>=3.81,<4", "mathml2omml==0.0.2"]
 mcp = ["mcp>=2.3,<3"]
 all = ["docgen[document,presentation,math,mcp]"]
-dev = ["docgen[all]", "pytest>=8.0", "tomli>=2.0; python_version < '3.11'"]
+dev = ["docgen[all]", "pytest>=8.0", "setuptools>=68", "tomli>=2.0; python_version < '3.11'"]
+
+[project.urls]
+Repository = "https://github.com/h33h/docgen"
+Releases = "https://github.com/h33h/docgen/releases"
 
 [project.scripts]
 docgen = "docgen.cli:entrypoint"

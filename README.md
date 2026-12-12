@@ -15,7 +15,14 @@ Generate structured DOCX documents and PPTX presentations from validated JSON co
 
 ## Installation
 
-Python 3.10 or newer is required.
+Use Python 3.10 or newer in a fresh virtual environment. Download the main wheel from [the first release candidate](https://github.com/h33h/docgen/releases/tag/v1.0.0-rc.1) and run the following command from the download directory. The package named `docgen` on PyPI belongs to a different project.
+
+```bash
+python -m pip install "./docgen-1.0.0rc1-py3-none-any.whl[all]"
+docgen --version
+```
+
+See the [changelog](CHANGELOG.md) for migration notes. To install from a checkout or extracted source archive, run this in the project root.
 
 ```bash
 python -m pip install '.[all]'
