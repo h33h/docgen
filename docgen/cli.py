@@ -1,112 +1,285 @@
-"""Command-line interface for docgen."""
+"""Noninteractive and standalone entry points for the local publishing tools."""
 
 from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from . import __version__
-from .config.common import ProjectKind
-from .config.document import DocumentConfig
-from .config.loader import ConfigLoadError, load_project
-from .config.presentation import PresentationConfig
-from .document import DocumentGenerator
-from .presentation import PresentationGenerator
+from .pdf import ENGINES
+
+KINDS = ("document", "presentation")
 
 
-DOCUMENT_TEMPLATE = {
-    "kind": "document",
-    "metadata": {"title": "New document"},
-    "sections": [
-        {
-            "type": "content",
-            "content": [{"type": "paragraph", "text": "Start writing here."}],
-        }
-    ],
-}
+def __getattr__(name):
+    import docgen
 
-PRESENTATION_TEMPLATE = {
-    "kind": "presentation",
-    "title": "New presentation",
-    "slides": [
-        {"type": "title"},
-        {"type": "text", "title": "Overview", "text": "Start writing here."},
-    ],
-}
+    if name in {"DocumentGenerator", "PresentationGenerator"}:
+        return getattr(docgen, name)
+    raise AttributeError(name)
 
 
-def init_project(target: Path, kind: ProjectKind = ProjectKind.DOCUMENT) -> Path:
-    if target.exists() and any(target.iterdir()):
-        raise ValueError(f"target directory is not empty: {target}")
-    target.mkdir(parents=True, exist_ok=True)
-    (target / "assets").mkdir(exist_ok=True)
-
-    if kind == ProjectKind.PRESENTATION:
-        filename = "presentation.json"
-        template = PRESENTATION_TEMPLATE
-    else:
-        filename = "document.json"
-        template = DOCUMENT_TEMPLATE
-        (target / "content").mkdir(exist_ok=True)
-
-    source = target / filename
-    source.write_text(
-        json.dumps(template, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    load_project(source)
-    return source
-
-
-def create_parser() -> argparse.ArgumentParser:
+def create_parser(tool=None) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="docgen",
-        description="Generate DOCX documents and PPTX presentations from JSON.",
+        prog={"document": "docgen-doc", "presentation": "docgen-slides"}.get(tool, "docgen"),
+        description="Build documents and presentations from validated local sources.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    subparsers = parser.add_subparsers(dest="command")
-
-    init_parser = subparsers.add_parser("init", help="create a minimal project")
-    init_parser.add_argument("path", type=Path)
-    init_parser.add_argument(
-        "--kind",
-        choices=[kind.value for kind in ProjectKind],
-        default=ProjectKind.DOCUMENT.value,
+    commands = parser.add_subparsers(dest="command")
+    doctor = commands.add_parser("doctor", help="show installed PDF engines and selection per format")
+    doctor.add_argument("--json", action="store_true")
+    engines = commands.add_parser("engines", help="list PDF engines")
+    engines.add_argument("action", choices=["list"])
+    engines.add_argument("--json", action="store_true")
+    init = commands.add_parser("init", help="create an editable project")
+    init.add_argument("path", type=Path)
+    init.add_argument("--kind", choices=[tool] if tool else [*KINDS, "project"], default=tool or "document")
+    starter = init.add_mutually_exclusive_group()
+    starter.add_argument("--template")
+    starter.add_argument(
+        "--from", dest="from_path", type=Path, help="copy an editable local project directory"
     )
-    build_parser = subparsers.add_parser("build", help="build a DOCX or PPTX project")
-    build_parser.add_argument("config", type=Path)
-    build_parser.add_argument("-o", "--output", type=Path)
+    templates = commands.add_parser("templates", help="show the catalog of editable projects")
+    templates.add_argument("action", choices=["list"], default="list", nargs="?")
+    schema_parser = commands.add_parser("schema", help="print a JSON Schema generated from the models")
+    schema_parser.add_argument("kind", choices=[*KINDS, "project", "chart", "charts"])
+    describe = commands.add_parser("describe", help="print schema for one renderer")
+    describe.add_argument("category", choices=("block", "section", "slide", "chart"))
+    describe.add_argument("name")
+    charts = commands.add_parser("charts", help="list or export charts")
+    actions = charts.add_subparsers(dest="action", required=True)
+    actions.add_parser("list")
+    export = actions.add_parser("export")
+    export.add_argument("config", type=Path, nargs="?", default=Path("."))
+    export.add_argument("--format", choices=["png", "svg"], default="png")
+    export.add_argument("-o", "--output", type=Path)
+    if not tool:
+        server = commands.add_parser("mcp", help="serve local MCP tools over stdio")
+        server.add_argument("--root", type=Path, default=Path("."))
+        plugins = commands.add_parser("plugins", help="show explicitly enabled extensions")
+        plugins.add_argument("action", choices=["list"])
+    for name in ("ui", "gui"):
+        interface = commands.add_parser(name, help="open the project manager")
+        interface.add_argument("config", type=Path, nargs="?", default=Path("."))
+    for command, help_text in (
+        ("inspect", "show resolved configuration, metrics and dependencies"),
+        ("watch", "rebuild targets as their inputs change"),
+        ("preview", "write self-contained HTML without generating Office files"),
+        ("build", "build one or both targets"),
+        ("check", "inspect content and evaluate requirement profiles"),
+        ("validate", "validate configuration and all inputs without writing files"),
+    ):
+        sub = commands.add_parser(command, help=help_text)
+        sub.add_argument("config", type=Path, nargs="?", default=Path("."))
+        if command != "watch":
+            sub.add_argument("--json", action="store_true", help="write machine-readable diagnostics")
+        group = sub.add_mutually_exclusive_group()
+        group.add_argument("--only", choices=[tool] if tool else KINDS, default=tool)
+        if not tool:
+            group.add_argument("--all", action="store_true", help="select the entire manifest (default)")
+        if command in {"check", "watch", "build"}:
+            sub.add_argument("--engine", choices=ENGINES, help="PDF engine for export or layout checks")
+        if command == "check":
+            sub.add_argument("--layout", action="store_true", help="inspect rendered PDF pages")
+            sub.add_argument(
+                "--typography", action="store_true", help="include Russian quotes, dashes and unit spacing"
+            )
+            sub.add_argument("--fix", action="store_true", help="normalize spacing in JSON prose")
+        if command == "watch":
+            sub.add_argument("--html", action="store_true")
+            sub.add_argument("--pdf", action="store_true")
+        if command == "build":
+            sub.add_argument("-o", "--output", type=Path)
+            for extra in ("pdf", "report", "charts", "html"):
+                sub.add_argument("--" + extra, action="store_true", help=f"also export {extra}")
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = create_parser()
+def _print(data):
+    print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
+
+
+def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
+    parser = create_parser(tool)
     args = parser.parse_args(argv)
-    if args.command is None:
-        parser.print_help()
-        return 0
     try:
-        if args.command == "init":
-            result = init_project(args.path, ProjectKind(args.kind))
-            print(result)
-            return 0
-        if args.command == "build":
-            loaded = load_project(args.config)
-            if isinstance(loaded.config, DocumentConfig):
-                result = DocumentGenerator(loaded).generate(args.output)
-            elif isinstance(loaded.config, PresentationConfig):
-                result = PresentationGenerator(loaded).generate(args.output)
+        if args.command in {"doctor", "engines"}:
+            from .pdf import doctor
+
+            info = doctor()
+            if args.json:
+                _print(info)
             else:
-                raise ConfigLoadError(f"unsupported project kind: {loaded.config.kind}")
-            print(result)
+                for ext, status in info.items():
+                    print(f"{ext.upper()} → {status['selected'] or 'no PDF engine'}")
+                    for name in ENGINES[1:]:
+                        print(f"  {name}: {status[name] or 'not found'}")
+                    if status["automation"]:
+                        print(f"  macOS Automation: {status['automation']}")
+                print("Detection does not open files. Use --engine microsoft to request macOS Automation access.")
             return 0
-        raise ValueError(f"unsupported command: {args.command}")
-    except (ConfigLoadError, OSError, RuntimeError, ValueError) as error:
-        print(f"docgen: error: {error}", file=sys.stderr)
+
+        if args.command == "plugins":
+            # Loading the project models also initializes component factories.
+            from .plugins import describe
+
+            _print(describe())
+            return 0
+
+        from .application import build, load_targets
+        from .config.schema import schema
+        from .project.starters import TEMPLATES, init_project
+
+        if args.command is None and not (sys.stdin.isatty() and sys.stdout.isatty()):
+            parser.print_help()
+        elif args.command in (None, "ui", "gui"):
+            if args.command == "gui":
+                from .interfaces.desktop import run
+            else:
+                from .interfaces.interactive import run
+            return run(getattr(args, "config", Path(".")), tool)
+        elif args.command == "watch":
+            from .watch import watch
+
+            return watch(args.config, args.only, html=args.html, pdf=args.pdf, engine=args.engine)
+        elif args.command == "init":
+            if args.from_path:
+                from .project.starters import copy_project
+
+                print(copy_project(args.from_path, args.path))
+            else:
+                print(init_project(args.path, args.kind, args.template))
+        elif args.command == "charts":
+            if args.action == "list":
+                from .diagrams import DiagramRegistry
+
+                print(*DiagramRegistry.types(), sep="\n")
+            else:
+                from .charts import export_charts
+
+                print(*export_charts(args.config, args.output, args.format), sep="\n")
+        elif args.command == "mcp":
+            from .interfaces.automation import create_server
+
+            create_server(args.root).run(transport="stdio")
+        elif args.command == "templates":
+            from .plugins import templates
+
+            for key, name in (TEMPLATES | templates()).items():
+                print(f"{key:22} {name}")
+        elif args.command == "describe":
+            from .config.schema import describe
+
+            _print(describe(args.category, args.name))
+        elif args.command == "inspect":
+            projects = load_targets(args.config, args.only)
+            result = {
+                p.config.kind: {
+                    "config": p.config.model_dump(mode="json", by_alias=True),
+                    "metrics": p.metrics,
+                    "metric_units": p.metric_units,
+                    "style_sources": p.style_sources,
+                    "inputs": sorted(str(path.relative_to(p.root)) for path in p.dependencies),
+                }
+                for p in projects
+            }
+            if args.json:
+                _print(result)
+            else:
+                for kind, info in result.items():
+                    print(f"{kind} → {info['config']['output']}")
+                    print("Inputs", *info["inputs"], sep="\n  ")
+                    for key, value in info["metrics"].items():
+                        unit = info["metric_units"].get(key, "")
+                        print(f"  {key} = {value} {unit}".rstrip())
+        elif args.command == "schema":
+            _print(schema(args.kind))
+        elif args.command in ("build", "preview"):
+            if args.command == "preview":
+                from .export import preview
+
+                results = [preview(p) for p in load_targets(args.config, args.only)]
+            else:
+                results = build(
+                    args.config,
+                    args.only,
+                    args.output,
+                    pdf=args.pdf,
+                    engine=args.engine,
+                    html=args.html,
+                    charts=args.charts,
+                    report=args.report,
+                )
+            if args.json:
+                _print({"outputs": results, "errors": []})
+            else:
+                print(*results, sep="\n")
+        elif args.command == "check":
+            from .checks import check
+            from .checks.spacing import fix_spacing
+
+            projects = load_targets(args.config, args.only)
+            fixed = fix_spacing(projects, args.typography) if args.fix else []
+            if fixed:
+                projects = load_targets(args.config, args.only)
+            issues = [i for p in projects for i in check(p, typography=args.typography)]
+            if args.layout:
+                from .checks.layout import inspect_layout
+
+                issues.extend(inspect_layout(projects, engine=args.engine))
+            errors = [i for i in issues if i.severity == "error"]
+            if args.json:
+                _print(
+                    {
+                        "valid": not errors,
+                        "errors": [i.model_dump() for i in errors],
+                        "fixed": fixed,
+                        "warnings": [i.model_dump() for i in issues if i.severity == "warning"],
+                    }
+                )
+            else:
+                for i in issues:
+                    print(f"{i.severity} [{i.code}] {i.source} {i.path}: {i.message}")
+                print(f"{len(errors)} errors, {len(issues) - len(errors)} warnings")
+            return int(bool(errors))
+        elif args.command == "validate":
+            from .project.files import read_json
+
+            raw = read_json(args.config) if args.config.is_file() and not args.only else None
+            if isinstance(raw, dict) and raw.get("kind") == "charts":
+                from .charts import validate_charts
+
+                validate_charts(args.config.resolve())
+                inputs = [args.config.resolve()]
+            else:
+                inputs = [p.source for p in load_targets(args.config, args.only)]
+            if args.json:
+                _print({"valid": True, "inputs": inputs, "errors": []})
+            else:
+                for source in inputs:
+                    print(f"OK  {source}")
+        return 0
+    except (OSError, RuntimeError, ValueError, ImportError) as error:
+        if getattr(args, "json", False):
+            _print({"valid": False, "errors": [{"message": str(error)}]})
+        else:
+            print(f"{parser.prog}: error: {error}", file=sys.stderr)
         return 1
 
 
 def entrypoint() -> None:
     raise SystemExit(main())
+
+
+def document_entrypoint() -> None:
+    raise SystemExit(main(tool="document"))
+
+
+def presentation_entrypoint() -> None:
+    raise SystemExit(main(tool="presentation"))
+
+
+def chart_entrypoint() -> None:
+    raise SystemExit(main(["charts", *sys.argv[1:]]))

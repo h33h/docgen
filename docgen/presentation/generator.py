@@ -6,27 +6,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from pptx import Presentation
+from pptx.oxml.xmlchemy import OxmlElement
 
-from docgen.config.document import ImageFigure
 from docgen.config.loader import LoadedProject, resolve_project_output
-from docgen.config.presentation import (
-    BulletsSlide,
-    ContentsSlide,
-    FigureSlide,
-    PresentationConfig,
-    SourcesSlide,
-    TableSlide,
-    TextSlide,
-    ThanksSlide,
-    TitleSlide,
-    TwoColumnSlide,
-)
-from docgen.diagrams import DiagramRegistry
-from docgen.document.resources import ResourceRegistry
+from docgen.config.presentation import PresentationConfig
 from docgen.io import atomic_save
+from docgen.resources import ResourceRegistry
 
+from .renderers import RenderContext
 from .slides import SlideFactory
-from .themes import get_theme
 
 
 def resolve_output_path(loaded: LoadedProject, output: Path | None) -> Path:
@@ -48,53 +36,22 @@ class PresentationGenerator:
     def generate(self, output: Path | None = None) -> Path:
         config = self.loaded.config
         target = resolve_output_path(self.loaded, output)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        presentation = Presentation()
-        factory = SlideFactory(presentation, get_theme(config.theme))
-        resources = ResourceRegistry(config.resources)
+        if target == config.base_template:
+            raise ValueError("presentation output would overwrite base_template")
+        presentation = Presentation(str(config.base_template) if config.base_template else None)
+        factory = SlideFactory(presentation, config.style_profile, template=config.base_template is not None)
 
         with TemporaryDirectory(prefix="docgen-") as temporary:
-            temporary_dir = Path(temporary)
-            for slide in config.slides:
-                if isinstance(slide, TitleSlide):
-                    factory.add_title_slide(
-                        slide.title or config.title,
-                        slide.subtitle if slide.subtitle is not None else config.subtitle,
-                        config.author,
-                        slide.lines,
-                    )
-                elif isinstance(slide, ContentsSlide):
-                    factory.add_contents_slide(slide.title, slide.items)
-                elif isinstance(slide, TextSlide):
-                    factory.add_text_slide(slide.title, slide.text, slide.subtitle)
-                elif isinstance(slide, BulletsSlide):
-                    factory.add_bullets_slide(slide.title, slide.items, slide.subtitle)
-                elif isinstance(slide, TwoColumnSlide):
-                    factory.add_two_column_slide(
-                        slide.title,
-                        slide.left,
-                        slide.right,
-                        slide.left_title,
-                        slide.right_title,
-                    )
-                elif isinstance(slide, TableSlide):
-                    table = resources.table(slide.ref)
-                    factory.add_table_slide(slide.title or table.caption or "", table)
-                elif isinstance(slide, FigureSlide):
-                    figure = resources.figure(slide.ref)
-                    if isinstance(figure, ImageFigure):
-                        image_path = figure.path
-                    else:
-                        image_path = DiagramRegistry.render(figure, temporary_dir)
-                    factory.add_figure_slide(
-                        slide.title or getattr(figure, "title", None) or "",
-                        image_path,
-                        slide.caption if slide.caption is not None else figure.caption,
-                    )
-                elif isinstance(slide, SourcesSlide):
-                    factory.add_sources_slide(slide.title, slide.items)
-                elif isinstance(slide, ThanksSlide):
-                    factory.add_thanks_slide(slide.title, slide.subtitle)
-                else:
-                    raise ValueError(f"unsupported slide type: {slide.type}")
+            context = RenderContext(config, factory, ResourceRegistry(config.resources), Path(temporary))
+            for model in config.slides:
+                slide = context.compose(model)
+                if model.notes is not None:
+                    frame = slide.notes_slide.notes_text_frame
+                    if frame is None:
+                        raise ValueError("slide notes require a notes body in the template")
+                    frame.text = model.notes
+                if model.duration_seconds is not None:
+                    transition = OxmlElement("p:transition")
+                    transition.set("advTm", str(model.duration_seconds * 1000))
+                    slide.element.insert_element_before(transition, "p:timing", "p:extLst")
             return atomic_save(presentation.save, target)

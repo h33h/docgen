@@ -50,3 +50,22 @@ def test_cli_reports_generation_failure(tmp_path: Path, capsys, monkeypatch):
 
     assert main(["build", str(source)]) == 1
     assert "docgen: error: renderer failed" in capsys.readouterr().err
+
+
+def test_cli_rejects_invalid_bibliography_prefix_without_damaging_target(tmp_path: Path, capsys):
+    source = tmp_path / "document.json"
+    source.write_text(json.dumps({
+        "kind": "document",
+        "references": [{"id": "s", "text": "Source"}],
+        "sections": [
+            {"type": "content", "content": [{"type": "paragraph", "text": "{{cite:s}}"}]},
+            {"type": "bibliography", "prefix": "{number} {unknown}"},
+        ],
+    }), encoding="utf-8")
+    target = tmp_path / "document.docx"
+    target.write_bytes(b"original")
+    assert main(["build", str(source)]) == 1
+    error = capsys.readouterr().err
+    assert "prefix" in error
+    assert "Traceback" not in error
+    assert target.read_bytes() == b"original"

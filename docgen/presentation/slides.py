@@ -1,169 +1,276 @@
-"""Generic PowerPoint slide layouts."""
-
-from __future__ import annotations
+"""Typed slide layouts rendered with a reusable appearance profile."""
 
 from collections.abc import Iterable
 from pathlib import Path
 
 from pptx import Presentation
-from pptx.enum.text import PP_ALIGN
+from pptx.dml.color import RGBColor
+from pptx.enum.shapes import MSO_SHAPE, PP_PLACEHOLDER
+from pptx.enum.text import MSO_VERTICAL_ANCHOR, PP_ALIGN
+from pptx.oxml.xmlchemy import OxmlElement
+from pptx.parts.image import Image
 from pptx.util import Inches, Pt
 
-from docgen.config.document import TableResource
+from docgen.config.common import Alignment
+from docgen.config.presentation_style import PresentationStyleProfile, SlideBox
+from docgen.config.resources import TableResource
 
-from .themes import Theme
+from .charts import add_chart
+from .template import select_layout
+
+_ALIGNMENTS = {
+    Alignment.LEFT: PP_ALIGN.LEFT,
+    Alignment.CENTER: PP_ALIGN.CENTER,
+    Alignment.RIGHT: PP_ALIGN.RIGHT,
+    Alignment.JUSTIFY: PP_ALIGN.JUSTIFY,
+}
+_ANCHORS = {
+    "top": MSO_VERTICAL_ANCHOR.TOP,
+    "middle": MSO_VERTICAL_ANCHOR.MIDDLE,
+    "bottom": MSO_VERTICAL_ANCHOR.BOTTOM,
+}
+
+
+def _color(value: str) -> RGBColor:
+    return RGBColor.from_string(value[1:])
 
 
 class SlideFactory:
-    def __init__(self, presentation: Presentation, theme: Theme):
-        self.prs = presentation
-        self.theme = theme
-        self.prs.slide_width = Inches(13.333)
-        self.prs.slide_height = Inches(7.5)
+    def __init__(self, presentation: Presentation, profile: PresentationStyleProfile, *, template=False):
+        if not isinstance(profile, PresentationStyleProfile):
+            raise ValueError("PPTX style profile must be resolved by load_project")
+        self.prs, self.profile = presentation, profile
+        self.template = template
+        self.template_layout: str | None = None
+        self.default_layout = select_layout(presentation)
+        if not template:
+            self.prs.slide_width = Inches(profile.slide_width_inches)
+            self.prs.slide_height = Inches(profile.slide_height_inches)
+
+    def _box(self, box: SlideBox) -> tuple[int, int, int, int]:
+        return (
+            round(box.x * self.prs.slide_width),
+            round(box.y * self.prs.slide_height),
+            round(box.width * self.prs.slide_width),
+            round(box.height * self.prs.slide_height),
+        )
 
     def _blank(self):
-        slide = self.prs.slides.add_slide(self.prs.slide_layouts[6])
-        background = slide.background.fill
-        background.solid()
-        background.fore_color.rgb = self.theme.background
+        layout = (
+            select_layout(self.prs, self.template_layout) if self.template_layout else self.default_layout
+        )
+        slide = self.prs.slides.add_slide(layout)
+        if not self.template:
+            slide.background.fill.solid()
+            slide.background.fill.fore_color.rgb = _color(self.profile.background_color)
         return slide
 
-    def _textbox(
-        self,
-        slide,
-        text: str,
-        left: float,
-        top: float,
-        width: float,
-        height: float,
-        *,
-        size: float = 24,
-        bold: bool = False,
-        center: bool = False,
-        color=None,
-    ):
-        shape = slide.shapes.add_textbox(
-            Inches(left), Inches(top), Inches(width), Inches(height)
-        )
-        frame = shape.text_frame
+    def _format_frame(self, frame) -> None:
         frame.word_wrap = True
-        paragraph = frame.paragraphs[0]
-        paragraph.text = text
-        paragraph.font.name = self.theme.font_name
-        paragraph.font.size = Pt(size)
-        paragraph.font.bold = bold
-        paragraph.font.color.rgb = color or self.theme.text_color
-        if center:
-            paragraph.alignment = PP_ALIGN.CENTER
+        for side in ("left", "right", "top", "bottom"):
+            setattr(frame, f"margin_{side}", Inches(self.profile.text_margin_inches))
+
+    def _format_paragraph(self, paragraph, role: str) -> None:
+        style = getattr(self.profile.styles, role)
+        paragraph.font.name = style.font_name or self.profile.font_name
+        paragraph.font.size = Pt(style.font_size_pt)
+        paragraph.font.bold, paragraph.font.italic = style.bold, style.italic
+        paragraph.font.color.rgb = _color(self.profile.color(role))
+        paragraph.alignment = _ALIGNMENTS[style.alignment]
+        paragraph.line_spacing = style.line_spacing
+        paragraph.space_after = Pt(style.space_after_pt)
+        if self.template_layout:
+            # Body placeholders inherit the master bullet even for plain text.
+            properties = paragraph._p.get_or_add_pPr()
+            properties.remove_all("a:buNone", "a:buAutoNum", "a:buChar", "a:buBlip")
+            properties.insert_element_before(OxmlElement("a:buNone"), "a:tabLst", "a:defRPr", "a:extLst")
+
+    def _frame(self, slide, box: SlideBox, role: str):
+        if self.template_layout:
+            if role in {"title", "cover_title", "closing_title"} and slide.shapes.title is not None:
+                return slide.shapes.title
+            if role in {"body", "cover_details", "closing_subtitle"}:
+                kinds = (PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT, PP_PLACEHOLDER.SUBTITLE)
+                for shape in slide.placeholders:
+                    if shape.placeholder_format.type in kinds and shape.has_text_frame and not shape.text:
+                        return shape
+        return slide.shapes.add_textbox(*self._box(box))
+
+    def _textbox(self, slide, text: str, box: SlideBox, role: str, *, slot=False):
+        shape = slide.shapes.add_textbox(*self._box(box)) if slot else self._frame(slide, box, role)
+        self._format_frame(shape.text_frame)
+        shape.text_frame.text = text
+        for paragraph in shape.text_frame.paragraphs:
+            self._format_paragraph(paragraph, role)
         return shape
 
     def _title(self, slide, title: str):
-        return self._textbox(
-            slide,
-            title,
-            0.8,
-            0.35,
-            11.7,
-            0.8,
-            size=30,
-            bold=True,
-            center=True,
-            color=self.theme.title_color,
-        )
+        return self._textbox(slide, title, self.profile.layout.title, "title")
 
-    def _items(self, slide, items: Iterable[str], left=1.1, top=1.7, width=11.1):
-        shape = slide.shapes.add_textbox(Inches(left), Inches(top), Inches(width), Inches(4.8))
-        frame = shape.text_frame
-        frame.clear()
+    def label(self, slide, region):
+        if region.role == "rule":
+            shape = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, *self._box(region.box))
+            shape.fill.solid()
+            shape.fill.fore_color.rgb = _color(region.value)
+            shape.line.fill.background()
+            shape.shadow.inherit = False
+            # Impress still honors the theme effect when the local effect list is empty.
+            for effect in shape.element.xpath("p:style/a:effectRef"):
+                effect.set("idx", "0")
+            return
+        if region.placeholder is not None:
+            shape = slide.placeholders[region.placeholder]
+            geometry = self._box(region.box)
+            if (shape.left, shape.top, shape.width, shape.height) != geometry:
+                shape.left, shape.top, shape.width, shape.height = geometry
+            self._format_frame(shape.text_frame)
+            shape.text_frame.text = region.value
+            for paragraph in shape.text_frame.paragraphs:
+                self._format_paragraph(paragraph, region.role)
+        else:
+            shape = self._textbox(slide, region.value, region.box, region.role, slot=True)
+        shape.text_frame.vertical_anchor = _ANCHORS[region.anchor]
+
+    def _items(self, slide, items: Iterable[str], box: SlideBox, *, slot=False):
+        shape = slide.shapes.add_textbox(*self._box(box)) if slot else self._frame(slide, box, "body")
+        self._format_frame(shape.text_frame)
         for index, item in enumerate(items):
-            paragraph = frame.paragraphs[0] if index == 0 else frame.add_paragraph()
-            paragraph.text = f"• {item}"
-            paragraph.font.name = self.theme.font_name
-            paragraph.font.size = Pt(22)
-            paragraph.font.color.rgb = self.theme.text_color
-            paragraph.space_after = Pt(10)
+            paragraph = shape.text_frame.paragraphs[0] if index == 0 else shape.text_frame.add_paragraph()
+            paragraph.text = f"{self.profile.bullet} {item}"
+            self._format_paragraph(paragraph, "bullets")
         return shape
 
     def add_title_slide(self, title, subtitle=None, author=None, lines=()):
         slide = self._blank()
-        self._textbox(
-            slide, title, 1.0, 1.5, 11.3, 1.5,
-            size=38, bold=True, center=True, color=self.theme.title_color,
-        )
+        self._textbox(slide, title, self.profile.layout.cover_title, "cover_title")
         details = [value for value in (subtitle, author, *lines) if value]
         if details:
-            self._textbox(slide, "\n".join(details), 1.5, 3.4, 10.3, 2.0, size=21, center=True)
+            self._textbox(slide, "\n".join(details), self.profile.layout.cover_details, "cover_details")
         return slide
 
     def add_contents_slide(self, title, items):
-        slide = self._blank()
-        self._title(slide, title)
-        self._items(slide, items)
-        return slide
+        return self.add_bullets_slide(title, items)
 
     def add_text_slide(self, title, text, subtitle=None):
         slide = self._blank()
         self._title(slide, title)
-        top = 1.35
+        layout = self.profile.layout
         if subtitle:
-            self._textbox(slide, subtitle, 1.0, top, 11.3, 0.5, size=18, center=True)
-            top = 2.0
-        self._textbox(slide, text, 1.0, top, 11.3, 4.8, size=22)
+            self._textbox(slide, subtitle, layout.subtitle, "subtitle")
+        self._textbox(slide, text, layout.content_with_subtitle if subtitle else layout.content, "body")
         return slide
 
     def add_bullets_slide(self, title, items, subtitle=None):
         slide = self._blank()
         self._title(slide, title)
+        layout = self.profile.layout
         if subtitle:
-            self._textbox(slide, subtitle, 1.0, 1.25, 11.3, 0.45, size=18, center=True)
-        self._items(slide, items, top=1.8 if subtitle else 1.5)
+            self._textbox(slide, subtitle, layout.subtitle, "subtitle")
+        self._items(slide, items, layout.content_with_subtitle if subtitle else layout.content)
         return slide
 
     def add_two_column_slide(self, title, left, right, left_title=None, right_title=None):
         slide = self._blank()
         self._title(slide, title)
-        if left_title:
-            self._textbox(slide, left_title, 0.7, 1.35, 5.8, 0.5, size=20, bold=True, center=True)
-        if right_title:
-            self._textbox(slide, right_title, 6.8, 1.35, 5.8, 0.5, size=20, bold=True, center=True)
-        self._items(slide, left, left=0.8, top=1.9, width=5.6)
-        self._items(slide, right, left=6.9, top=1.9, width=5.6)
+        layout = self.profile.layout
+        columns = layout.columns(bool(left_title or right_title))
+        for name, items, heading in (("left", left, left_title), ("right", right, right_title)):
+            box = columns[name]
+            if heading:
+                title_box = SlideBox(
+                    x=box.x, y=layout.content.y, width=box.width, height=layout.column_title_height
+                )
+                self._textbox(slide, heading, title_box, "column_title")
+            self._items(slide, items, box, slot=True)
         return slide
 
     def add_table_slide(self, title, table_resource: TableResource):
         slide = self._blank()
         self._title(slide, title)
-        rows = len(table_resource.rows) + (1 if table_resource.headers else 0)
-        columns = len(table_resource.headers or table_resource.rows[0])
-        shape = slide.shapes.add_table(rows, columns, Inches(0.8), Inches(1.5), Inches(11.7), Inches(5.2))
-        values = ([table_resource.headers] if table_resource.headers else []) + table_resource.rows
+        self.table(slide, table_resource, self.profile.layout.content)
+        return slide
+
+    def table(self, slide, table_resource: TableResource, box: SlideBox):
+        has_header = table_resource.headers is not None
+        values = ([table_resource.headers] if has_header else []) + table_resource.rows
+        columns = len(values[0])
+        geometry = self._box(box)
+        shape = slide.shapes.add_table(len(values), columns, *geometry)
+        for merge in table_resource.merges:
+            origin = shape.table.cell(merge.row, merge.column)
+            target = shape.table.cell(
+                merge.row + merge.row_span - 1,
+                merge.column + merge.column_span - 1,
+            )
+            origin.merge(target)
+        if table_resource.column_widths_cm is not None:
+            maximum = max(table_resource.column_widths_cm)
+            weights = [value / maximum for value in table_resource.column_widths_cm]
+            total, assigned = sum(weights), 0
+            for index, weight in enumerate(weights):
+                width = round(geometry[2] * weight / total) if index < columns - 1 else geometry[2] - assigned
+                shape.table.columns[index].width = width
+                assigned += width
         for row_index, row in enumerate(values):
             for column_index, value in enumerate(row):
                 cell = shape.table.cell(row_index, column_index)
+                if cell.is_spanned:
+                    continue
                 cell.text = value
+                header = row_index == 0 and has_header
+                cell.fill.solid()
+                cell.fill.fore_color.rgb = _color(
+                    self.profile.table_header_fill_color if header else self.profile.table_cell_fill_color
+                )
+                for side in ("left", "right", "top", "bottom"):
+                    setattr(cell, f"margin_{side}", Inches(self.profile.text_margin_inches))
+                self._format_frame(cell.text_frame)
                 for paragraph in cell.text_frame.paragraphs:
-                    paragraph.font.name = self.theme.font_name
-                    paragraph.font.size = Pt(16)
-                    paragraph.font.bold = row_index == 0 and table_resource.headers is not None
+                    self._format_paragraph(paragraph, "table_header" if header else "table_cell")
+        return shape
+
+    def add_composition_slide(self, title):
+        slide = self._blank()
+        if title:
+            self._title(slide, title)
         return slide
 
     def add_figure_slide(self, title, image_path: Path, caption=None):
-        slide = self._blank()
-        self._title(slide, title)
-        slide.shapes.add_picture(str(image_path), Inches(2.0), Inches(1.4), width=Inches(9.3), height=Inches(4.9))
+        slide = self.add_composition_slide(title)
+        self.picture(slide, image_path, self.profile.layout.content)
         if caption:
-            self._textbox(slide, caption, 1.0, 6.45, 11.3, 0.4, size=15, center=True)
+            self._textbox(slide, caption, self.profile.layout.caption, "caption")
         return slide
+
+    def add_chart_slide(self, title, resource, caption=None):
+        slide = self.add_composition_slide(title)
+        self.chart(slide, resource, self.profile.layout.content)
+        if caption:
+            self._textbox(slide, caption, self.profile.layout.caption, "caption")
+        return slide
+
+    def chart(self, slide, resource, box: SlideBox):
+        return add_chart(slide, self._box(box), resource)
+
+    def picture(self, slide, image_path: Path, box: SlideBox):
+        image_width, image_height = Image.from_file(str(image_path)).size
+        left, top, box_width, box_height = self._box(box)
+        scale = min(box_width / image_width, box_height / image_height)
+        width, height = round(image_width * scale), round(image_height * scale)
+        return slide.shapes.add_picture(
+            str(image_path),
+            left + (box_width - width) // 2,
+            top + (box_height - height) // 2,
+            width=width,
+            height=height,
+        )
 
     def add_sources_slide(self, title, items):
         return self.add_bullets_slide(title, items)
 
     def add_thanks_slide(self, title, subtitle=None):
         slide = self._blank()
-        self._textbox(
-            slide, title, 1.0, 2.4, 11.3, 1.2,
-            size=40, bold=True, center=True, color=self.theme.title_color,
-        )
+        self._textbox(slide, title, self.profile.layout.closing_title, "closing_title")
         if subtitle:
-            self._textbox(slide, subtitle, 1.0, 4.0, 11.3, 0.8, size=22, center=True)
+            self._textbox(slide, subtitle, self.profile.layout.closing_subtitle, "closing_subtitle")
         return slide

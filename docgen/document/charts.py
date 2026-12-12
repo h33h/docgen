@@ -1,0 +1,129 @@
+"""Editable Word charts and their embedded workbook, without PowerPoint imports."""
+
+from io import BytesIO
+from zipfile import ZipFile
+
+from docx.opc.constants import CONTENT_TYPE as CT, RELATIONSHIP_TYPE as RT
+from docx.opc.part import Part, XmlPart
+from docx.oxml import OxmlElement
+from docx.oxml.ns import nsmap, qn
+from lxml import etree
+from matplotlib.colors import to_hex
+from xlsxwriter import Workbook
+
+from docgen.config.resources import MultiSeriesFigure, PieFigure, ScatterFigure
+from docgen.diagrams.base import palette
+
+
+_TYPES = {
+    "bar": "column", "horizontal_bar": "bar", "grouped_bar": "column",
+    "stacked_bar": "column", "scatter": "scatter", "pie": "pie",
+    "donut": "doughnut", "line": "line",
+}
+
+
+def _series_options(resource, index):
+    options = {}
+    if isinstance(resource, PieFigure):
+        if resource.options.show_percentages:
+            options["data_labels"] = {"percentage": True}
+    elif resource.options.show_values:
+        options["data_labels"] = {"value": True}
+    colors = [to_hex(color) for color in palette(resource) or []]
+    if colors:
+        color = colors[index % len(colors)]
+        if isinstance(resource, MultiSeriesFigure):
+            options["fill"] = {"color": color}
+        elif resource.type == "line":
+            options["line"] = {"color": color}
+        elif resource.type == "scatter":
+            options["marker"] = {"type": "circle", "fill": {"color": color}, "border": {"color": color}}
+        else:
+            options["points"] = [
+                {"fill": {"color": colors[i % len(colors)]}} for i in range(len(resource.labels))
+            ]
+    return options
+
+
+def _workbook(resource) -> bytes:
+    stream = BytesIO()
+    with Workbook(stream, {
+        "in_memory": True, "strings_to_formulas": False, "strings_to_urls": False,
+    }) as workbook:
+        sheet = workbook.add_worksheet("Data")
+        setup = {"type": _TYPES[resource.type]}
+        if resource.type == "stacked_bar":
+            setup["subtype"] = "stacked"
+        chart = workbook.add_chart(setup)
+        if isinstance(resource, ScatterFigure):
+            categories = resource.x
+            series = {resource.title or resource.id: resource.y}
+        elif isinstance(resource, MultiSeriesFigure):
+            categories, series = resource.labels, resource.series
+        else:
+            categories = resource.labels
+            series = {resource.title or resource.id: resource.values}
+        sheet.write_column(1, 0, categories)
+        for column, (name, values) in enumerate(series.items(), 1):
+            # All strings are worksheet values. Only generated cell ranges become formulas.
+            sheet.write_string(0, column, name)
+            sheet.write_column(1, column, values)
+            chart.add_series({
+                "name": ["Data", 0, column],
+                "categories": ["Data", 1, 0, len(categories), 0],
+                "values": ["Data", 1, column, len(values), column],
+                **_series_options(resource, column - 1),
+            })
+        metadata = len(series) + 1
+        if resource.title:
+            sheet.write_string(0, metadata, resource.title)
+            chart.set_title({"name": ["Data", 0, metadata]})
+        if not isinstance(resource, (MultiSeriesFigure, PieFigure)) or getattr(resource.options, "legend", "") == "off":
+            chart.set_legend({"none": True})
+        if not isinstance(resource, PieFigure):
+            for row, (setter, title) in enumerate((
+                (chart.set_x_axis, resource.options.xlabel), (chart.set_y_axis, resource.options.ylabel)
+            ), 1):
+                options = {}
+                if row == (1 if resource.type == "horizontal_bar" else 2):
+                    options["major_gridlines"] = {"visible": resource.options.grid}
+                if title:
+                    sheet.write_string(row, metadata, title)
+                    options["name"] = ["Data", row, metadata]
+                setter(options)
+        sheet.insert_chart("E5", chart)
+    return stream.getvalue()
+
+
+def _add_parts(doc_part, workbook: bytes) -> str:
+    """Reuse the generated OOXML chart and connect its data to the embedded copy."""
+    with ZipFile(BytesIO(workbook)) as archive:
+        root = etree.fromstring(archive.read("xl/charts/chart1.xml"))
+    for settings in root.findall(qn("c:printSettings")):
+        root.remove(settings)
+    # Writer defaults omitted label switches to enabled when importing Word charts.
+    for labels in root.iter(qn("c:dLbls")):
+        fields = ("showLegendKey", "showVal", "showCatName", "showSerName", "showPercent")
+        for index, tag in enumerate(fields):
+            if labels.find(qn("c:" + tag)) is None:
+                labels.insert(index, etree.Element(qn("c:" + tag), val="0"))
+    package = doc_part.package
+    data = Part(package.next_partname("/word/embeddings/data%d.xlsx"), CT.SML_SHEET, workbook, package)
+    chart = XmlPart(package.next_partname("/word/charts/chart%d.xml"), CT.DML_CHART, root, package)
+    link = etree.SubElement(root, qn("c:externalData"))
+    link.set(qn("r:id"), chart.relate_to(data, RT.PACKAGE))
+    etree.SubElement(link, qn("c:autoUpdate"), val="0")
+    return doc_part.relate_to(chart, RT.CHART)
+
+
+def add_chart(paragraph, resource, width: int) -> None:
+    rid = _add_parts(paragraph.part, _workbook(resource))
+    shape_id = str(paragraph.part.next_id)
+    w, h = resource.options.figsize
+    inline = OxmlElement("wp:inline")
+    etree.SubElement(inline, qn("wp:extent"), cx=str(width), cy=str(round(width * h / w)))
+    etree.SubElement(inline, qn("wp:docPr"), id=shape_id, name=f"Chart {shape_id}")
+    graphic = etree.SubElement(inline, qn("a:graphic"))
+    data = etree.SubElement(graphic, qn("a:graphicData"), uri=nsmap["c"])
+    etree.SubElement(data, qn("c:chart")).set(qn("r:id"), rid)
+    paragraph.add_run()._r.add_drawing(inline)

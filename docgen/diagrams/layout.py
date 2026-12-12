@@ -5,9 +5,8 @@ from __future__ import annotations
 from collections import defaultdict, deque
 import copy
 import math
-import random
 
-from docgen.config.document import StructureOptions
+from docgen.config.resources import StructureOptions
 
 
 def _roots(nodes: list[dict], connections: list[dict]) -> list[str]:
@@ -58,7 +57,6 @@ def grid_layout(nodes: list[dict], options: StructureOptions):
 
 
 def force_layout(nodes: list[dict], connections: list[dict], options: StructureOptions):
-    random.seed(42)
     positions = {}
     for index, node in enumerate(nodes):
         angle = 2 * math.pi * index / len(nodes)

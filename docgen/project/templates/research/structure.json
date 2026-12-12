@@ -1,0 +1,30 @@
+{
+  "kind": "document",
+  "numbering": {
+    "headings": true,
+    "tables": "global",
+    "figures": "global"
+  },
+  "sections": [
+    {
+      "type": "content",
+      "title": "{{title}}",
+      "role": "intro",
+      "content_file": "content/intro.json"
+    },
+    {
+      "type": "content",
+      "title": "Результаты измерений",
+      "role": "chapter",
+      "content_file": "content/results.json",
+      "page_break_before": false
+    },
+    {
+      "type": "content",
+      "title": "Заключение",
+      "role": "conclusion",
+      "content_file": "content/conclusion.json",
+      "page_break_before": false
+    }
+  ]
+}

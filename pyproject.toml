@@ -4,23 +4,38 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "docgen"
-version = "0.1.0"
+version = "1.0.0rc1"
 description = "Generate structured DOCX documents and PPTX presentations from validated JSON configurations."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-  "python-docx>=0.8.11",
-  "python-pptx>=0.6.21",
   "matplotlib>=3.5.0",
   "numpy>=1.21.0",
-  "pydantic>=2.0.0",
+  "pydantic>=2.10,<3",
+  "openpyxl>=3.1",
+  "markdown-it-py>=3",
+  "pypdf>=5",
+  "textual>=8.2,<9",
+  "Pillow>=9.0.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+document = ["python-docx>=1.1", "XlsxWriter>=3.2.9"]
+presentation = ["python-pptx>=1.0", "XlsxWriter>=3.2.9"]
+math = ["latex2mathml>=3.81,<4", "mathml2omml==0.0.2"]
+mcp = ["mcp>=2.3,<3"]
+all = ["docgen[document,presentation,math,mcp]"]
+dev = ["docgen[all]", "pytest>=8.0", "tomli>=2.0; python_version < '3.11'"]
 
 [project.scripts]
 docgen = "docgen.cli:entrypoint"
+docgen-doc = "docgen.cli:document_entrypoint"
+docgen-slides = "docgen.cli:presentation_entrypoint"
+docgen-charts = "docgen.cli:chart_entrypoint"
+
+[tool.setuptools.package-data]
+"docgen.project" = ["templates/*.json", "templates/*/*.json", "templates/*/*/*.json", "templates/*/*/*.csv", "templates/*/*/*.md"]
+"docgen" = ["*/REFERENCE.md", "interfaces/*.md"]
 
 [tool.setuptools.packages.find]
 include = ["docgen*"]

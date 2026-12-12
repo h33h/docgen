@@ -1,0 +1,42 @@
+[
+  {
+    "type": "title",
+    "lines": [
+      "{{department}}",
+      "{{city}} · {{year}}"
+    ]
+  },
+  {
+    "type": "linked",
+    "source": "aim",
+    "title": "Цель исследования"
+  },
+  {
+    "type": "bullets",
+    "source": "document.goals",
+    "title": "Задачи"
+  },
+  {
+    "type": "composition",
+    "title": "Результаты измерений",
+    "layout": "two-columns",
+    "components": [
+      {
+        "type": "chart",
+        "slot": "left",
+        "ref": "comparison"
+      },
+      {
+        "type": "text",
+        "slot": "right",
+        "text": "Изменение среднего времени\n{{metric:change|comma}}%"
+      }
+    ],
+    "notes": "Объясните условия измерений и возможные причины различий."
+  },
+  {
+    "type": "linked",
+    "source": "summary",
+    "title": "Выводы"
+  }
+]

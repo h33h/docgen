@@ -1,0 +1,18 @@
+{
+  "before": {
+    "operation": "mean",
+    "source": "times.before",
+    "round": 1
+  },
+  "after": {
+    "operation": "mean",
+    "source": "times.after",
+    "round": 1
+  },
+  "change": {
+    "operation": "percent_change",
+    "source": "before",
+    "other": "after",
+    "round": 1
+  }
+}

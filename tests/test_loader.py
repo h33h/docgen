@@ -2,6 +2,9 @@ import json
 from pathlib import Path
 
 import pytest
+from PIL import Image
+
+from docgen.cli import main
 
 from docgen.config.loader import (
     ConfigLoadError,
@@ -65,7 +68,7 @@ def test_project_output_rejects_escape_without_requiring_file(tmp_path: Path):
 
 def test_loader_resolves_image_to_absolute_path(tmp_path: Path):
     (tmp_path / "assets").mkdir()
-    (tmp_path / "assets/image.png").write_bytes(b"image")
+    Image.new("RGB", (10, 10)).save(tmp_path / "assets/image.png")
     source = write_json(
         tmp_path / "document.json",
         {
@@ -139,3 +142,75 @@ def test_external_content_graph_error_names_root_config(tmp_path: Path):
         load_project(source)
     assert str(source) in str(error.value)
     assert "unknown table resource" in str(error.value)
+
+
+@pytest.mark.parametrize("kind", ["document", "presentation"])
+@pytest.mark.parametrize("image_type", ["broken", "webp", "truncated-jpeg"])
+def test_invalid_images_fail_preflight_and_cli_preserves_target(tmp_path: Path, capsys, kind, image_type):
+    image_path = tmp_path / ("image.webp" if image_type == "webp" else "image.png")
+    if image_type == "broken":
+        image_path.write_bytes(b"not an image")
+    elif image_type == "truncated-jpeg":
+        Image.new("RGB", (30, 20)).save(image_path, format="JPEG")
+        image_path.write_bytes(image_path.read_bytes()[:-2])
+    else:
+        Image.new("RGB", (10, 10)).save(image_path)
+    config = {
+        "kind": kind,
+        "resources": {"figures": [{"id": "picture", "type": "image", "path": image_path.name}]},
+    }
+    if kind == "document":
+        config["sections"] = [{"type": "content", "content": [{"type": "figure", "ref": "picture"}]}]
+        suffix = ".docx"
+    else:
+        config.update(title="Demo", slides=[{"type": "figure", "ref": "picture"}])
+        suffix = ".pptx"
+    source = write_json(tmp_path / "project.json", config)
+    with pytest.raises(ConfigLoadError, match="image") as error:
+        load_project(source)
+    assert "picture" in str(error.value)
+    assert image_path.name in str(error.value)
+    target = tmp_path / f"existing{suffix}"
+    target.write_bytes(b"original")
+    assert main(["build", str(source), "-o", str(target)]) == 1
+    diagnostic = capsys.readouterr().err
+    assert "image" in diagnostic
+    assert "Traceback" not in diagnostic
+    assert target.read_bytes() == b"original"
+    assert list(tmp_path.glob(".docgen-*")) == []
+
+
+@pytest.mark.parametrize("kind", ["document", "presentation"])
+@pytest.mark.parametrize("extension", ["png", "jpg"])
+def test_loader_accepts_valid_images_for_both_formats(tmp_path: Path, kind, extension):
+    image_path = tmp_path / f"image.{extension}"
+    Image.new("RGB", (10, 20)).save(image_path)
+    config = {
+        "kind": kind,
+        "resources": {"figures": [{"id": "picture", "type": "image", "path": image_path.name}]},
+    }
+    if kind == "document":
+        config["sections"] = [{"type": "content", "content": []}]
+    else:
+        config.update(title="Demo", slides=[{"type": "title"}])
+    loaded = load_project(write_json(tmp_path / "project.json", config))
+    assert loaded.config.resources.figures[0].path == image_path.resolve()
+
+
+@pytest.mark.parametrize("extension", ["png", "bmp", "tiff"])
+def test_docx_rejects_images_with_zero_effective_dpi(tmp_path: Path, capsys, extension):
+    image_path = tmp_path / f"image.{extension}"
+    dpi = (0, 0) if extension == "tiff" else (0.1, 0.1)
+    Image.new("RGB", (10, 20)).save(image_path, dpi=dpi)
+    source = write_json(tmp_path / "document.json", {
+        "kind": "document",
+        "resources": {"figures": [{"id": "picture", "type": "image", "path": image_path.name}]},
+        "sections": [{"type": "content", "content": [{"type": "figure", "ref": "picture"}]}],
+    })
+    with pytest.raises(ConfigLoadError, match="image"):
+        load_project(source)
+    assert main(["build", str(source)]) == 1
+    error = capsys.readouterr().err
+    assert "picture" in error
+    assert image_path.name in error
+    assert not (tmp_path / "document.docx").exists()

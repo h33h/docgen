@@ -23,11 +23,11 @@ def minimal_document(**overrides):
 def test_document_defaults_are_neutral():
     config = DocumentConfig.model_validate(minimal_document())
     assert config.output == Path("document.docx")
-    assert config.formatting.font.name == "Arial"
-    assert config.formatting.font.size_pt == 11
-    assert config.formatting.margins.left_cm == 2
-    assert config.formatting.line_spacing == 1.15
-    assert config.formatting.page_number.position == "off"
+    assert config.style_profile.styles.body.font_name == "Arial"
+    assert config.style_profile.styles.body.font_size_pt == 11
+    assert config.style_profile.page.margins.left_cm == 2
+    assert config.style_profile.styles.body.line_spacing == 1.15
+    assert config.style_profile.page_number.position == "off"
 
 
 @pytest.mark.parametrize(
@@ -133,3 +133,56 @@ def test_structure_connections_reference_known_nodes():
                 }
             )
         )
+
+
+@pytest.mark.parametrize("values", [[-1, 2], [0, 0]])
+def test_pie_requires_nonnegative_values_with_positive_total(values):
+    with pytest.raises(ValidationError, match="pie values"):
+        DocumentConfig.model_validate(
+            minimal_document(resources={"figures": [
+                {"id": "pie", "type": "pie", "labels": ["A", "B"], "values": values}
+            ]})
+        )
+
+
+@pytest.mark.parametrize("kind", ["bar", "horizontal_bar", "pie"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
+def test_chart_values_must_be_finite(kind, value):
+    with pytest.raises(ValidationError, match="finite"):
+        DocumentConfig.model_validate(
+            minimal_document(resources={"figures": [
+                {"id": "chart", "type": kind, "labels": ["A"], "values": [value]}
+            ]})
+        )
+
+
+def test_bar_allows_negative_and_zero_values():
+    config = DocumentConfig.model_validate(minimal_document(resources={"figures": [
+        {"id": "chart", "type": "bar", "labels": ["A", "B"], "values": [-1, 0]}
+    ]}))
+    assert config.resources.figures[0].values == [-1, 0]
+
+
+def test_chart_rejects_invalid_colors():
+    with pytest.raises(ValidationError, match="color"):
+        DocumentConfig.model_validate(minimal_document(resources={"figures": [
+            {"id": "chart", "type": "bar", "labels": ["A"], "values": [1], "colors": ["invalid-color"]}
+        ]}))
+
+
+@pytest.mark.parametrize("prefix", [
+    "{number} {unknown}", "{number} {", "{number} {number.real}",
+    "{number} {number!s}", "{number} {number:{width}}", "{{number}}",
+])
+def test_bibliography_rejects_invalid_format_fields(prefix):
+    with pytest.raises(ValidationError, match="prefix"):
+        DocumentConfig.model_validate(minimal_document(sections=[
+            {"type": "bibliography", "prefix": prefix}
+        ]))
+
+
+def test_bibliography_allows_escaped_literal_braces():
+    config = DocumentConfig.model_validate(minimal_document(sections=[
+        {"type": "bibliography", "prefix": "{{entry}} {number}. "}
+    ]))
+    assert config.sections[0].prefix.format(number=2) == "{entry} 2. "

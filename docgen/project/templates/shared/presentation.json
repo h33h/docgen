@@ -1,0 +1,20 @@
+{
+  "kind": "presentation",
+  "source_document": "document.json",
+  "style_profile": "styles/presentation.json",
+  "output": "output/defense.pptx",
+  "title": "{{title}}",
+  "author": "{{author.name}}",
+  "slides": "content/slides.json",
+  "rules": [
+    {
+      "limits": [
+        {
+          "measure": "seconds",
+          "maximum": 900,
+          "severity": "warning"
+        }
+      ]
+    }
+  ]
+}

@@ -10,8 +10,9 @@ def _bounds(node: dict):
     if node.get("shape") == "circle":
         radius = node.get("size") or 0.10
         return node["x"] - radius, node["x"] + radius, node["y"] - radius, node["y"] + radius
-    width = node.get("width") or node.get("size") or 0.18
-    height = node.get("height") or node.get("size") or 0.10
+    diamond = node.get("shape") == "diamond"
+    width = node.get("width") or (0.24 if diamond else node.get("size") or 0.18)
+    height = node.get("height") or (0.19 if diamond else node.get("size") or 0.10)
     return node["x"] - width / 2, node["x"] + width / 2, node["y"] - height / 2, node["y"] + height / 2
 
 

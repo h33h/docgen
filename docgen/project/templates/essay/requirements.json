@@ -1,0 +1,101 @@
+{
+  "extends": "formatting-rules.json",
+  "required_variables": [
+    "title",
+    "author.name",
+    "author.group",
+    "faculty",
+    "department",
+    "supervisor",
+    "year",
+    "subject"
+  ],
+  "required_sections": [
+    "cover",
+    "toc",
+    "intro",
+    "chapter",
+    "conclusion",
+    "bibliography"
+  ],
+  "order": [
+    "cover",
+    "toc",
+    "abbreviations",
+    "intro",
+    "chapter",
+    "conclusion",
+    "bibliography",
+    "appendix"
+  ],
+  "section_rules": {
+    "cover": {
+      "new_page": true,
+      "title": false,
+      "unique": true,
+      "start": 1,
+      "show_number": false
+    },
+    "toc": {
+      "new_page": true,
+      "title": true,
+      "unique": true,
+      "start": 2
+    },
+    "intro": {
+      "new_page": true,
+      "title": true,
+      "unique": true
+    },
+    "chapter": {
+      "new_page": true,
+      "title": true,
+      "unique": false
+    },
+    "conclusion": {
+      "new_page": true,
+      "title": true,
+      "unique": true
+    },
+    "bibliography": {
+      "new_page": true,
+      "title": true,
+      "unique": true
+    },
+    "appendix": {
+      "new_page": true,
+      "title": true,
+      "unique": false
+    }
+  },
+  "limits": [
+    {
+      "measure": "pages",
+      "role": "conclusion",
+      "minimum": 1,
+      "maximum": 1,
+      "severity": "warning"
+    },
+    {
+      "measure": "pages",
+      "role": "intro",
+      "minimum": 1,
+      "maximum": 1,
+      "severity": "warning"
+    },
+    {
+      "measure": "text_pages",
+      "role": "chapter",
+      "minimum": 7,
+      "maximum": 9,
+      "severity": "warning"
+    },
+    {
+      "measure": "text_pages",
+      "exclude_roles": [],
+      "minimum": 10,
+      "maximum": 15,
+      "severity": "warning"
+    }
+  ]
+}

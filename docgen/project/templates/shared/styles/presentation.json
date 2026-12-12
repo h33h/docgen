@@ -1,0 +1,39 @@
+{
+  "kind": "presentation_style",
+  "background_color": "#FAFBF8",
+  "text_color": "#22364A",
+  "title_color": "#124E55",
+  "styles": {
+    "title": {
+      "alignment": "left",
+      "font_size_pt": 30
+    },
+    "cover_title": {
+      "font_size_pt": 38,
+      "alignment": "left"
+    },
+    "cover_details": {
+      "alignment": "left"
+    },
+    "body": {
+      "font_size_pt": 26
+    },
+    "bullets": {
+      "font_size_pt": 23,
+      "space_after_pt": 16
+    }
+  },
+  "layout": {
+    "cover_title": {
+      "x": 0.085,
+      "width": 0.83,
+      "height": 0.25
+    },
+    "cover_details": {
+      "x": 0.085,
+      "y": 0.52,
+      "width": 0.82,
+      "height": 0.28
+    }
+  }
+}

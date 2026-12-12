@@ -1,33 +1,67 @@
-"""Matplotlib helpers shared by chart renderers."""
+"""Rendering utilities shared by all chart types."""
 
-from pathlib import Path
+from matplotlib import cycler
+from matplotlib.colors import to_rgba
 
-import matplotlib
+from docgen.config.data import ChartStyle
+from docgen.config.resources import ChartOptions
 
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
+_GRAY = ["#444444", "#aaaaaa", "#696969", "#cdcdcd", "#888888", "#222222"]
 
 
-def save_figure(figure, resource, output_dir: Path) -> Path:
-    output = output_dir / f"{resource.id}.png"
-    try:
-        figure.savefig(
-            output,
-            dpi=resource.options.dpi,
-            bbox_inches="tight",
-            facecolor="white",
-        )
-        return output
-    finally:
-        plt.close(figure)
+def theme(options: ChartStyle) -> dict:
+    settings = {
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "axes.axisbelow": True,
+        "axes.facecolor": "white" if options.monochrome else options.background_color,
+        "text.usetex": False,
+    }
+    if options.font_name:
+        settings["font.family"] = [options.font_name]
+    if options.font_size_pt:
+        settings["font.size"] = options.font_size_pt
+    palette = _GRAY if options.monochrome else options.palette
+    if palette:
+        settings["axes.prop_cycle"] = cycler(color=[to_rgba(color) for color in palette])
+    return settings
+
+
+def palette(resource):
+    if resource.options.monochrome:
+        return _GRAY
+    return getattr(resource, "colors", None) or resource.options.palette
 
 
 def apply_axes_options(axes, resource) -> None:
     if resource.title:
         axes.set_title(resource.title)
-    if getattr(resource.options, "xlabel", None):
-        axes.set_xlabel(resource.options.xlabel)
-    if getattr(resource.options, "ylabel", None):
-        axes.set_ylabel(resource.options.ylabel)
-    if getattr(resource.options, "grid", False):
-        axes.grid(axis="y", alpha=0.3)
+    options = resource.options
+    if isinstance(options, ChartOptions):
+        if options.xlabel:
+            axes.set_xlabel(options.xlabel)
+        if options.ylabel:
+            axes.set_ylabel(options.ylabel)
+        if options.xlim:
+            axes.set_xlim(*options.xlim)
+        if options.ylim:
+            axes.set_ylim(*options.ylim)
+        if options.grid:
+            axis = "x" if resource.type in ("horizontal_bar", "gantt") else "y"
+            axes.grid(axis=axis, alpha=0.3)
+
+
+def label(value: float, options: ChartOptions) -> str:
+    precision = options.value_decimals
+    text = f"{value:g}" if precision is None else f"{value:.{precision}f}"
+    return text + options.value_suffix
+
+
+def label_bars(axes, bars, options: ChartOptions, center: bool = False) -> None:
+    if options.show_values:
+        axes.bar_label(
+            bars,
+            labels=[label(value, options) for value in bars.datavalues],
+            label_type="center" if center else "edge",
+            padding=0 if center else 3,
+        )

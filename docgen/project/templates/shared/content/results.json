@@ -1,0 +1,24 @@
+[
+  {
+    "type": "paragraph",
+    "text": "Измерения приведены в таблице {{ref:results}}. Для каждого варианта зафиксировано время до и после изменения алгоритма."
+  },
+  {
+    "type": "table",
+    "ref": "results"
+  },
+  {
+    "type": "paragraph",
+    "text": "Различия между вариантами показаны на рисунке {{ref:comparison}}."
+  },
+  {
+    "type": "figure",
+    "ref": "comparison"
+  },
+  {
+    "type": "paragraph",
+    "text": "Изменение среднего времени обработки составило {{metric:change}}%.",
+    "id": "finding",
+    "role": "finding"
+  }
+]

@@ -1,13 +1,13 @@
 from docx import Document
 from docx.shared import Pt
 
-from docgen.config.document import DocumentFormatting
+from docgen.config.document_style import DocumentStyleProfile
 from docgen.document.formatter import DocumentFormatter
 
 
 def test_formatter_applies_neutral_defaults():
     doc = Document()
-    DocumentFormatter(DocumentFormatting()).apply(doc)
+    DocumentFormatter(DocumentStyleProfile(kind="document_style")).apply(doc)
     section = doc.sections[0]
     assert round(section.left_margin.cm, 2) == 2
     assert round(section.right_margin.cm, 2) == 2
@@ -17,12 +17,11 @@ def test_formatter_applies_neutral_defaults():
 
 
 def test_formatter_applies_landscape_and_custom_spacing():
-    config = DocumentFormatting.model_validate(
+    config = DocumentStyleProfile.model_validate(
         {
-            "orientation": "landscape",
-            "margins": {"left_cm": 3, "right_cm": 1, "top_cm": 1.5, "bottom_cm": 1.5},
-            "line_spacing": 1.5,
-            "first_line_indent_cm": 1.25,
+            "kind": "document_style",
+            "page": {"orientation": "landscape", "margins": {"left_cm": 3, "right_cm": 1, "top_cm": 1.5, "bottom_cm": 1.5}},
+            "styles": {"body": {"line_spacing": 1.5, "first_line_indent_cm": 1.25}},
         }
     )
     doc = Document()
@@ -33,8 +32,8 @@ def test_formatter_applies_landscape_and_custom_spacing():
 
 
 def test_formatter_enables_footer_page_number():
-    config = DocumentFormatting.model_validate(
-        {"page_number": {"position": "footer", "alignment": "right"}}
+    config = DocumentStyleProfile.model_validate(
+        {"kind": "document_style", "page_number": {"position": "footer"}, "styles": {"page_number": {"alignment": "right"}}}
     )
     doc = Document()
     DocumentFormatter(config).apply(doc)
@@ -43,6 +42,6 @@ def test_formatter_enables_footer_page_number():
 
 def test_formatter_leaves_page_number_off_by_default():
     doc = Document()
-    DocumentFormatter(DocumentFormatting()).apply(doc)
+    DocumentFormatter(DocumentStyleProfile(kind="document_style")).apply(doc)
     assert "PAGE" not in doc.sections[0].header._element.xml
     assert "PAGE" not in doc.sections[0].footer._element.xml

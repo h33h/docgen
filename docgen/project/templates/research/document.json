@@ -1,0 +1,25 @@
+{
+  "kind": "document",
+  "template": "structure.json",
+  "variables": "variables.json",
+  "metadata": {
+    "title": "{{title}}",
+    "author": "{{author.name}}"
+  },
+  "style_profile": "styles/document.json",
+  "datasets": {
+    "times": {
+      "path": "resources/results.csv"
+    }
+  },
+  "metrics": "resources/metrics.json",
+  "resources": "resources/objects.json",
+  "chart_style": {
+    "palette": [
+      "#28566A",
+      "#27A586"
+    ],
+    "dpi": 180
+  },
+  "output": "output/report.docx"
+}

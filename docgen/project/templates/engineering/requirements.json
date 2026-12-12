@@ -1,0 +1,173 @@
+{
+  "extends": "formatting-rules.json",
+  "required_variables": [
+    "title",
+    "author.name",
+    "author.group",
+    "faculty",
+    "department",
+    "supervisor",
+    "year",
+    "specialty"
+  ],
+  "required_sections": [
+    "cover",
+    "assignment",
+    "abstract",
+    "toc",
+    "intro",
+    "chapter",
+    "economics",
+    "safety",
+    "conclusion",
+    "bibliography",
+    "graphics"
+  ],
+  "order": [
+    "cover",
+    "assignment",
+    "abstract",
+    "toc",
+    "abbreviations",
+    "intro",
+    "chapter",
+    "economics",
+    "safety",
+    "conclusion",
+    "bibliography",
+    "appendix",
+    "graphics"
+  ],
+  "section_rules": {
+    "cover": {
+      "new_page": true,
+      "title": false,
+      "unique": true,
+      "start": 1,
+      "show_number": false
+    },
+    "assignment": {
+      "new_page": true,
+      "title": false,
+      "unique": true,
+      "show_number": false
+    },
+    "abstract": {
+      "new_page": true,
+      "title": true,
+      "unique": true,
+      "required_blocks": [
+        "statistics",
+        "keywords",
+        "abstract_text"
+      ],
+      "uppercase_blocks": [
+        "keywords"
+      ],
+      "start": 2
+    },
+    "toc": {
+      "new_page": true,
+      "title": true,
+      "unique": true
+    },
+    "intro": {
+      "new_page": true,
+      "title": true,
+      "unique": true
+    },
+    "chapter": {
+      "new_page": true,
+      "title": true,
+      "unique": false
+    },
+    "economics": {
+      "new_page": true,
+      "title": true,
+      "unique": true
+    },
+    "safety": {
+      "new_page": true,
+      "title": true,
+      "unique": true
+    },
+    "conclusion": {
+      "new_page": true,
+      "title": true,
+      "unique": true
+    },
+    "bibliography": {
+      "new_page": true,
+      "title": true,
+      "unique": true
+    },
+    "appendix": {
+      "new_page": true,
+      "title": true,
+      "unique": false
+    },
+    "graphics": {
+      "new_page": true,
+      "title": true,
+      "unique": true
+    }
+  },
+  "limits": [
+    {
+      "measure": "sections",
+      "role": "chapter",
+      "minimum": 2,
+      "maximum": 3,
+      "severity": "warning"
+    },
+    {
+      "measure": "citations",
+      "minimum": 50,
+      "severity": "warning"
+    },
+    {
+      "measure": "characters",
+      "role": "abstract",
+      "block_role": "abstract_text",
+      "minimum": 1600,
+      "maximum": 2200,
+      "severity": "error"
+    },
+    {
+      "measure": "keywords",
+      "role": "abstract",
+      "block_role": "keywords",
+      "minimum": 5,
+      "maximum": 15
+    },
+    {
+      "measure": "pages",
+      "role": "abstract",
+      "maximum": 1
+    },
+    {
+      "measure": "pages",
+      "role": "conclusion",
+      "minimum": 2
+    },
+    {
+      "measure": "pages",
+      "role": "intro",
+      "minimum": 2,
+      "maximum": 4,
+      "severity": "warning"
+    },
+    {
+      "measure": "text_pages",
+      "exclude_roles": [
+        "assignment",
+        "bibliography",
+        "appendix",
+        "graphics"
+      ],
+      "minimum": 50,
+      "maximum": 60,
+      "severity": "warning"
+    }
+  ]
+}

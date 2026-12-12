@@ -1,0 +1,90 @@
+"""JSON reads, composable defaults and project-local include chains."""
+
+import json
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from docgen.config.paths import ConfigLoadError, resolve_project_path
+
+_proposal: ContextVar[tuple[Path, str] | None] = ContextVar("docgen_proposal", default=None)
+
+
+@contextmanager
+def proposed_json(path: Path, text: str):
+    """Validate a single unsaved edit in this task through the normal project loader."""
+    token = _proposal.set((path, text))
+    try:
+        yield
+    finally:
+        _proposal.reset(token)
+
+
+def read_text(path: Path) -> str:
+    candidate = _proposal.get()
+    if candidate is not None and candidate[0] == path:
+        return candidate[1]
+    return path.read_text(encoding="utf-8")
+
+
+def read_json(path: Path) -> Any:
+    try:
+        return json.loads(read_text(path))
+    except FileNotFoundError as error:
+        raise ConfigLoadError(f"configuration file not found: {path}") from error
+    except UnicodeDecodeError as error:
+        raise ConfigLoadError(f"configuration is not UTF-8: {path}") from error
+    except json.JSONDecodeError as error:
+        raise ConfigLoadError(
+            f"invalid JSON in {path}: line {error.lineno}, column {error.colno}: {error.msg}"
+        ) from error
+
+
+def validation_error(source: Path, error: ValidationError) -> ConfigLoadError:
+    lines = []
+    for issue in error.errors(include_url=False):
+        location = ".".join(str(part) for part in issue["loc"])
+        lines.append(f"{source}: {location}: {issue['msg']}")
+    return ConfigLoadError("\n".join(lines))
+
+
+def merge(base: dict, overrides: dict) -> dict:
+    result = base.copy()
+    for key, value in overrides.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            value = merge(base[key], value)
+        result[key] = value
+    return result
+
+
+def _attribute(fields, source, origins, prefix=""):
+    for name, value in fields.items():
+        path = f"{prefix}.{name}" if prefix else name
+        if isinstance(value, dict):
+            _attribute(value, source, origins, path)
+        else:
+            origins[path] = source
+
+
+def inherit(root: Path, obj: dict, key: str, stack: tuple[Path, ...], *, origins=None, typed=True) -> dict:
+    if not isinstance(obj, dict):
+        raise ConfigLoadError(f"{stack[-1]}: configuration root must be an object")
+    if key not in obj:
+        if origins is not None:
+            _attribute(obj, str(stack[-1].relative_to(root)), origins)
+        return obj
+    if not isinstance(obj[key], str):
+        raise ConfigLoadError(f"{stack[-1]}: {key} must name a project file")
+    path = resolve_project_path(root, Path(obj[key]))
+    if path in stack or len(stack) >= 32:
+        raise ConfigLoadError(f"{key} cycle or excessive depth: {path}")
+    base = inherit(root, read_json(path), key, (*stack, path), origins=origins, typed=typed)
+    if typed and ("kind" not in obj or base.get("kind") != obj["kind"]):
+        raise ConfigLoadError(f"{key} kind mismatch: {path}")
+    local = {field: value for field, value in obj.items() if field != key}
+    if origins is not None:
+        _attribute(local, str(stack[-1].relative_to(root)), origins)
+    return merge(base, local)

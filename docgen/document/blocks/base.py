@@ -2,14 +2,24 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
 from docx.document import Document as DocxDocument
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.text.paragraph import Paragraph
 
-from docgen.config.document import ContentBlock, DocumentConfig
+from docgen.config.citations import note_fragments
+from docgen.config.document import ContentBlock, DocumentConfig, DocumentSection, TocSection
+from docgen.config.numbering import NumberingPlan, plan_document
 from docgen.document.citations import CitationRegistry
+from docgen.document.footnotes import Footnotes
+from docgen.document.formatter import INLINE_STYLES
+from docgen.project.markdown import inline_spans
+from docgen.resources import ResourceRegistry
 
 
 @dataclass
@@ -19,6 +29,39 @@ class RenderContext:
     citations: CitationRegistry
     project_root: Path
     temp_dir: Path | None
+    text_only: bool = False
+    first_section: DocumentSection | None = None
+    plan: NumberingPlan = field(init=False)
+    footnotes: Footnotes = field(init=False)
+    resources: ResourceRegistry = field(init=False)
+    page_references: list = field(init=False, default_factory=list)
+    headings: list[tuple[int, Paragraph]] = field(init=False, default_factory=list)
+    contents: list[tuple[TocSection, Paragraph, int]] = field(init=False, default_factory=list)
+
+    def __post_init__(self):
+        self.plan = plan_document(self.config)
+        self.resources = ResourceRegistry(self.config.resources)
+        self.footnotes = Footnotes(self.doc)
+
+    def resolve(self, text: str) -> str:
+        return self.citations.replace(self.plan.resolve(text))
+
+    def inline(self, paragraph: Paragraph, text: str, *, markup=None, bold=None, italic=None):
+        for span in inline_spans(text, markup):
+            for is_note, value in note_fragments(span.text, self.config.footnotes):
+                if is_note:
+                    self.footnotes.insert(paragraph, self.resolve(value))
+                elif value:
+                    style = INLINE_STYLES.get((span.code, bool(span.href)))
+                    run = paragraph.add_run(self.resolve(value), style=style)
+                    run.bold = span.strong or bold
+                    run.italic = span.emphasis or italic
+                    if span.href:
+                        relationship = paragraph.part.relate_to(span.href, RT.HYPERLINK, is_external=True)
+                        link = OxmlElement("w:hyperlink")
+                        link.set(qn("r:id"), relationship)
+                        link.append(run._r)
+                        paragraph._p.append(link)
 
 
 BlockRenderer = Callable[[ContentBlock, RenderContext], None]
@@ -30,6 +73,8 @@ class BlockRendererRegistry:
     @classmethod
     def register(cls, type_name: str):
         def decorator(renderer: BlockRenderer):
+            if type_name in cls._renderers:
+                raise ValueError(f"duplicate block type: {type_name}")
             cls._renderers[type_name] = renderer
             return renderer
 
@@ -37,7 +82,10 @@ class BlockRendererRegistry:
 
     @classmethod
     def render(cls, block: ContentBlock, context: RenderContext) -> None:
+        if context.text_only and block.type in {"figure", "table"}:
+            return
         renderer = cls._renderers.get(block.type)
         if renderer is None:
-            raise ValueError(f"unsupported block type: {block.type}")
+            from docgen.components import render
+            return render("block", block, context)
         renderer(block, context)

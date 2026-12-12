@@ -1,78 +1,96 @@
-"""Structure diagram renderer."""
+"""Render node graphs with edges clipped to the actual node geometry."""
 
-from pathlib import Path
 import textwrap
 
-import matplotlib.patches as patches
-import matplotlib.pyplot as plt
+from matplotlib import patches
 
-from docgen.config.document import StructureFigure
+from docgen.config.resources import StructureFigure
 
-from .base import save_figure
+from .base import palette
 from .layout import apply_layout
 from .registry import DiagramRegistry
 from .validation import adjust_overlaps
 
 
+def _shape(node, color):
+    x, y = node["x"], node["y"]
+    style = {"facecolor": color, "edgecolor": "black", "alpha": 0.8, "zorder": 2}
+    if node["shape"] == "circle":
+        return patches.Circle((x, y), node.get("size") or 0.10, **style)
+    if node["shape"] == "diamond":
+        w, h = (node.get("width") or 0.24) / 2, (node.get("height") or 0.19) / 2
+        return patches.Polygon([(x - w, y), (x, y - h), (x + w, y), (x, y + h)], **style)
+    width = node.get("width") or node.get("size") or 0.18
+    height = node.get("height") or node.get("size") or 0.10
+    return patches.Rectangle((x - width / 2, y - height / 2), width, height, **style)
+
+
 @DiagramRegistry.register("structure")
-def render_structure(resource: StructureFigure, output_dir: Path) -> Path:
+def render_structure(resource: StructureFigure, axes) -> None:
+    options = resource.options
     nodes = [node.model_dump() for node in resource.nodes]
     connections = [connection.model_dump(by_alias=True) for connection in resource.connections]
-    nodes = apply_layout(nodes, connections, resource.options)
-    if resource.options.adjust_overlaps:
-        nodes = adjust_overlaps(nodes, resource.options.overlap_iterations, resource.options.minimum_padding)
+    nodes = apply_layout(nodes, connections, options)
+    if options.adjust_overlaps:
+        nodes = adjust_overlaps(nodes, options.overlap_iterations, options.minimum_padding)
     by_id = {node["id"]: node for node in nodes}
+    shapes = {}
+    colors = palette(resource)
+    for index, node in enumerate(nodes):
+        explicit = resource.nodes[index].model_fields_set
+        color = node["color"]
+        if colors and (options.monochrome or "color" not in explicit):
+            color = colors[index % len(colors)]
+        shape = _shape(node, color)
+        shapes[node["id"]] = shape
+        axes.add_patch(shape)
+        size = node["font_size"] if "font_size" in explicit else options.font_size_pt or node["font_size"]
+        axes.text(
+            node["x"],
+            node["y"],
+            textwrap.fill(node["label"], width=16),
+            ha="center",
+            va="center",
+            fontsize=size,
+            zorder=3,
+        )
 
-    figure, axes = plt.subplots(figsize=resource.options.figsize)
-    for connection in connections:
-        start, end = by_id[connection["from"]], by_id[connection["to"]]
+    margin = options.bounds_margin
+    bounds = axes.dataLim
+    # Keep manual coordinates relative to the unit square. Fit automatic layouts
+    # to their actual extent, including branches that extend beyond that square.
+    if options.layout == "manual":
+        axes.set_xlim(min(0, bounds.x0) - margin, max(1, bounds.x1) + margin)
+        axes.set_ylim(min(0, bounds.y0) - margin, max(1, bounds.y1) + margin)
+    else:
+        axes.set_xlim(bounds.x0 - margin, bounds.x1 + margin)
+        axes.set_ylim(bounds.y0 - margin, bounds.y1 + margin)
+    axes.set_aspect("equal")
+    axes.axis("off")
+
+    for edge in connections:
+        source, target = edge["from"], edge["to"]
+        start, end = by_id[source], by_id[target]
         arrow = patches.FancyArrowPatch(
             (start["x"], start["y"]),
             (end["x"], end["y"]),
-            arrowstyle="->",
-            mutation_scale=15,
-            linewidth=1.5,
-            color="#34495e",
+            patchA=shapes[source],
+            patchB=shapes[target],
+            arrowstyle="-|>",
+            mutation_scale=14,
+            linewidth=1.4,
+            color="black" if options.monochrome else "#34495e",
             zorder=1,
         )
         axes.add_patch(arrow)
-        if connection.get("label"):
+        if edge.get("label"):
             axes.text(
                 (start["x"] + end["x"]) / 2,
                 (start["y"] + end["y"]) / 2,
-                connection["label"],
+                edge["label"],
                 ha="center",
                 va="center",
-                fontsize=8,
-                bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.8},
+                fontsize=options.font_size_pt or 8,
+                bbox={"facecolor": axes.get_facecolor(), "edgecolor": "none", "pad": 1},
                 zorder=3,
             )
-
-    for node in nodes:
-        if node["shape"] == "circle":
-            shape = patches.Circle(
-                (node["x"], node["y"]), node.get("size") or 0.10,
-                facecolor=node["color"], edgecolor="black", alpha=0.8, zorder=2,
-            )
-        else:
-            width = node.get("width") or node.get("size") or 0.18
-            height = node.get("height") or node.get("size") or 0.10
-            shape = patches.Rectangle(
-                (node["x"] - width / 2, node["y"] - height / 2),
-                width, height, facecolor=node["color"], edgecolor="black", alpha=0.8, zorder=2,
-            )
-        axes.add_patch(shape)
-        axes.text(
-            node["x"], node["y"], textwrap.fill(node["label"], width=18),
-            ha="center", va="center", fontsize=node["font_size"], zorder=3,
-        )
-
-    margin = resource.options.bounds_margin
-    axes.set_xlim(-margin, 1 + margin)
-    axes.set_ylim(-margin, 1 + margin)
-    axes.set_aspect("equal")
-    axes.axis("off")
-    if resource.title:
-        axes.set_title(resource.title)
-    figure.tight_layout()
-    return save_figure(figure, resource, output_dir)

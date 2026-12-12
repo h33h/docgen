@@ -21,6 +21,25 @@ python -m compileall -q docgen
 ```bash
 docgen init ./project
 docgen init ./slides --kind presentation
+docgen init ./report --template research
+docgen init ./diploma --template vsu/diploma-work@1
+docgen init ./new-work --from ./starter
+docgen templates list
+docgen plugins list
+docgen doctor --json
+docgen engines list
+docgen ui ./report
+docgen gui ./report
+docgen validate ./report
+docgen check ./report --json
+docgen inspect ./report
+docgen build ./report --html --report --charts
+docgen build ./diploma --pdf --report --engine auto
+docgen check ./diploma --layout --engine libreoffice
+docgen watch ./report --html
+docgen-doc build ./report
+docgen-slides build ./report
+docgen-charts export ./report --format svg
 docgen build ./project/document.json
 docgen build ./project/document.json -o ./result.docx
 docgen build ./slides/presentation.json -o ./result.pptx
@@ -30,6 +49,12 @@ python -m docgen --help
 ```
 
 Основная точка входа — команда `docgen` либо `python -m docgen`. Не используйте прямой запуск внутренних модулей как пользовательский API.
+
+Полную установку даёт `.[all]`, отдельные движки доступны через `.[document]` и `.[presentation]`. Следите за ленивыми импортами. В отдельном окружении сборка одного формата должна проходить без второго движка, включая связанный PPTX по JSON документа.
+
+Для PDF и `check --layout` используйте `docgen.pdf`. Приоритет выбора задают `--engine`, затем `DOCGEN_PDF_ENGINE`, затем явный путь `DOCGEN_SOFFICE` для LibreOffice. По умолчанию `auto` независимо выбирает Word и PowerPoint на macOS, с переходом на LibreOffice при отсутствии приложения или известной проблеме доступа до конвертации. При ошибке конвертации сохраняйте предыдущие файлы и сообщайте об ошибке. Один экземпляр `PdfRenderer` должен обслуживать полную и текстовую версии одной цели. Диагностика `doctor` не запускает приложения и не запрашивает разрешений.
+
+Для раздельной поставки запустите `python tools/build_packages.py --out dist/components` с установленными `uv` и `.[dev]`. Пакеты `docgen-core`, `docgen-charts`, `docgen-doc`, `docgen-slides` одной версии владеют разными файлами пространства `docgen`. Проверяйте их в чистых окружениях, отдельно от монолитного пакета. Экспорт графиков из составного проекта должен работать без библиотек Office. Общий код обработки ссылок находится в `project/citations.py`.
 
 ## Источники истины
 
@@ -46,14 +71,18 @@ python -m docgen --help
 Оба формата используют общий поток до выбора генератора:
 
 ```text
-docgen CLI
+CLI / Textual / Tk / локальный MCP
+  -> application.load_targets(source, only)
+  -> project.json либо отдельные конфигурации
   -> load_project(config_path)
   -> выбор модели по kind
-  -> Pydantic validation
-  -> разрешение content_file и локальных assets
-  -> проверка ссылок, цитат и безопасности путей
+  -> template, source_document, style_profile и rules
+  -> переменные, данные, метрики, внешние блоки и ресурсы
+  -> Pydantic, проверка ссылок, цитат и безопасности путей
+  -> LoadedProject с источниками настроек, зависимостями, метриками и единицами
+  -> check либо build_loaded
   -> DocumentGenerator или PresentationGenerator
-  -> атомарная запись результата
+  -> дополнительные экспорты и атомарная замена файлов
 ```
 
 DOCX:
@@ -71,7 +100,7 @@ PPTX:
 
 ```text
 PresentationGenerator
-  -> Theme
+  -> PresentationStyleProfile
   -> typed slide dispatch
   -> SlideFactory
   -> ResourceRegistry / DiagramRegistry
@@ -84,12 +113,33 @@ PresentationGenerator
 
 ```text
 docgen/
-├── cli.py                 # argparse: init/build
+├── cli.py                 # argparse и отдельные точки входа
+├── application.py         # выбор целей, загрузка, сборка
+├── project/               # шаблоны, внешние файлы, переменные, Markdown
+├── interfaces/            # общие команды интерфейсов, Textual, Tk, MCP
+├── checks/                # диагностика, типографика, PDF-разметка
+├── export.py              # HTML, отчёт
+├── pdf/                   # выбор движка, LibreOffice, Word и PowerPoint на macOS
+├── watch.py               # отслеживание входных файлов по целям
+├── plugins.py             # разрешённые entry points, внешние проверки и шаблоны
+├── sdk.py                 # публичный контракт Component API 1
+├── components.py          # расширение типизированных моделей и вызов обработчиков
+├── data/                  # наборы данных и вычисления
+├── charts.py              # отдельный пакетный экспорт графиков
+├── resources.py           # общий поиск ресурсов по ID
 ├── io.py                  # атомарное сохранение
 ├── config/
 │   ├── common.py          # строгая базовая модель и enums
-│   ├── document.py        # DOCX, секции, блоки, ресурсы
+│   ├── document.py        # DOCX, секции и блоки
+│   ├── resources.py       # общие модели таблиц, изображений и диаграмм
+│   ├── schema.py          # JSON Schema из Pydantic
+│   ├── paths.py           # границы проекта и учёт зависимостей
 │   ├── presentation.py    # PPTX и discriminated slide unions
+│   ├── document_style.py  # DOCX: страницы и семантические стили
+│   ├── presentation_style.py # PPTX: типографика, палитра и геометрия
+│   ├── style_common.py    # типы значений и частичные overrides ролей
+│   ├── citations.py       # общий синтаксис и обход цитат
+│   ├── images.py          # preflight изображений для выбранного формата
 │   └── loader.py          # JSON, внешнее содержимое, пути, graph validation
 ├── document/
 │   ├── generator.py       # DOCX orchestration
@@ -97,9 +147,9 @@ docgen/
 │   ├── citations.py       # {{cite:id}} -> [N]
 │   ├── resources.py       # lookup по ID
 │   ├── sections/          # content, toc, bibliography
-│   └── blocks/            # семь block renderers
+│   └── blocks/            # обработчики блоков
 ├── diagrams/              # chart registry и Matplotlib renderers
-└── presentation/          # PPTX generator, slides, themes
+└── presentation/          # PPTX generator и slides с профилем оформления
 tests/                     # unit, integration, CLI и smoke tests
 ```
 
@@ -109,18 +159,41 @@ tests/                     # unit, integration, CLI и smoke tests
 
 - `document` выбирает `DocumentConfig` и выход `.docx`;
 - `presentation` выбирает `PresentationConfig` и выход `.pptx`.
+- `project` выбирает `Workspace` с одной или двумя целями и опциональными `exports`.
+- `charts` выбирает `ChartsConfig` для `docgen charts export`.
+
+`template` задаёт наследование конфигурации, `extends` задаёт наследование профиля оформления или правил, `base_template` указывает исходный файл Office. Пути считаются от каталога JSON соответствующей цели. Объекты объединяются рекурсивно, массивы заменяются целиком. Требования к структуре, объёму и оформлению находятся в `rules`. Предметные данные храните в шаблонах. `source_document` связывает слайды с исходным документом по ID и ролям.
+
+`inspect --json` показывает `style_sources` и `metric_units`. Сохраняйте происхождение унаследованных свойств, проверяйте совместимость объявленных `units` до рендеринга. Правила `section_rules`, `headings`, `mentions_before`, `require_figure_captions` применяются в `check`. Для `pages` и `text_pages` нужна проверка PDF. Объём `text_pages` оценивается отдельной временной сборкой без рисунков, таблиц и исключённых ролей.
+
+Оформление обоих форматов задаёт `style_profile`: inline объект либо путь к JSON от project root. Маркер профиля обязателен: `kind="document_style"` или `kind="presentation_style"`. При отсутствии поля используются нейтральные defaults. `docgen init` создаёт внешний профиль в `styles/`.
+
+Профиль описывает только оформление, без состава курсовой/дипломной, обязательных разделов или предметной логики. Поля `formatting`, `theme` и старые классы форматирования удалены; слой обратной совместимости не добавлять.
+
+DOCX использует Word paragraph styles для body, заголовков 1–6, списков, ячеек/подписей таблиц, подписей рисунков, библиографии и номеров страниц. Не подменяйте профиль прямым форматированием runs. `None` у вторичного свойства означает наследование body; явно заданные параметры блока имеют приоритет. Исключённый из TOC заголовок сохраняет оформление и получает outline level 9.
+
+PPTX использует типизированные текстовые роли и `SlideBox` с координатами/размерами в долях слайда. Не возвращайте фиксированные координаты и размеры шрифтов в `SlideFactory`. Геометрия, размер слайда, палитра, padding и стили должны проходить валидацию до рендеринга. Переполнение длинным текстом не решается автоматическим разбиением.
+
+Частичное переопределение роли или layout box сохраняет остальные defaults этой роли; Pydantic-модели остаются единственным контрактом. Новые свойства профиля должны иметь реального consumer и проверку результата DOCX/PPTX, а не только тест модели.
 
 Для DOCX:
 
 - секции: `content`, `toc`, `bibliography`;
-- блоки: `paragraph`, `heading`, `bullet_list`, `numbered_list`, `table`, `figure`, `page_break`;
+- блоки: `paragraph`, `heading`, `bullet_list`, `numbered_list`, `table`, `figure`, `form`, `formula`, `page_break`;
 - `content`-секция содержит ровно одно из `content` или `content_file`;
-- внешний content использует тот же массив блоков, что inline content;
+- внешний content использует тот же массив блоков либо поддерживаемое подмножество Markdown.
 - таблицы и рисунки вставляются явно по `ref`, совпадающему с resource ID;
-- цитата внутри абзаца или списка имеет форму `{{cite:id}}`;
-- библиография содержит только использованные источники в порядке первого упоминания.
+- `{{cite:id}}` ссылается на источник, `{{ref:id}}` подставляет номер объекта или раздела. Нумерацию и цитаты разрешайте до рендеринга.
+- `{{metric:имя|comma}}` выводит число с запятой. Сохраняйте в `LoadedProject.metrics` числовые значения и используйте один синтаксис переменных в текстах и шаблонах Word.
+- `{{footnote:id}}` в абзацах и списках создаёт сноску Word. `footnotes` и `bibliography_style` принимают объект или путь к JSON. `language_order` и `language_groups` задают разные способы группировки. `repository_url` дополняет запись адресом репозитория.
+- В `base_template` для Word используйте либо `{{content}}`, либо упорядоченные `{{content:имя}}`. Поддерживайте `template_slot`, геометрию бланков, объединения ячеек и явные разрывы таблиц `rows_per_page` или `break_before_rows` при изменениях предпросмотра.
+- Библиография содержит только использованные источники. По умолчанию действует порядок первого упоминания.
+- `prefix` библиографии допускает только поле `{number}`; литеральные скобки экранируются как `{{` и `}}`;
+- уровни списков 0–8 имеют явные OOXML-определения; каждый блок нумерованного списка получает независимый счётчик.
 
 Для PPTX slide models являются discriminated union. Не возвращайтесь к одной модели со множеством необязательных полей: тип слайда должен требовать ровно свои данные.
+
+Области `metrics`, `steps`, `timeline`, `quote`, `gallery`, `charts` и привязки `template_bindings` должны совпадать в рендере, проверках и HTML. Переполнение оценивается с учётом шрифтов. Общие операции редактора структуры F4 и MCP должны проверять предлагаемое содержимое через загрузчик до атомарной записи и обнаруживать устаревшие правки.
 
 Все модели наследуются от `StrictModel` с `extra="forbid"`. Опечатка в JSON должна приводить к понятной ошибке, а не игнорироваться.
 
@@ -131,8 +204,11 @@ tests/                     # unit, integration, CLI и smoke tests
 - Новый тип секции: модель union в `config/document.py`, renderer в `document/sections/`, импорт регистрации в `sections/__init__.py`, тест.
 - Новый тип блока: модель union, renderer в `document/blocks/`, импорт регистрации, unit и generator test.
 - Новый тип диаграммы: typed resource model, renderer с `DiagramRegistry.register`, импорт в `diagrams/__init__.py`, PNG test и integration test формата-потребителя.
-- Новый тип слайда: отдельная slide model, union, метод `SlideFactory`, typed dispatch в `PresentationGenerator`, тест.
+- Новый тип слайда требует отдельную модель, union, регистрацию в `presentation/renderers.py`, поддержку в `SlideFactory`, проверках макета и предпросмотре, тест.
 - Форматирование DOCX: `document/formatter.py`; проверяйте значения python-docx и нужный OOXML.
+- Профили оформления находятся в `config/document_style.py` и `config/presentation_style.py`. Файлы подключаются через `project/inputs.py`. Стартовые проекты создаёт `project/starters.py`.
+- Каталог `project/templates/catalog.json` задаёт слои и исключения шаблонов. При добавлении шаблона проверьте содержимое wheel и создание проекта из установленного пакета.
+- Для внешних блоков, разделов, слайдов и диаграмм используйте `Component` из `docgen.sdk` и группы `docgen.blocks`, `docgen.sections`, `docgen.slides`, `docgen.charts`. Доступны также `docgen.checks` и `docgen.templates`. Только явно разрешённые дистрибутивы из `DOCGEN_PLUGINS` могут загружать код. `plugins list` читает только метаданные. Проверяйте обнаружение и генерацию в новом процессе.
 - Общая запись файлов: `docgen/io.py`; не дублируйте atomic-save реализацию.
 
 Сохраняйте небольшие модули с одной ответственностью. Регистрация должна происходить через package `__init__.py`, иначе renderer не будет обнаружен при обычном импорте.
@@ -160,18 +236,27 @@ git diff --check
 
 Перед завершением сделайте smoke-сборку обоих форматов в `mktemp -d`, а не внутри репозитория. Визуальные изменения дополнительно откройте в Word/LibreOffice или PowerPoint/LibreOffice Impress.
 
+Тест реального экспорта Microsoft на macOS запускается отдельно через `DOCGEN_TEST_MICROSOFT=1 python -m pytest -q tests/test_pdf_engines.py -k microsoft_exports`. Он открывает временные копии в Word и PowerPoint и требует разрешения macOS на автоматизацию. Обычные тесты не должны открывать эти приложения.
+
+Для временных PDF Microsoft Office использует выделенные каталоги `~/Library/Caches/docgen/word-pdf` и `~/Library/Caches/docgen/powerpoint-pdf`. Приложения запоминают разрешение на запись в эти каталоги. Удаляйте только созданный текущей конвертацией файл, включая ошибки. Проверяйте, что повторная сборка и пересчёт `text_pages` не запрашивают доступ к новой папке.
+
 ## Ошибки и безопасность путей
 
 - Полная валидация выполняется до рендеринга.
+- Значения диаграмм должны быть конечными; значения круговой диаграммы неотрицательны и хотя бы одно положительно. Цвета категорий проверяются до рендеринга.
+- Изображения проверяются на корректность и поддержку выбранным форматом до рендеринга; ошибка содержит ID ресурса и путь.
 - Относительные input paths разрешаются от директории корневого JSON.
 - `..` и симлинки не могут вывести input за project root.
 - Неизвестный resource ref или citation ID — ошибка, а не молчаливый пропуск.
 - Конфигурационный output не может выйти за project root; явный `-o` считается осознанным путём пользователя.
 - Выход сначала сохраняется во временный файл рядом с target, затем заменяется через `os.replace`.
 - Временные диаграммы создаются в `TemporaryDirectory` и удаляются при успехе и исключении.
+- ID ресурсов не используются как пути или имена файлов диаграмм; внутренние имена PNG не являются публичным контрактом.
 - Ошибка не должна повреждать уже существующий target.
+- Несколько результатов записывайте через `staged_outputs`. Проверьте откат при сбое замены и коллизии путей.
+- Изображения в PPTX вписываются в отведённую область с сохранением пропорций и центрированием.
 
-CLI пишет краткую диагностическую ошибку в stderr и возвращает 1. Синтаксические ошибки `argparse` возвращают 2.
+CLI пишет краткую диагностическую ошибку в stderr и возвращает 1. С `--json` диагностика идёт в stdout. Синтаксические ошибки `argparse` возвращают 2. Требования к содержимому проверяет `check`. Черновики с нарушениями правил допускают сборку после успешной валидации входных файлов.
 
 ## Гигиена репозитория
 
@@ -185,6 +270,8 @@ CLI пишет краткую диагностическую ошибку в std
 
 - TOC является Word field и может требовать обновления после открытия.
 - Прохождение OOXML-тестов не гарантирует визуально корректный макет.
-- Нет формул, сносок, HTML/Markdown renderer и внешней plugin-системы.
-- Библиографический текст не форматируется по конкретному стандарту.
+- HTML даёт приближённый просмотр. Проверки страниц зависят от шрифтов и распознавания заголовков в PDF.
+- Поддерживаются подмножества Markdown, Mermaid и LaTeX. Сноски не могут быть вложенными.
+- Автоматический перенос Word повторяет шапку без подписи продолжения. Для точных бланков в LibreOffice используйте высоты строк и выравнивание ячеек, поскольку вертикальное выравнивание всей страницы может игнорироваться.
+- Библиографию и соответствие требованиям конкретной организации нужно проверять вручную.
 - Значения по умолчанию нейтральны; специфические требования задаются только конфигурацией.

@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import TypeAdapter
+from PIL import Image
 
 from docgen.config.document import FigureResource
 from docgen.diagrams import DiagramRegistry
@@ -20,7 +21,8 @@ def test_simple_diagram_creates_png(tmp_path: Path, kind: str):
         }
     )
     output = DiagramRegistry.render(resource, tmp_path)
-    assert output == tmp_path / f"{kind}-1.png"
+    assert output.parent == tmp_path
+    assert output.suffix == ".png"
     assert output.stat().st_size > 0
 
 
@@ -70,3 +72,42 @@ def test_manual_structure_layout_requires_coordinates():
                 "options": {"layout": "manual"},
             }
         )
+
+
+@pytest.mark.parametrize("resource_id", ["../escape", "/absolute", "a/b", "a\\b", "График №1"])
+def test_chart_id_cannot_write_outside_output_directory(tmp_path: Path, resource_id: str):
+    if resource_id == "/absolute":
+        resource_id = str(tmp_path / "absolute")
+    resource = TypeAdapter(FigureResource).validate_python(
+        {"id": resource_id, "type": "bar", "labels": ["A"], "values": [1]}
+    )
+    directory = tmp_path / "charts"
+    output = DiagramRegistry.render(resource, directory)
+    assert output.resolve().parent == directory.resolve()
+    assert output.suffix == ".png"
+    assert output.stat().st_size > 0
+
+
+def test_distinct_chart_ids_have_distinct_files(tmp_path: Path):
+    outputs = []
+    for resource_id in ("a/b", "a_b"):
+        resource = TypeAdapter(FigureResource).validate_python(
+            {"id": resource_id, "type": "bar", "labels": ["A"], "values": [1]}
+        )
+        outputs.append(DiagramRegistry.render(resource, tmp_path))
+    assert outputs[0] != outputs[1]
+    assert all(path.is_file() for path in outputs)
+
+
+@pytest.mark.parametrize("magnitude", [1e308, 1e-308])
+def test_pie_renders_extreme_finite_values_without_losing_slices(tmp_path: Path, magnitude):
+    resource = TypeAdapter(FigureResource).validate_python({
+        "id": "extreme-pie", "type": "pie", "labels": ["A", "B"],
+        "values": [magnitude, magnitude], "colors": ["#ff0000", "#0000ff"],
+        "options": {"figsize": [2, 2], "dpi": 72, "show_percentages": False},
+    })
+    output = DiagramRegistry.render(resource, tmp_path)
+    with Image.open(output) as image:
+        colors = {color: count for count, color in image.convert("RGB").getcolors(image.width * image.height)}
+    assert colors.get((255, 0, 0), 0) > 100
+    assert colors.get((0, 0, 255), 0) > 100

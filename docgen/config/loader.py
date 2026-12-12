@@ -1,33 +1,36 @@
-"""Load and fully resolve a docgen project configuration."""
+"""Resolve a project to a complete, validated intermediate representation."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-import json
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-import re
-from typing import Any
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ValidationError
 
-from .document import (
-    BulletListBlock,
-    ContentBlock,
-    ContentSection,
-    DocumentConfig,
-    ImageFigure,
-    NumberedListBlock,
-    ParagraphBlock,
+from docgen.components import validate_components
+from docgen.project.files import inherit, read_json, validation_error
+from docgen.project.inputs import prepare
+
+from .citations import FOOTNOTE_PATTERN, iter_citation_ids, iter_citation_text
+from .document import DocumentConfig
+from .document_style import DocumentStyleProfile
+from .images import validate_image
+from .numbering import plan_document
+from .paths import (
+    ConfigLoadError,
+    resolve_project_output,
+    resolve_project_path,
+    track_inputs,
 )
 from .presentation import PresentationConfig
+from .presentation_style import PresentationStyleProfile
+from .resources import ImageFigure
 
 ProjectConfig = DocumentConfig | PresentationConfig
-_CONTENT_ADAPTER = TypeAdapter(list[ContentBlock])
-_CITATION_PATTERN = re.compile(r"\{\{cite:([A-Za-z0-9_.-]+)\}\}")
-
-
-class ConfigLoadError(ValueError):
-    """A project cannot be read or does not satisfy the complete contract."""
+_MODELS = {
+    "document": (DocumentConfig, DocumentStyleProfile),
+    "presentation": (PresentationConfig, PresentationStyleProfile),
+}
 
 
 @dataclass(frozen=True)
@@ -35,115 +38,137 @@ class LoadedProject:
     config: ProjectConfig
     source: Path
     root: Path
+    metrics: dict = field(default_factory=dict)
+    origins: dict[int, Path] = field(default_factory=dict)
+    dependencies: frozenset[Path] = frozenset()
+    exports: frozenset[str] = frozenset()
+    style_sources: dict[str, str] = field(default_factory=dict)
+    metric_units: dict[str, str] = field(default_factory=dict)
 
 
-def resolve_project_path(root: Path, relative: Path) -> Path:
-    root = root.resolve(strict=True)
-    try:
-        candidate = (root / relative).resolve(strict=True)
-    except FileNotFoundError as error:
-        raise ConfigLoadError(f"project file not found: {relative}") from error
-    if not candidate.is_relative_to(root):
-        raise ConfigLoadError(f"path is outside project root: {relative}")
-    return candidate
-
-
-def resolve_project_output(root: Path, relative: Path) -> Path:
-    root = root.resolve(strict=True)
-    candidate = (root / relative).resolve(strict=False)
-    if not candidate.is_relative_to(root):
-        raise ConfigLoadError(f"output path is outside project root: {relative}")
-    return candidate
-
-
-def _read_json(path: Path) -> Any:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError as error:
-        raise ConfigLoadError(f"configuration file not found: {path}") from error
-    except UnicodeDecodeError as error:
-        raise ConfigLoadError(f"configuration is not UTF-8: {path}") from error
-    except json.JSONDecodeError as error:
-        raise ConfigLoadError(
-            f"invalid JSON in {path}: line {error.lineno}, column {error.colno}: {error.msg}"
-        ) from error
-
-
-def _validation_error(source: Path, error: ValidationError) -> ConfigLoadError:
-    lines = []
-    for issue in error.errors(include_url=False):
-        location = ".".join(str(part) for part in issue["loc"])
-        lines.append(f"{source}: {location}: {issue['msg']}")
-    return ConfigLoadError("\n".join(lines))
-
-
-def _resolve_content(config: DocumentConfig, root: Path, source: Path) -> DocumentConfig:
-    sections = []
-    for index, section in enumerate(config.sections):
-        if not isinstance(section, ContentSection) or section.content_file is None:
-            sections.append(section)
-            continue
-        content_path = resolve_project_path(root, section.content_file)
-        try:
-            blocks = _CONTENT_ADAPTER.validate_python(_read_json(content_path))
-        except ValidationError as error:
-            raise _validation_error(content_path, error) from error
-        sections.append(section.model_copy(update={"content": blocks, "content_file": None}))
-    try:
-        return DocumentConfig.model_validate(
-            config.model_copy(update={"sections": sections}).model_dump(by_alias=True)
-        )
-    except ValidationError as error:
-        raise _validation_error(source, error) from error
-
-
-def _resolve_images(config: ProjectConfig, root: Path) -> ProjectConfig:
+def _resolve_images(config: ProjectConfig, root: Path, target_kind: str) -> ProjectConfig:
     figures = []
     for figure in config.resources.figures:
         if isinstance(figure, ImageFigure):
-            figure = figure.model_copy(update={"path": resolve_project_path(root, figure.path)})
+            try:
+                path = resolve_project_path(root, figure.path)
+                validate_image(path, target_kind)
+            except ValueError as error:
+                raise ConfigLoadError(f"figure {figure.id!r}: {error}") from error
+            figure = figure.model_copy(update={"path": path})
         figures.append(figure)
     resources = config.resources.model_copy(update={"figures": figures})
     return config.model_copy(update={"resources": resources})
 
 
-def _iter_citation_text(config: DocumentConfig):
-    for section in config.sections:
-        if not isinstance(section, ContentSection) or section.content is None:
-            continue
-        for block in section.content:
-            if isinstance(block, ParagraphBlock):
-                yield block.text
-            elif isinstance(block, (BulletListBlock, NumberedListBlock)):
-                yield from block.items
-
-
-def _validate_citations(config: DocumentConfig) -> None:
+def _validate_document(config: DocumentConfig, linked: bool, metrics: dict):
     known = {reference.id for reference in config.references}
-    for text in _iter_citation_text(config):
-        for citation_id in _CITATION_PATTERN.findall(text):
+    for text in iter_citation_text(config):
+        for citation_id in iter_citation_ids(text):
             if citation_id not in known:
                 raise ConfigLoadError(f"unknown citation: {citation_id}")
+    plan_document(config)
+    if config.base_template and not linked:
+        from docgen.document.templates import validate_template
+
+        validate_template(config, metrics)
 
 
-def load_project(path: Path | str) -> LoadedProject:
-    source = Path(path).resolve(strict=False)
-    data = _read_json(source)
-    if not isinstance(data, dict):
+def _slide_sources(document: DocumentConfig):
+    from docgen.project.citations import CitationRegistry
+    from docgen.project.markdown import visible_text
+
+    citations = CitationRegistry.from_document(document)
+    numbers = plan_document(document)
+
+    def resolve(value):
+        value = value.replace("{{field:page_count}}", "…").replace("{{field:pages}}", "…")
+        return numbers.resolve(citations.replace(FOOTNOTE_PATTERN.sub("", value)))
+
+    captions = {f.id: f.caption for f in document.resources.figures}
+    result = []
+    for section in document.sections:
+        item = section.model_dump(mode="json", exclude_none=True)
+        if "title" in item:
+            item["title"] = resolve(item["title"])
+        blocks = item.get("content", []) if section.type == "content" else []
+        for block in blocks:
+            if block["type"] in ("paragraph", "heading"):
+                block["text"] = resolve(visible_text(block["text"], block.get("markup")))
+            if block["type"] == "figure":
+                caption = block.get("caption", captions[block["ref"]])
+                if caption:
+                    block["caption"] = resolve(caption)
+            if block["type"] in ("bullet_list", "numbered_list"):
+                block["items"] = [resolve(visible_text(s, block.get("markup"))) for s in block["items"]]
+        result.append(item)
+        result.extend(blocks)
+    return result
+
+
+def _load(source: Path, *, linked=False, charts_only=False) -> LoadedProject:
+    raw = read_json(source)
+    if not isinstance(raw, dict):
         raise ConfigLoadError(f"configuration root must be an object: {source}")
-    kind = data.get("kind")
-    model = DocumentConfig if kind == "document" else PresentationConfig if kind == "presentation" else None
-    if model is None:
+    kind = raw.get("kind")
+    if not isinstance(kind, str) or kind not in _MODELS:
         raise ConfigLoadError(f"unsupported project kind: {kind!r}")
+    if linked and kind != "document":
+        raise ConfigLoadError(f"source_document must be a document: {source}")
+    model, style_type = _MODELS[kind]
+    root = source.parent
     try:
-        config: ProjectConfig = model.model_validate(data)
-    except ValidationError as error:
-        raise _validation_error(source, error) from error
+        template_sources = {} if "template" in raw else None
+        raw = inherit(root, raw, "template", (source,), origins=template_sources)
+        parent = None
+        if kind == "presentation" and isinstance(raw.get("source_document"), str):
+            parent = _load(
+                resolve_project_path(root, Path(raw["source_document"])), linked=True, charts_only=charts_only
+            )
+        origins = {}
+        style_sources, units = {}, {}
+        data, metrics = prepare(
+            source, raw, style_type, parent, origins, style_sources=style_sources, units=units
+        )
+        if template_sources and isinstance(raw.get("style_profile"), dict):
+            for name in style_sources:
+                # Inline profile fields may originate in a project template.
+                # Preserve the attribution of fields inherited via profile.extends.
+                if style_sources[name] == source.name:
+                    style_sources[name] = template_sources.get(f"style_profile.{name}", source.name)
+        config = model.model_validate(data)
+        resolve_project_output(root, config.output)
+        if config.base_template is not None:
+            base = resolve_project_path(root, config.base_template)
+            if base.suffix.lower() != config.output.suffix.lower():
+                raise ConfigLoadError(f"base_template must use {config.output.suffix}: {base}")
+            if resolve_project_output(root, config.output) == base:
+                raise ConfigLoadError("base_template cannot also be the output")
+            config = config.model_copy(update={"base_template": base})
+        target = "presentation" if linked else kind
+        config = _resolve_images(config, root, "charts" if charts_only else target)
+        if isinstance(config, DocumentConfig):
+            from docgen.project.statistics import expand_counts
 
-    root = source.parent.resolve(strict=True)
-    if isinstance(config, DocumentConfig):
-        config = _resolve_content(config, root, source)
-    config = _resolve_images(config, root)
-    if isinstance(config, DocumentConfig):
-        _validate_citations(config)
-    return LoadedProject(config=config, source=source, root=root)
+            config = expand_counts(config)
+            _validate_document(config, linked or charts_only, metrics)
+        else:
+            from .presentation import resolve_slides
+
+            config = resolve_slides(
+                config, _slide_sources(parent.config) if parent else [], charts_only=charts_only
+            )
+        validate_components(config)
+        return LoadedProject(
+            config, source, root, metrics, origins, style_sources=style_sources, metric_units=units
+        )
+    except ValidationError as error:
+        raise validation_error(source, error) from error
+    except (ValueError, OSError) as error:
+        raise ConfigLoadError(f"{source}: {error}") from error
+
+
+def load_project(path: Path | str, *, charts_only=False) -> LoadedProject:
+    source = Path(path).resolve(strict=False)
+    with track_inputs(source) as inputs:
+        return replace(_load(source, charts_only=charts_only), dependencies=frozenset(inputs))

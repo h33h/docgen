@@ -22,7 +22,7 @@ def minimal_presentation(**overrides):
 def test_minimal_presentation_is_valid():
     config = PresentationConfig.model_validate(minimal_presentation())
     assert config.output == Path("presentation.pptx")
-    assert config.theme == "classic"
+    assert config.style_profile.kind == "presentation_style"
     assert [slide.type for slide in config.slides] == ["title", "text"]
 
 

@@ -8,6 +8,7 @@ from docgen.config.document import ContentBlock, DocumentConfig
 from docgen.document.blocks import BlockRendererRegistry, RenderContext
 from docgen.document.citations import CitationRegistry
 from docgen.document.resources import ResourceError, ResourceRegistry
+from docgen.document.formatter import DocumentFormatter
 
 
 def make_context(tmp_path: Path):
@@ -48,9 +49,9 @@ def make_context(tmp_path: Path):
             ],
         }
     )
-    return RenderContext(
-        Document(), config, CitationRegistry([]), tmp_path, tmp_path / "temp"
-    )
+    doc = Document()
+    DocumentFormatter(config.style_profile).apply(doc)
+    return RenderContext(doc, config, CitationRegistry([]), tmp_path, tmp_path / "temp")
 
 
 def test_resource_blocks_render_table_and_image(tmp_path: Path):
@@ -93,9 +94,13 @@ def test_chart_figure_is_materialized_only_in_temp_directory(tmp_path: Path):
         }
     )
     temp_dir = tmp_path / "temp"
-    context = RenderContext(Document(), config, CitationRegistry([]), tmp_path, temp_dir)
+    doc = Document()
+    DocumentFormatter(config.style_profile).apply(doc)
+    context = RenderContext(doc, config, CitationRegistry([]), tmp_path, temp_dir)
     block = TypeAdapter(ContentBlock).validate_python({"type": "figure", "ref": "chart"})
     BlockRendererRegistry.render(block, context)
     assert len(context.doc.inline_shapes) == 1
-    assert (temp_dir / "chart.png").stat().st_size > 0
-    assert not (tmp_path / "chart.png").exists()
+    charts = list(temp_dir.glob("*.png"))
+    assert len(charts) == 1
+    assert charts[0].stat().st_size > 0
+    assert list(tmp_path.glob("*.png")) == []

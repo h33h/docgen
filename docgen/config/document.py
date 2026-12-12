@@ -2,50 +2,37 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from pathlib import Path
+from string import Formatter
 from typing import Annotated, Literal
 
-from pydantic import Field, PositiveFloat, PositiveInt, model_validator
+from pydantic import Field, PositiveInt, model_validator
 
+from docgen.components import extend
+
+from .bibliography import BibliographyStyle, Reference
+from .bibliography import ReferenceConfig as ReferenceConfig
 from .common import Alignment, StrictModel
-
-
-class MarginsConfig(StrictModel):
-    left_cm: PositiveFloat = 2
-    right_cm: PositiveFloat = 2
-    top_cm: PositiveFloat = 2
-    bottom_cm: PositiveFloat = 2
-
-
-class FontConfig(StrictModel):
-    name: str = "Arial"
-    size_pt: PositiveFloat = 11
-
-
-class PageNumberConfig(StrictModel):
-    position: Literal["off", "header", "footer"] = "off"
-    alignment: Alignment = Alignment.CENTER
-
-
-class DocumentFormatting(StrictModel):
-    page_size: Literal["A4", "LETTER"] = "A4"
-    orientation: Literal["portrait", "landscape"] = "portrait"
-    margins: MarginsConfig = Field(default_factory=MarginsConfig)
-    font: FontConfig = Field(default_factory=FontConfig)
-    heading_sizes_pt: dict[int, PositiveFloat] = Field(
-        default_factory=lambda: {1: 18, 2: 16, 3: 14, 4: 12, 5: 11, 6: 11}
-    )
-    line_spacing: PositiveFloat = 1.15
-    first_line_indent_cm: float = 0
-    space_before_pt: float = 0
-    space_after_pt: float = 0
-    page_number: PageNumberConfig = Field(default_factory=PageNumberConfig)
-
-    @model_validator(mode="after")
-    def heading_levels_are_complete(self):
-        if set(self.heading_sizes_pt) != set(range(1, 7)):
-            raise ValueError("heading_sizes_pt must define levels 1 through 6")
-        return self
+from .document_style import DocumentPageStyle, DocumentStyleProfile, PageSize
+from .math import MathFormat, latex_xml, paragraph_chunks
+from .native_charts import NATIVE_CHARTS
+from .project import ProjectBase
+from .resources import BarFigure as BarFigure
+from .resources import CategoryFigure as CategoryFigure
+from .resources import ChartOptions as ChartOptions
+from .resources import FigureResource as FigureResource
+from .resources import HorizontalBarFigure as HorizontalBarFigure
+from .resources import ImageFigure as ImageFigure
+from .resources import PieFigure as PieFigure
+from .resources import PieOptions as PieOptions
+from .resources import ResourcesConfig
+from .resources import StructureConnection as StructureConnection
+from .resources import StructureFigure as StructureFigure
+from .resources import StructureNode as StructureNode
+from .resources import StructureOptions as StructureOptions
+from .resources import TableResource as TableResource
+from .style_common import NonNegativeNumber, PositiveNumber
 
 
 class DocumentMetadata(StrictModel):
@@ -57,50 +44,179 @@ class DocumentMetadata(StrictModel):
     category: str | None = None
 
 
-class ParagraphBlock(StrictModel):
+class DocumentNode(StrictModel):
+    id: str | None = Field(default=None, pattern=r"^[\w.-]+$")
+    role: str | None = Field(default=None, min_length=1)
+
+
+class MarkedBlock(DocumentNode):
+    markup: Literal["markdown"] | None = None
+
+    @model_validator(mode="after")
+    def checked_markup(self):
+        if self.markup:
+            from docgen.project.markdown import inline_spans
+
+            for value in self.items if hasattr(self, "items") else [self.text]:
+                inline_spans(value, self.markup)
+        return self
+
+
+class ParagraphBlock(MarkedBlock):
     type: Literal["paragraph"]
+    math: MathFormat | None = None
     text: str
-    alignment: Alignment = Alignment.LEFT
-    bold: bool = False
-    italic: bool = False
+    alignment: Alignment | None = None
+    bold: bool | None = None
+    italic: bool | None = None
     space_before_pt: float | None = None
     space_after_pt: float | None = None
 
+    @model_validator(mode="after")
+    def inline_syntax(self):
+        for kind, value in paragraph_chunks(self.text, self.math):
+            if kind == "math" and "{{footnote:" in value:
+                raise ValueError("footnotes must be outside inline math")
+            if kind == "math" and self.math == "latex":
+                latex_xml(value)
+        return self
 
-class HeadingBlock(StrictModel):
+
+class HeadingBlock(MarkedBlock):
     type: Literal["heading"]
     text: str
     level: int = Field(ge=1, le=6)
-    alignment: Alignment = Alignment.LEFT
+    alignment: Alignment | None = None
     include_in_toc: bool = True
+    numbered: bool | None = None
 
 
-class BulletListBlock(StrictModel):
+class BulletListBlock(MarkedBlock):
     type: Literal["bullet_list"]
     items: list[str] = Field(min_length=1)
     level: int = Field(default=0, ge=0, le=8)
 
 
-class NumberedListBlock(StrictModel):
+class NumberedListBlock(MarkedBlock):
     type: Literal["numbered_list"]
     items: list[str] = Field(min_length=1)
     level: int = Field(default=0, ge=0, le=8)
     start: PositiveInt = 1
 
 
-class TableBlock(StrictModel):
+class TableBlock(DocumentNode):
     type: Literal["table"]
     ref: str
+    caption: str | None = None
+    rows_per_page: PositiveInt | None = None
+    break_before_rows: list[PositiveInt] = Field(default_factory=list)
+    column_alignments: list[Alignment] | None = None
+
+    @model_validator(mode="after")
+    def split_options(self):
+        if self.rows_per_page and self.break_before_rows:
+            raise ValueError("cannot combine rows_per_page and break_before_rows")
+        if self.break_before_rows != sorted(set(self.break_before_rows)):
+            raise ValueError("break_before_rows must be strictly increasing")
+        return self
+
+    def breaks(self, row_count: int):
+        if self.rows_per_page:
+            return range(self.rows_per_page, row_count, self.rows_per_page)
+        return self.break_before_rows
+
+    def validate_for(self, table: TableResource):
+        if self.column_alignments is not None and len(self.column_alignments) != len(table.rows[0]):
+            raise ValueError(f"{self.ref}: column_alignments must match table width")
+        breaks = self.breaks(len(table.rows))
+        if breaks and breaks[-1] >= len(table.rows):
+            raise ValueError(f"{self.ref}: break_before_rows outside table")
+        for merge in table.merges:
+            first = merge.row - int(table.headers is not None)
+            part = bisect_right(breaks, first)
+            if part < len(breaks) and breaks[part] < first + merge.row_span:
+                raise ValueError(f"{self.ref}: merged cells cannot cross table breaks")
 
 
-class FigureBlock(StrictModel):
+class FigureBlock(DocumentNode):
     type: Literal["figure"]
+    native: bool = False
     ref: str
-    width_inches: PositiveFloat | None = None
+    caption: str | None = None
+    width_inches: PositiveNumber | None = None
 
 
-class PageBreakBlock(StrictModel):
+class PageBreakBlock(DocumentNode):
     type: Literal["page_break"]
+
+
+class FormulaBlock(DocumentNode):
+    type: Literal["formula"]
+    format: MathFormat = "unicode"
+    expression: str = Field(min_length=1, pattern=r"\S")
+    explanations: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check_math(self):
+        if self.format == "latex":
+            latex_xml(self.expression)
+        return self
+
+
+VerticalAlignment = Literal["top", "center", "bottom"]
+
+
+class FormCell(StrictModel):
+    text: str
+    column_span: int = Field(default=1, ge=1, le=63)
+    vertical_alignment: VerticalAlignment | None = None
+    signature_line: bool = False
+    alignment: Alignment | None = None
+    bold: bool | None = None
+    italic: bool | None = None
+    font_size_pt: PositiveNumber | None = None
+    space_before_pt: NonNegativeNumber | None = None
+    space_after_pt: NonNegativeNumber | None = None
+
+
+class FormBlock(DocumentNode):
+    type: Literal["form"]
+    borders: Literal["grid", "none"] = "none"
+    rows: list[Annotated[list[FormCell], Field(min_length=1)]] = Field(min_length=1)
+    widths: list[PositiveNumber] | None = None
+    width_cm: PositiveNumber | None = None
+    padding_cm: NonNegativeNumber | None = None
+    alignment: Literal["left", "center", "right"] | None = None
+    row_heights_cm: list[PositiveNumber | None] | None = None
+    height_rule: Literal["exact", "at_least"] = "at_least"
+
+    @property
+    def columns(self) -> int:
+        return sum(cell.column_span for cell in self.rows[0])
+
+    @model_validator(mode="after")
+    def columns_match(self):
+        columns = self.columns
+        if any(sum(cell.column_span for cell in row) != columns for row in self.rows):
+            raise ValueError("form rows must have the same width")
+        if self.widths is not None and len(self.widths) != columns:
+            raise ValueError("form widths must match row width")
+        if self.row_heights_cm is not None and len(self.row_heights_cm) != len(self.rows):
+            raise ValueError("row_heights_cm must match the number of form rows")
+        if self.height_rule == "exact" and not self.row_heights_cm:
+            raise ValueError("exact height requires row_heights_cm")
+        return self
+
+    def validate_for(self, page: DocumentPageStyle) -> None:
+        width, height = page.dimensions_cm
+        usable_width = width - page.margins.left_cm - page.margins.right_cm
+        usable_height = height - page.margins.top_cm - page.margins.bottom_cm
+        if self.width_cm and self.width_cm > usable_width + 1e-6:
+            raise ValueError("form width exceeds page content width")
+        if any(h and h > usable_height + 1e-6 for h in self.row_heights_cm or []):
+            raise ValueError("form row exceeds page content height")
+        if self.padding_cm and 2 * self.padding_cm >= (self.width_cm or usable_width):
+            raise ValueError("form padding must leave positive content width")
 
 
 ContentBlock = Annotated[
@@ -110,183 +226,50 @@ ContentBlock = Annotated[
     | NumberedListBlock
     | TableBlock
     | FigureBlock
+    | FormulaBlock
+    | FormBlock
     | PageBreakBlock,
     Field(discriminator="type"),
 ]
+ContentBlock = extend("block", DocumentNode, ContentBlock)
 
 
-class TableResource(StrictModel):
-    id: str
-    headers: list[str] | None = None
-    rows: list[list[str]] = Field(min_length=1)
-    column_widths_cm: list[PositiveFloat] | None = None
-    caption: str | None = None
-
-    @model_validator(mode="after")
-    def rows_have_consistent_width(self):
-        widths = {len(row) for row in self.rows}
-        if self.headers is not None:
-            widths.add(len(self.headers))
-        if len(widths) != 1 or 0 in widths:
-            raise ValueError("table rows and headers must have the same width")
-        column_count = next(iter(widths))
-        if self.column_widths_cm is not None and len(self.column_widths_cm) != column_count:
-            raise ValueError("column_widths_cm must match table width")
-        return self
+class SectionMargins(StrictModel):
+    left_cm: PositiveNumber | None = None
+    right_cm: PositiveNumber | None = None
+    top_cm: PositiveNumber | None = None
+    bottom_cm: PositiveNumber | None = None
 
 
-class ChartOptions(StrictModel):
-    figsize: tuple[PositiveFloat, PositiveFloat] = (10, 7)
-    dpi: PositiveInt = 300
-    show_values: bool = True
-    grid: bool = False
-    xlabel: str | None = None
-    ylabel: str | None = None
+class SectionPage(StrictModel):
+    show_number: bool = True
+    start: PositiveInt | None = None
+    size: PageSize | None = None
+    orientation: Literal["portrait", "landscape"] | None = None
+    margins: SectionMargins | None = None
+    vertical_alignment: VerticalAlignment = "top"
+
+    def layout(self, defaults: DocumentPageStyle) -> DocumentPageStyle:
+        overrides = self.model_dump(include={"size", "orientation"}, exclude_none=True)
+        if self.margins:
+            overrides["margins"] = defaults.margins.model_dump() | self.margins.model_dump(exclude_none=True)
+        return DocumentPageStyle.model_validate(defaults.model_dump() | overrides)
 
 
-class PieOptions(StrictModel):
-    figsize: tuple[PositiveFloat, PositiveFloat] = (10, 7)
-    dpi: PositiveInt = 300
-    show_percentages: bool = True
-    start_angle: float = 90
-    minimum_label_percent: float = Field(default=3, ge=0, le=100)
-
-
-class ImageFigure(StrictModel):
-    id: str
-    type: Literal["image"]
-    path: Path
-    caption: str | None = None
-    width_inches: PositiveFloat = 6
-
-
-class CategoryFigure(StrictModel):
-    id: str
-    labels: list[str] = Field(min_length=1)
-    values: list[float] = Field(min_length=1)
-    caption: str | None = None
+class SectionBase(DocumentNode):
     title: str | None = None
-    colors: list[str] | None = None
-    width_inches: PositiveFloat = 6
-
-    @model_validator(mode="after")
-    def category_lengths_match(self):
-        if len(self.labels) != len(self.values):
-            raise ValueError("figure labels and values must have equal length")
-        if self.colors is not None and len(self.colors) != len(self.labels):
-            raise ValueError("figure colors must match labels")
-        return self
+    template_slot: str | None = Field(default=None, pattern=r"^[\w.-]+$")
+    page_break_before: bool = False
+    page: SectionPage | None = None
 
 
-class BarFigure(CategoryFigure):
-    type: Literal["bar"]
-    options: ChartOptions = Field(default_factory=ChartOptions)
-
-
-class HorizontalBarFigure(CategoryFigure):
-    type: Literal["horizontal_bar"]
-    options: ChartOptions = Field(default_factory=ChartOptions)
-
-
-class PieFigure(CategoryFigure):
-    type: Literal["pie"]
-    options: PieOptions = Field(default_factory=PieOptions)
-
-
-class StructureNode(StrictModel):
-    id: str
-    label: str
-    x: float | None = None
-    y: float | None = None
-    shape: Literal["rect", "circle"] = "rect"
-    size: PositiveFloat | None = None
-    width: PositiveFloat | None = None
-    height: PositiveFloat | None = None
-    color: str = "#95a5a6"
-    font_size: PositiveFloat = 10
-
-
-class StructureConnection(StrictModel):
-    from_id: str = Field(alias="from")
-    to_id: str = Field(alias="to")
-    label: str | None = None
-
-
-class StructureOptions(StrictModel):
-    figsize: tuple[PositiveFloat, PositiveFloat] = (10, 7)
-    dpi: PositiveInt = 300
-    layout: Literal["manual", "tree", "grid", "force"] = "manual"
-    layout_direction: Literal["TB", "LR"] = "TB"
-    node_spacing: PositiveFloat = 0.15
-    level_spacing: PositiveFloat = 0.2
-    grid_columns: PositiveInt | None = None
-    force_iterations: PositiveInt = 50
-    force_k: PositiveFloat = 0.3
-    force_repulsion: PositiveFloat = 0.1
-    adjust_overlaps: bool = True
-    overlap_iterations: PositiveInt = 10
-    minimum_padding: float = Field(default=0.02, ge=0)
-    bounds_margin: float = Field(default=0.05, ge=0)
-
-
-class StructureFigure(StrictModel):
-    id: str
-    type: Literal["structure"]
-    nodes: list[StructureNode] = Field(min_length=1)
-    connections: list[StructureConnection] = Field(default_factory=list)
-    caption: str | None = None
-    title: str | None = None
-    width_inches: PositiveFloat = 6
-    options: StructureOptions = Field(default_factory=StructureOptions)
-
-    @model_validator(mode="after")
-    def graph_is_consistent(self):
-        node_ids = [node.id for node in self.nodes]
-        if len(node_ids) != len(set(node_ids)):
-            raise ValueError("duplicate structure node id")
-        known = set(node_ids)
-        for connection in self.connections:
-            if connection.from_id not in known or connection.to_id not in known:
-                raise ValueError("connection references unknown structure node")
-        if self.options.layout == "manual" and any(
-            node.x is None or node.y is None for node in self.nodes
-        ):
-            raise ValueError("manual structure layout requires x and y for every node")
-        return self
-
-
-FigureResource = Annotated[
-    ImageFigure | BarFigure | HorizontalBarFigure | PieFigure | StructureFigure,
-    Field(discriminator="type"),
-]
-
-
-class ResourcesConfig(StrictModel):
-    tables: list[TableResource] = Field(default_factory=list)
-    figures: list[FigureResource] = Field(default_factory=list)
-
-    @model_validator(mode="after")
-    def ids_are_unique(self):
-        table_ids = [table.id for table in self.tables]
-        figure_ids = [figure.id for figure in self.figures]
-        if len(table_ids) != len(set(table_ids)):
-            raise ValueError("duplicate table resource id")
-        if len(figure_ids) != len(set(figure_ids)):
-            raise ValueError("duplicate figure resource id")
-        return self
-
-
-class ReferenceConfig(StrictModel):
-    id: str
-    text: str
-
-
-class ContentSection(StrictModel):
+class ContentSection(SectionBase):
     type: Literal["content"]
     title: str | None = None
+    title_alignment: Alignment | None = None
     level: int = Field(default=1, ge=1, le=6)
     include_in_toc: bool = True
-    page_break_before: bool = False
+    numbered: bool | None = None
     content: list[ContentBlock] | None = None
     content_file: Path | None = None
 
@@ -297,12 +280,11 @@ class ContentSection(StrictModel):
         return self
 
 
-class TocSection(StrictModel):
+class TocSection(SectionBase):
     type: Literal["toc"]
     title: str | None = "Contents"
     min_level: int = Field(default=1, ge=1, le=6)
     max_level: int = Field(default=3, ge=1, le=6)
-    page_break_before: bool = False
 
     @model_validator(mode="after")
     def level_range_is_ordered(self):
@@ -311,16 +293,24 @@ class TocSection(StrictModel):
         return self
 
 
-class BibliographySection(StrictModel):
+class BibliographySection(SectionBase):
     type: Literal["bibliography"]
     title: str | None = "Sources"
-    page_break_before: bool = False
     prefix: str = "{number} "
 
     @model_validator(mode="after")
     def prefix_contains_number(self):
-        if "{number}" not in self.prefix:
+        try:
+            fields = list(Formatter().parse(self.prefix))
+        except ValueError as error:
+            raise ValueError(f"invalid bibliography prefix: {error}") from error
+        if not any(field == "number" for _, field, _, _ in fields):
             raise ValueError("bibliography prefix must contain {number}")
+        if any(
+            field is not None and (field != "number" or spec or conversion)
+            for _, field, spec, conversion in fields
+        ):
+            raise ValueError("bibliography prefix supports only the {number} field")
         return self
 
 
@@ -328,15 +318,52 @@ DocumentSection = Annotated[
     ContentSection | TocSection | BibliographySection,
     Field(discriminator="type"),
 ]
+DocumentSection = extend("section", SectionBase, DocumentSection)
 
 
-class DocumentConfig(StrictModel):
+def section_blocks(section: DocumentSection) -> list[ContentBlock]:
+    """Only content sections own the core block list. Plugins may use their own content fields."""
+    return section.content or [] if isinstance(section, ContentSection) else []
+
+
+NumberingScope = Literal["off", "global", "chapter"]
+
+
+class DocumentNumbering(StrictModel):
+    headings: bool = False
+    figures: NumberingScope = "off"
+    tables: NumberingScope = "off"
+    formulas: NumberingScope = "off"
+    figure_label: str = "Рисунок"
+    table_label: str = "Таблица"
+    table_continuation_label: str = "Продолжение таблицы"
+    appendix_label: str = "Приложение"
+    separator: str = " – "
+    alphabet: str = Field(default="АБВГДЕЖИКЛМНПРСТУФХЦШЩЭЮЯ", min_length=1)
+    single_global: bool = False
+
+    @model_validator(mode="after")
+    def unique_letters(self):
+        if not self.alphabet.isalpha() or len(set(self.alphabet)) != len(self.alphabet):
+            raise ValueError("appendix alphabet must contain unique letters")
+        return self
+
+
+class DocumentConfig(ProjectBase):
     kind: Literal["document"]
     output: Path = Path("document.docx")
+    numbering: DocumentNumbering = Field(default_factory=DocumentNumbering)
     metadata: DocumentMetadata = Field(default_factory=DocumentMetadata)
-    formatting: DocumentFormatting = Field(default_factory=DocumentFormatting)
+    style_profile: DocumentStyleProfile | Path = Field(
+        default_factory=lambda: DocumentStyleProfile(kind="document_style")
+    )
     resources: ResourcesConfig = Field(default_factory=ResourcesConfig)
-    references: list[ReferenceConfig] = Field(default_factory=list)
+    bibliography_style: BibliographyStyle = Field(default_factory=BibliographyStyle)
+    footnotes: dict[
+        Annotated[str, Field(pattern=r"^[\w.-]+$")],
+        Annotated[str, Field(pattern=r"\S")],
+    ] = Field(default_factory=dict)
+    references: list[Reference] = Field(default_factory=list)
     sections: list[DocumentSection] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -346,14 +373,26 @@ class DocumentConfig(StrictModel):
         reference_ids = [reference.id for reference in self.references]
         if len(reference_ids) != len(set(reference_ids)):
             raise ValueError("duplicate reference id")
-        table_ids = {table.id for table in self.resources.tables}
-        figure_ids = {figure.id for figure in self.resources.figures}
+        for key, note in self.footnotes.items():
+            if "{{footnote:" in note:
+                raise ValueError(f"nested footnote: {key}")
+            if "{{field:" in note:
+                raise ValueError(f"page fields are unsupported in footnotes: {key}")
+        tables = {table.id: table for table in self.resources.tables}
+        figures = {figure.id: figure for figure in self.resources.figures}
         for section in self.sections:
+            if section.template_slot and self.base_template is None:
+                raise ValueError("template_slot requires a base_template")
             if not isinstance(section, ContentSection) or section.content is None:
                 continue
             for block in section.content:
-                if isinstance(block, TableBlock) and block.ref not in table_ids:
-                    raise ValueError(f"unknown table resource: {block.ref}")
-                if isinstance(block, FigureBlock) and block.ref not in figure_ids:
-                    raise ValueError(f"unknown figure resource: {block.ref}")
+                if isinstance(block, TableBlock):
+                    if block.ref not in tables:
+                        raise ValueError(f"unknown table resource: {block.ref}")
+                    block.validate_for(tables[block.ref])
+                if isinstance(block, FigureBlock):
+                    if block.ref not in figures:
+                        raise ValueError(f"unknown figure resource: {block.ref}")
+                    if block.native and figures[block.ref].type not in NATIVE_CHARTS:
+                        raise ValueError(f"unsupported native chart resource: {block.ref}")
         return self

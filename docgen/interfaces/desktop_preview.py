@@ -1,0 +1,226 @@
+"""Drawing helpers for the in-app Tk outline preview."""
+
+from __future__ import annotations
+
+import tkinter as tk
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from PIL import Image, ImageTk
+
+from docgen.components import preview_text
+from docgen.config.citations import note_fragments
+from docgen.config.numbering import plan_document
+from docgen.project.citations import CitationRegistry
+from docgen.resources import ResourceRegistry
+
+
+class Preview(tk.Canvas):
+    def __init__(self, parent):
+        super().__init__(parent, width=420, height=440, bg="#e4ebf0", highlightthickness=0)
+        self.images = []
+        self.slots = {}
+
+    def reset(self):
+        self.delete("all")
+        self.images.clear()
+        self.slots.clear()
+        self.yview_moveto(0)
+
+    def show(self, collection, project, index):
+        self.reset()
+        self.resources = ResourceRegistry(project.config.resources)
+        self.width = max(220, self.winfo_width() - 24)
+        self.height = max(220, self.winfo_height() - 24)
+        subject = collection.subject
+        config = project.config
+        if subject in {"slides", "components"}:
+            self._slide(config, config.slides[index], subject == "components")
+        else:
+            width = self.width - 32
+            paper = self.create_rectangle(
+                12, 12, self.width + 12, self.height + 12, fill="#ffffff", outline=""
+            )
+            if subject == "charts":
+                figure = config.resources.figures[index]
+                self._image(figure.id, 28, 28, width, self.height - 32)
+                bottom = self.height
+            elif subject == "tables":
+                bottom = self._table(config.resources.tables[index].id, 28, 28, width)
+            elif subject == "references":
+                bottom = self._text(
+                    config.bibliography_style.format_entry(config.references[index]), 28, 28, width
+                )
+            else:
+                number = index if subject == "sections" else collection.parent
+                section = config.sections[number]
+                self.plan = plan_document(config)
+                self.citations = CitationRegistry.from_document(config)
+                self.footnotes = config.footnotes
+                bottom = 28
+                if getattr(section, "title", None):
+                    title = self._resolve(section.title)
+                    if prefix := self.plan.number(section):
+                        title = f"{prefix} {title}"
+                    bottom = self._text(title, 28, bottom, width, heading=True)
+                if section.type == "bibliography":
+                    for n, reference in self.citations.used_entries():
+                        value = section.prefix.format(number=n) + config.bibliography_style.format_entry(
+                            reference
+                        )
+                        bottom = self._text(value, 28, bottom, width)
+                elif section.type == "toc":
+                    for item in config.sections:
+                        if item.type == "content" and item.title and item.include_in_toc:
+                            bottom = self._text(self._resolve(item.title), 28, bottom, width)
+                elif (custom := preview_text("section", section)) is not None:
+                    bottom = self._text(custom, 28, bottom, width)
+                blocks = section.content if section.type == "content" else ()
+                if subject == "blocks" and not collection.markdown:
+                    blocks = [blocks[index]]
+                for block in blocks:
+                    bottom = self._block(block, bottom, width)
+            self.coords(paper, 12, 12, self.width + 12, max(bottom + 18, self.height + 12))
+        bounds = self.bbox("all")
+        if bounds:
+            self.configure(scrollregion=(0, 0, self.width + 24, bounds[3] + 12))
+
+    def _slide(self, config, slide, show_slots):
+        from docgen.config.presentation_layout import slide_regions
+
+        profile = config.style_profile
+        scale = min(self.width / profile.slide_width_inches, self.height / profile.slide_height_inches)
+        width = scale * profile.slide_width_inches
+        height = scale * profile.slide_height_inches
+        x0 = (self.width - width) / 2 + 12
+        self.create_rectangle(x0, 12, x0 + width, height + 12, fill=profile.background_color, outline="")
+
+        def coords(box):
+            return x0 + box.x * width, 12 + box.y * height, box.width * width, box.height * height
+
+        for region in slide_regions(config, slide, self.resources):
+            x, y, w, h = coords(region.box)
+            if region.role == "figure":
+                self._image(region.value, x, y, w, h)
+            elif region.role == "table":
+                self._table(region.value, x, y, w, h)
+            elif region.role == "rule":
+                self.create_rectangle(x, y, x + w, y + h, fill=region.value, outline="")
+            else:
+                style = getattr(profile.styles, region.role)
+                size = max(6, round(style.font_size_pt * scale / 72))
+                align = style.alignment.value
+                align = align if align in ("center", "right") else "left"
+                dx, horizontal = {"center": (0.5, ""), "left": (0, "w"), "right": (1, "e")}[align]
+                dy, vertical = {"middle": (0.5, ""), "top": (0, "n"), "bottom": (1, "s")}[region.anchor]
+                self.create_text(
+                    x + dx * w,
+                    y + dy * h,
+                    width=max(1, w),
+                    anchor=vertical + horizontal or "center",
+                    justify=align,
+                    text=region.value,
+                    fill=profile.color(region.role),
+                    font=(style.font_name or profile.font_name, -size, "bold" if style.bold else "normal"),
+                )
+        if show_slots:
+            for slot, box in profile.layout.slots(slide.layout).items():
+                x, y, w, h = coords(box)
+                self.slots[slot] = (x, y, x + w, y + h)
+                self.create_rectangle(
+                    *self.slots[slot], dash=(3, 3), outline="#007975", tags=("slot:" + slot,)
+                )
+
+    def slot_at(self, event):
+        x, y = self.canvasx(event.x), self.canvasy(event.y)
+        return next((name for name, (l, t, r, b) in self.slots.items() if l <= x <= r and t <= y <= b), None)
+
+    def _image(self, ref, x, y, width, height):
+        figure = self.resources.figure(ref)
+        with TemporaryDirectory(prefix="docgen-preview-") as directory:
+            if figure.type == "image":
+                path = figure.path
+            else:
+                from docgen.diagrams import DiagramRegistry
+
+                path = DiagramRegistry.render(figure, Path(directory))
+            with Image.open(path) as source:
+                source.thumbnail((max(1, int(width)), max(1, int(height))))
+                picture = ImageTk.PhotoImage(source, master=self)
+        self.images.append(picture)
+        self.create_image(x + width / 2, y + height / 2, image=picture)
+
+    def _table(self, ref, x, y, width, height=None):
+        data = self.resources.table(ref)
+        rows = ([data.headers] if data.headers else []) + data.rows
+        column_width = width / len(rows[0])
+        row_height = height / len(rows) if height else 24
+        for ri, row in enumerate(rows):
+            top = y + row_height * ri
+            for ci, value in enumerate(row):
+                left = x + ci * column_width
+                self.create_rectangle(
+                    left,
+                    top,
+                    left + column_width,
+                    top + row_height,
+                    fill="#d9eae9" if not ri and data.headers else "#ffffff",
+                    outline="#adbec3",
+                )
+                self.create_text(
+                    left + 3,
+                    top + row_height / 2,
+                    anchor="w",
+                    fill="#18374a",
+                    text=str(value)[: max(1, int(column_width / 7))],
+                    font=("Arial", -max(5, min(11, int(row_height * 0.7)))),
+                )
+        return y + len(rows) * row_height + 12
+
+    def _text(self, value, x, y, width, heading=False):
+        item = self.create_text(
+            x,
+            y,
+            text=str(value),
+            width=max(1, width),
+            anchor="nw",
+            fill="#163340",
+            font=("Arial", -16 if heading else -14, "bold" if heading else "normal"),
+        )
+        return self.bbox(item)[3] + 12
+
+    def _resolve(self, text):
+        value = "".join(
+            f" ({part})" if is_note else part for is_note, part in note_fragments(text, self.footnotes)
+        )
+        value = value.replace("{{field:page_count}}", "…").replace("{{field:pages}}", "…")
+        return self.citations.replace(self.plan.resolve(value))
+
+    def _block(self, block, y, width):
+        custom = preview_text("block", block)
+        if custom is not None:
+            return self._text(custom, 28, y, width)
+        if block.type == "figure":
+            self._image(block.ref, 28, y, width, width * 0.6)
+            y += width * 0.6 + 12
+            caption = self.plan.caption(block, self.resources.figure(block.ref).caption)
+            return self._text(self._resolve(caption), 28, y, width) if caption else y
+        if block.type == "table":
+            caption = self.plan.caption(block, self.resources.table(block.ref).caption)
+            if caption:
+                y = self._text(self._resolve(caption), 28, y, width)
+            return self._table(block.ref, 28, y, width)
+        if block.type in ("bullet_list", "numbered_list"):
+            value = "\n".join(
+                f"{i}. {item}" if block.type == "numbered_list" else f"• {item}"
+                for i, item in enumerate(block.items, getattr(block, "start", 1))
+            )
+        elif block.type == "form":
+            value = "\n".join("    ".join(cell.text for cell in row) for row in block.rows)
+        elif block.type == "page_break":
+            value = "— Разрыв страницы —"
+        else:
+            value = getattr(block, "text", None) or getattr(block, "expression", None) or block.type
+        if block.type == "heading" and (number := self.plan.number(block)):
+            value = f"{number} {value}"
+        return self._text(self._resolve(value), 28, y, width, heading=block.type == "heading")

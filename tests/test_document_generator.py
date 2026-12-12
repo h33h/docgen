@@ -75,3 +75,34 @@ def test_explicit_output_is_resolved_from_working_directory(tmp_path: Path, monk
     monkeypatch.chdir(tmp_path)
     output = DocumentGenerator(load_project(source)).generate(Path("custom.docx"))
     assert output == tmp_path / "custom.docx"
+
+
+@pytest.mark.parametrize("bibliography_position", [0, 1, 2])
+def test_bibliography_uses_entire_document_in_first_citation_order(tmp_path: Path, bibliography_position):
+    (tmp_path / "body.json").write_text(json.dumps([
+        {"type": "bullet_list", "items": ["First {{cite:beta}}", "Again {{cite:beta}}"]}
+    ]), encoding="utf-8")
+    sections = [
+        {"type": "content", "content_file": "body.json"},
+        {"type": "content", "content": [{"type": "paragraph", "text": "Then {{cite:alpha}} and {{cite:beta}}"}]},
+    ]
+    sections.insert(bibliography_position, {"type": "bibliography"})
+    source = tmp_path / "document.json"
+    source.write_text(json.dumps({
+        "kind": "document",
+        "references": [
+            {"id": "alpha", "text": "Alpha source"},
+            {"id": "beta", "text": "Beta source"},
+            {"id": "unused", "text": "Unused source"},
+        ],
+        "sections": sections,
+    }), encoding="utf-8")
+    generated = Document(DocumentGenerator(load_project(source)).generate())
+    texts = [paragraph.text for paragraph in generated.paragraphs]
+    assert "1 Beta source" in texts
+    assert "2 Alpha source" in texts
+    assert texts.index("1 Beta source") < texts.index("2 Alpha source")
+    assert "First [1]" in texts
+    assert "Again [1]" in texts
+    assert "Then [2] and [1]" in texts
+    assert not any("Unused source" in text for text in texts)

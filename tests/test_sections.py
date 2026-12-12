@@ -6,6 +6,7 @@ from docgen.config.document import DocumentConfig
 from docgen.document.blocks import RenderContext
 from docgen.document.citations import CitationRegistry
 from docgen.document.sections import SectionRendererRegistry
+from docgen.document.formatter import DocumentFormatter
 
 
 def test_sections_render_content_toc_and_used_bibliography():
@@ -30,6 +31,7 @@ def test_sections_render_content_toc_and_used_bibliography():
         }
     )
     doc = Document()
+    DocumentFormatter(config.style_profile).apply(doc)
     context = RenderContext(doc, config, CitationRegistry(config.references), Path.cwd(), None)
     for section in config.sections:
         SectionRendererRegistry.render(section, context)
@@ -59,8 +61,9 @@ def test_section_page_break_and_non_toc_title():
         }
     )
     doc = Document()
+    DocumentFormatter(config.style_profile).apply(doc)
     context = RenderContext(doc, config, CitationRegistry([]), Path.cwd(), None)
     SectionRendererRegistry.render(config.sections[0], context)
     assert "w:type=\"page\"" in doc.paragraphs[0]._element.xml
     assert doc.paragraphs[1].text == "Cover"
-    assert doc.paragraphs[1].style.name == "Normal"
+    assert doc.paragraphs[1].style.name == "Docgen Unlisted Heading 1"

@@ -1,45 +1,88 @@
-"""Word table-of-contents field section."""
+"""Word TOC field with cached entries and layout-aware page references."""
 
-from docx.oxml import OxmlElement
-from docx.oxml.ns import qn
+from pathlib import Path
+
+from docx import Document
+from docx.enum.style import WD_STYLE_TYPE
+from docx.enum.text import WD_TAB_ALIGNMENT, WD_TAB_LEADER
+from docx.text.paragraph import Paragraph
+from docx.shared import Cm, Emu
 
 from docgen.config.document import HeadingBlock, TocSection
 from docgen.document.blocks import BlockRendererRegistry, RenderContext
+from docgen.document.fields import begin_field, bookmark, enable_updates, field_mark
+from docgen.document.formatter import STYLE_NAMES
 
 from .base import SectionRendererRegistry
 
-
-def _add_toc_field(context: RenderContext, minimum: int, maximum: int) -> None:
-    paragraph = context.doc.add_paragraph()
-    run = paragraph.add_run()
-    begin = OxmlElement("w:fldChar")
-    begin.set(qn("w:fldCharType"), "begin")
-    instruction = OxmlElement("w:instrText")
-    instruction.set(qn("xml:space"), "preserve")
-    instruction.text = f'TOC \\o "{minimum}-{maximum}" \\h \\z \\u'
-    separate = OxmlElement("w:fldChar")
-    separate.set(qn("w:fldCharType"), "separate")
-    placeholder = OxmlElement("w:t")
-    placeholder.text = "Update this field in Word."
-    end = OxmlElement("w:fldChar")
-    end.set(qn("w:fldCharType"), "end")
-    run._r.extend((begin, instruction, separate, placeholder, end))
-
-    settings = context.doc.settings._element
-    update = settings.find(qn("w:updateFields"))
-    if update is None:
-        update = OxmlElement("w:updateFields")
-        settings.append(update)
-    update.set(qn("w:val"), "true")
+_FIELD_STYLE = "DocgenTOCField"
 
 
 @SectionRendererRegistry.register("toc")
 def render_toc(section: TocSection, context: RenderContext) -> None:
-    if section.page_break_before:
-        context.doc.add_page_break()
     if section.title:
         BlockRendererRegistry.render(
             HeadingBlock(type="heading", text=section.title, level=1, include_in_toc=False),
             context,
         )
-    _add_toc_field(context, section.min_level, section.max_level)
+    doc = context.doc
+    if _FIELD_STYLE not in doc.styles:
+        doc.styles.add_style(_FIELD_STYLE, WD_STYLE_TYPE.CHARACTER)
+    page = doc.sections[-1]
+    paragraph = doc.add_paragraph(style=STYLE_NAMES["toc_entry"])
+    context.contents.append((section, paragraph, page.page_width - page.left_margin - page.right_margin))
+    begin_field(paragraph.add_run(style=_FIELD_STYLE),
+           f'TOC \\o "{section.min_level}-{section.max_level}" \\h \\z \\u')
+    paragraph.add_run(style=_FIELD_STYLE)._r.append(field_mark("end"))
+    enable_updates(doc)
+
+
+def populate_contents(context: RenderContext) -> None:
+    if not context.contents and not context.page_references:
+        return
+    root = context.doc._element
+    ids = root.xpath(".//w:bookmarkStart/@w:id")
+    names = set(root.xpath(".//w:bookmarkStart/@w:name"))
+    next_id = max(map(int, ids), default=0) + 1
+    if context.page_references:
+        while f"_DocgenHeading{next_id}" in names:
+            next_id += 1
+        last = Paragraph(root.body.xpath(".//w:p")[-1], context.doc)
+        name = bookmark(last, next_id)
+        for ref in context.page_references:
+            ref.text = f" PAGEREF {name} "
+        next_id += 1
+    bookmarks = {}
+    for toc, paragraph, width in context.contents:
+        end = paragraph.runs[-1]._r
+        first = True
+        for level, heading in context.headings:
+            if not toc.min_level <= level <= toc.max_level:
+                continue
+            if heading not in bookmarks:
+                while f"_DocgenHeading{next_id}" in names:
+                    next_id += 1
+                bookmarks[heading] = bookmark(heading, next_id)
+                next_id += 1
+            if not first:
+                following = context.doc.add_paragraph(style=STYLE_NAMES["toc_entry"])
+                paragraph._p.addnext(following._p)
+                paragraph = following
+            first = False
+            fmt = paragraph.paragraph_format
+            fmt.left_indent = Cm((level - toc.min_level) * 0.6)
+            fmt.tab_stops.add_tab_stop(Emu(width), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
+            paragraph.add_run(heading.text + "\t")
+            begin_field(paragraph.add_run(), f" PAGEREF {bookmarks[heading]} \\h ")
+            paragraph.add_run()._r.append(field_mark("end"))
+        paragraph._p.append(end)
+
+
+def prepare_for_pdf(source: Path, destination: Path) -> None:
+    """Expose the nested PAGEREF fields to LibreOffice in a temporary PDF input."""
+    if source.resolve() == destination.resolve():
+        raise ValueError("PDF conversion requires a separate DOCX copy")
+    doc = Document(source)
+    for run in doc._element.xpath(f'.//w:r[w:rPr/w:rStyle[@w:val="{_FIELD_STYLE}"]][w:fldChar]'):
+        run.getparent().remove(run)
+    doc.save(destination)

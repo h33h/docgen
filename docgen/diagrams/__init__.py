@@ -1,8 +1,10 @@
 """Registered chart renderers."""
 
+from . import analysis as _analysis  # noqa: F401
+from . import bar as _bar  # noqa: F401
+from . import pie as _pie  # noqa: F401
+from . import statistical as _statistical  # noqa: F401
+from . import structure as _structure  # noqa: F401
 from .registry import DiagramRegistry
-from . import bar as _bar
-from . import pie as _pie
-from . import structure as _structure
 
 __all__ = ["DiagramRegistry"]
