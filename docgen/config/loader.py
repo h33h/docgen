@@ -45,6 +45,19 @@ class LoadedProject:
     style_sources: dict[str, str] = field(default_factory=dict)
     metric_units: dict[str, str] = field(default_factory=dict)
 
+    def output_path(self, output: Path | None = None) -> Path:
+        """Only an explicit output can be outside the project directory."""
+        if output is None:
+            target = resolve_project_output(self.root, self.config.output)
+        else:
+            target = output.resolve()
+        suffix = self.config.output.suffix.lower()
+        if target.suffix.lower() != suffix:
+            raise ValueError(f"{self.config.kind} output must use {suffix} extension")
+        if target == self.config.base_template:
+            raise ValueError("base_template cannot also be the output")
+        return target
+
 
 def _resolve_images(config: ProjectConfig, root: Path, target_kind: str) -> ProjectConfig:
     figures = []
@@ -131,18 +144,18 @@ def _load(source: Path, *, linked=False, charts_only=False) -> LoadedProject:
             source, raw, style_type, parent, origins, style_sources=style_sources, units=units
         )
         if template_sources and isinstance(raw.get("style_profile"), dict):
-            for name in style_sources:
+            for name, origin in style_sources.items():
                 # Inline profile fields may originate in a project template.
                 # Preserve the attribution of fields inherited via profile.extends.
-                if style_sources[name] == source.name:
+                if origin == source.name:
                     style_sources[name] = template_sources.get(f"style_profile.{name}", source.name)
         config = model.model_validate(data)
-        resolve_project_output(root, config.output)
+        output = resolve_project_output(root, config.output)
         if config.base_template is not None:
             base = resolve_project_path(root, config.base_template)
             if base.suffix.lower() != config.output.suffix.lower():
                 raise ConfigLoadError(f"base_template must use {config.output.suffix}: {base}")
-            if resolve_project_output(root, config.output) == base:
+            if output == base:
                 raise ConfigLoadError("base_template cannot also be the output")
             config = config.model_copy(update={"base_template": base})
         target = "presentation" if linked else kind

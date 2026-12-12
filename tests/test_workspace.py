@@ -62,13 +62,22 @@ def test_validate_finds_unknown_link_without_build(tmp_path, capsys):
     assert not (tmp_path / "document.docx").exists()
 
 
+@pytest.mark.parametrize(("kind", "extension"), [("document", ".docx"), ("presentation", ".pptx")])
+def test_wrong_output_extension_fails_before_creating_export_directory(tmp_path, capsys, kind, extension):
+    manifest = project(tmp_path)
+    output = tmp_path / "exports" / "result.txt"
+    assert main(["build", manifest, "--only", kind, "-o", str(output), "--html"]) == 1
+    assert extension in capsys.readouterr().err
+    assert not output.parent.exists()
+
+
 def test_failed_second_renderer_preserves_both_files(tmp_path, monkeypatch):
     manifest = project(tmp_path)
     outputs = [tmp_path / name for name in ("document.docx", "presentation.pptx")]
     for path in outputs:
         path.write_bytes(b"old")
 
-    def fail(*args):
+    def fail(*_args):
         raise RuntimeError("chart error")
 
     monkeypatch.setattr("docgen.presentation.PresentationGenerator.generate", fail)
@@ -95,6 +104,7 @@ assert main(['build',{str(tmp_path / "presentation.json")!r}]) == 0
         ],
         text=True,
         capture_output=True,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
 

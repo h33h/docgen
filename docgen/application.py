@@ -83,9 +83,7 @@ def build_loaded(projects, output=None, *, pdf=False, html=False, report=False, 
     charts = charts or "charts" in exports
     if output and len(projects) > 1:
         raise ValueError("select --only document or --only presentation when using -o")
-    targets = [
-        output.resolve() if output else resolve_project_output(p.root, p.config.output) for p in projects
-    ]
+    targets = [p.output_path(output) for p in projects]
     if any(p.config.base_template in targets for p in projects):
         raise ValueError("base_template cannot also be the output")
     if pdf or html or report or charts:
@@ -103,7 +101,6 @@ def build_loaded(projects, output=None, *, pdf=False, html=False, report=False, 
 def _build_extras(projects, targets, pdf, html, report, charts, engine):
     from .checks import check
     from .checks.layout import layout_issues
-    from .config.resources import ImageFigure
     from .export import render_html, report_html
     from .pdf import resolve
 
@@ -120,16 +117,11 @@ def _build_extras(projects, targets, pdf, html, report, charts, engine):
                 outputs.append(extra)
     root = targets[0].parent
     charts_to_write = []
-    chart_targets = []
     if charts:
-        for project in projects:
-            for item in project.config.resources.figures:
-                if isinstance(item, ImageFigure) or item in charts_to_write:
-                    continue
-                charts_to_write.append(item)
-                chart_targets.append(
-                    resolve_project_output(root, Path("charts") / f"chart-{len(charts_to_write):03d}.png")
-                )
+        from .charts import chart_paths, project_charts
+
+        charts_to_write = project_charts(projects)
+        chart_targets = chart_paths(Path("charts"), len(charts_to_write), root=root)
         outputs.extend(chart_targets)
     if report:
         outputs.append(resolve_project_output(root, Path("validation-report.html")))

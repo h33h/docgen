@@ -167,6 +167,32 @@ def test_standalone_export_fails_before_change_or_escape(tmp_path):
     assert target.read_bytes() == b"keep"
 
 
+def test_svg_export_checks_only_the_requested_batch_paths(tmp_path):
+    from docgen.charts import export_charts
+
+    root = tmp_path / "project"
+    root.mkdir()
+    source = write(
+        root / "charts.json",
+        {
+            "kind": "charts",
+            "output": ".",
+            "resources": {"figures": [{"type": "bar", "id": "x", "labels": ["A"], "values": [3]}]},
+        },
+    )
+    outside = tmp_path / "original.png"
+    outside.write_bytes(b"keep")
+    (root / "chart-001.png").symlink_to(outside)
+
+    (svg,) = export_charts(source, format="svg")
+    assert svg == root / "chart-001.svg" and "<svg" in svg.read_text()
+    svg.unlink()
+    svg.symlink_to(outside)
+    with pytest.raises(ValueError, match="outside project root"):
+        export_charts(source, format="svg")
+    assert outside.read_bytes() == b"keep"
+
+
 def test_second_failed_export_preserves_originals(tmp_path, monkeypatch):
     from docgen.charts import export_charts
     from docgen.diagrams import DiagramRegistry
@@ -188,7 +214,7 @@ def test_second_failed_export_preserves_originals(tmp_path, monkeypatch):
     for target in targets:
         target.write_bytes(b"previous")
 
-    def fail(resource, axes):
+    def fail(_resource, _axes):
         raise RuntimeError("no pie")
 
     monkeypatch.setitem(DiagramRegistry._renderers, "pie", fail)
