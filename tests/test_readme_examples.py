@@ -94,3 +94,25 @@ def test_complete_projects_in_format_guides(tmp_path, guide, kind):
             assert Document(target.with_suffix(".docx")).paragraphs
         else:
             assert Presentation(target.with_suffix(".pptx")).slides
+
+
+@pytest.mark.parametrize("guide", ["REFERENCE.md", "REFERENCE.ru.md"])
+def test_checks_guide_rules_validate(guide):
+    from docgen.config.rules import RuleSet
+
+    text = Path("docgen/checks", guide).read_text(encoding="utf-8")
+    snippets = re.findall(r"```json\n(.*?)\n```", text, re.DOTALL)
+    assert snippets
+    for snippet in snippets:
+        RuleSet.model_validate(json.loads(snippet))
+
+
+def test_documentation_links_and_images_exist():
+    docs = [Path("README.md"), Path("README.ru.md"), *sorted(Path("docgen").glob("*/*.md"))]
+    for doc in docs:
+        cleaned = re.sub(r"```.*?```", "", doc.read_text(encoding="utf-8"), flags=re.DOTALL)
+        for target in re.findall(r"!?\[[^\]]*\]\(([^)]+)\)", cleaned):
+            if target.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            path_part = target.partition("#")[0]
+            assert (doc.parent / path_part).resolve().exists(), f"{doc}: broken link {target}"

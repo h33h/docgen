@@ -1,60 +1,116 @@
-# Local automation
+# CLI, Component Packages, MCP & Extensions
 
-[Home](../../README.md) · [Русский](AUTOMATION.ru.md)
+[Home](../../README.md) · **English** · [Русский](AUTOMATION.ru.md)
+
+Integrate `docgen` into scripts, CI pipelines, minimal single-format deployments, local AI/MCP workflows, and custom Python check or starter packages.
+
+**On this page:**
+[Command line](#command-line) · [Separate component packages](#separate-packages) · [Local MCP server](#mcp) · [Editing project content via MCP](#editing-project-content) · [Installed extensions](#installed-extensions)
+
+---
 
 ## Command line
 
-For help with one command, run `docgen build --help`. If the executable is missing from your PATH, use `python -m docgen`. For a single generator, run `python -m pip install '.[document]'` or `python -m pip install '.[presentation]'` from the repository root. The base install includes charts. The `all` extra includes both generators, LaTeX conversion (`math`) and the MCP server (`mcp`).
+Run `docgen <command> --help` for full flags on any command (or `python -m docgen` when `docgen` is not on your `PATH`).
 
-For scripts, `validate`, `check`, `inspect`, `preview` and `build` accept `--json`. Exit codes are `0` for success, `1` for errors and `2` for invalid command syntax.
+### Installation extras
+
+| Extra | Command (from repo root) | Included capabilities |
+|---|---|---|
+| Base | `python -m pip install .` | Core loader, validation, charts (`docgen charts`), HTML preview, TUI/GUI |
+| `document` | `python -m pip install '.[document]'` | Base + Word (`.docx`) generator (`python-docx`, `XlsxWriter`) |
+| `presentation` | `python -m pip install '.[presentation]'` | Base + PowerPoint (`.pptx`) generator (`python-pptx`, `XlsxWriter`) |
+| `math` | `python -m pip install '.[math]'` | LaTeX-to-Office-Math conversion (`latex2mathml`, `mathml2omml`) |
+| `mcp` | `python -m pip install '.[mcp]'` | Local stdio MCP server (`docgen mcp`) |
+| `all` | `python -m pip install '.[all]'` | All of the above |
+
+### Scripting, `--json` & exit codes
+
+`validate`, `check`, `inspect`, `preview`, `build`, `doctor`, and `engines list` support `--json` for structured stdout output.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Success (no validation or rule errors) |
+| `1` | Validation, check, runtime, or I/O error (diagnostics written to `stderr`, or `stdout` with `--json`) |
+| `2` | Invalid CLI syntax (`argparse`) |
+
+---
 
 ## Separate packages
 
-For a deployment with only one generator, download the matching component wheels from [GitHub Releases](https://github.com/h33h/docgen/releases). Put all wheels for the same version in one folder. Use a fresh environment because the components share import paths with the full `docgen` package.
+For minimal environments needing only one format, download the matching same-version component wheels from [GitHub Releases](https://github.com/h33h/docgen/releases) into a folder (e.g. `./wheels`) and install in a **fresh virtual environment** separate from the monolithic `docgen` package (they share the `docgen.*` namespace):
 
 ```bash
 python -m pip install --find-links ./wheels ./wheels/docgen_slides-*.whl
 docgen-slides build ./report
 ```
 
-`docgen-slides` can read a linked document without the Word generator. Use `docgen-doc` for DOCX or install both generators together. Each pulls in `docgen-core` and `docgen-charts`. For chart export alone, install the charts wheel and run `docgen-charts export ./report --format svg`.
+| Wheel | Entry point | Dependencies & scope |
+|---|---|---|
+| `docgen-core` | `docgen` | Config loader, validation, rules, HTML preview, CLI & editors |
+| `docgen-charts` | `docgen-charts` | `docgen-core` + Matplotlib chart renderers (`docgen-charts export ./report --format svg`) |
+| `docgen-doc` | `docgen-doc` | `docgen-charts` + DOCX generator |
+| `docgen-slides` | `docgen-slides` | `docgen-charts` + PPTX generator (reads linked `document.json` without `docgen-doc`!) |
+
+Both `docgen-doc` and `docgen-slides` can be installed side-by-side in the same component environment.
+
+---
 
 ## MCP
 
-Install the `mcp` extra. Create a folder containing only projects the client should access. Configure your client to run this command as a local stdio server.
+Install the `mcp` extra, place only the projects you want accessible inside a dedicated root folder, and configure your MCP client to launch `docgen` over stdio:
 
 ```bash
 docgen mcp --root ./projects
 ```
 
-No network listener, model or API key is required. Use relative paths inside the workspace. The server rejects parent traversal and symlink escapes. Builds replace configured outputs. Editing tools can replace referenced project files. There is no arbitrary `-o`, shell command or Python expression.
+> [!IMPORTANT]
+> **Security model:**
+> - Local stdio only — no network port, external model, or API key is used.
+> - All paths are resolved relative to `--root`; parent traversal (`..`) and symlink escapes are rejected.
+> - No arbitrary `-o` paths, shell commands, or Python execution are exposed.
+> - Builds overwrite configured outputs and editing tools modify referenced project files; choose `--root` according to data sensitivity.
 
-| Tool | Purpose |
-|---|---|
-| `list_templates()` | List built-in starters |
-| `get_schema(kind)` | Retrieve the project, document, presentation, chart or standalone charts schema |
-| `create_project(path, kind, template)` | Initialize a new or empty directory. The default kind is `document` |
-| `read_project(path)` | Read validated target JSON and computed metrics |
-| `validate_project(path)` | Return `valid` and targets or a diagnostic, without generating files |
-| `check_document(path)` | Return structured issues for all selected targets |
-| `build_project(path, only)` | Generate all targets or one selected format |
-| `build_document(path)` | Generate the document target |
-| `build_presentation(path)` | Generate the presentation target |
-| `read_collection(collection, path, target, parent)` | Read editable source items, their file and revision |
-| `edit_collection(collection, operation, path, target, parent, index, item, destination, revision)` | Insert, change, move or remove an item |
-| `add_section(section, path, index, revision)` | Insert a DOCX section |
-| `add_block(section, block, path, index, revision)` | Insert a block in a JSON chapter |
-| `update_block(section, index, changes, path, revision)` | Change only the given block fields |
-| `add_chart(chart, path, target, index, revision)` | Add a shared figure resource |
-| `add_slide(slide, path, index, revision)` | Insert a PPTX slide |
+### Available MCP tools
 
-Paths for existing projects default to the workspace root. Building replaces an existing configured output. The server returns project data to its caller, so choose the workspace and client according to the sensitivity of the material.
+| Category | Tool | Purpose |
+|---|---|---|
+| **Discovery & setup** | `list_templates()` | List available starter templates |
+| | `get_schema(kind)` | Return JSON Schema for `project`, `document`, `presentation`, `chart`, or `charts` |
+| | `create_project(path, kind, template)` | Initialize a new or empty directory (`kind` defaults to `"document"`) |
+| **Inspect & build** | `read_project(path)` | Read validated target JSON and computed metrics |
+| | `validate_project(path)` | Validate configs and inputs without writing files |
+| | `check_document(path)` | Return structured rule & overflow issues for all targets |
+| | `build_project(path, only)` | Build all targets or one chosen format |
+| | `build_document(path)` / `build_presentation(path)` | Build the DOCX or PPTX target |
+| **Structured editing** | `read_collection(collection, path, target, parent)` | Read raw editable items, source file path, and current `revision` |
+| | `edit_collection(collection, operation, path, target, parent, index, item, destination, revision)` | Insert, update, replace, move, or remove an item |
+| | `add_section`, `add_block`, `update_block`, `add_chart`, `add_slide` | Convenience write helpers with optimistic `revision` checks |
 
-### Editing project content
+---
 
-Open the manifest directory for linked projects so the preflight checks both targets. A path to an individual configuration scopes validation to that target. Use `read_collection` to see the raw list before interpolation, numbering or outline expansion. All positions are zero-based. Supported collections are `sections`, `blocks`, `slides`, `components`, `charts` (the `resources.figures` array, including images), `tables` and `references`. Set `parent` to the section index for blocks or the source slide index for composition components. For resources, `target` defaults to the first target. Edit linked resources through their owning document.
+## Editing project content
 
-For example, after creating a document at `paper`, call these tools in order. Supply the returned revision from each read when making the corresponding write.
+Every MCP edit follows a strict **read → validate in memory → atomic write** loop with optimistic concurrency via `revision`:
+
+```mermaid
+sequenceDiagram
+    participant Client as MCP Client
+    participant Server as docgen mcp
+    participant Disk as Project Files
+    Client->>Server: read_collection("blocks", parent=0)
+    Server-->>Client: items + file path + revision
+    Client->>Server: update_block(..., revision)
+    Server->>Server: Verify revision & validate entire project
+    alt Valid
+      Server->>Disk: Atomic replace of single source file
+      Server-->>Client: Updated result
+    else Stale revision or invalid project
+      Server-->>Client: Diagnostic error (disk untouched)
+    end
+```
+
+### Example call sequence
 
 ```python
 view = await client.call_tool("read_collection", {"path": "paper", "collection": "blocks", "parent": 0})
@@ -65,15 +121,25 @@ result = await client.call_tool("update_block", {
 })
 ```
 
-The optional revision prevents applying stale positions after the source changed. Read the collection again after each edit. Every edit revalidates the open project in memory and atomically saves a single source file. Referenced JSON files are edited in place, including the nearest defining template for inherited lists. Other projects sharing a file are outside the selected manifest. External Markdown chapters expose one item at index 0. Only its `text` is editable.
+### Collection & operation rules
 
-For `edit_collection`, `add` appends by default or inserts before `index`. `update` merges the top-level keys supplied in `item`, while `replace` uses that entire object. `move` uses `destination` as the final position in the same list. `remove` deletes the selected item. Add resources before referencing them, and remove references before deleting resources. For linked presentations, a document block ID can already be in use by a slide.
+- **Target scope:** Pass the directory containing `project.json` for paired projects so preflight checks both targets (passing a single JSON file checks only that target; default `path` is the workspace root).
+- **Supported collections (0-based indexes):** `sections`, `blocks` (`parent` = section index), `slides`, `components` (`parent` = source slide index), `charts` (`resources.figures`, including images), `tables`, and `references`. Edit shared resources through the document that owns them.
+- **`edit_collection` operations:**
+  - `add`: appends by default, or inserts before `index`
+  - `update`: merges top-level keys from `item`
+  - `replace`: replaces the entire object at `index`
+  - `move`: moves the item to final position `destination` in the same list
+  - `remove`: deletes the item (remove references before deleting resources or blocks linked by slides)
+- **External & inherited files:** Referenced JSON files and inherited lists are edited in place at their nearest defining file. External Markdown chapters appear as a single item at index `0` where only `text` is editable. Re-read the collection after every write to get the new `revision`.
+
+---
 
 ## Installed extensions
 
-Python extensions run as trusted local code. They are disabled by default. To enable them, set `DOCGEN_PLUGINS` to a comma-separated allowlist of exact installed **distribution** names. Distribution names use Python's case and punctuation normalization. Project JSON cannot enable code or supply import paths.
+Third-party Python extensions are **disabled by default**. Enable trusted packages explicitly by setting `DOCGEN_PLUGINS` to a comma-separated allowlist of exact installed **distribution names** (normalized by Python packaging rules; project JSON files can never enable plugins on their own).
 
-An extension package can declare these groups in its own `pyproject.toml`.
+Declare entry points in your extension package's `pyproject.toml`:
 
 ```toml
 [project.entry-points."docgen.checks"]
@@ -83,7 +149,7 @@ editorial = "report_tools:review"
 annual-report = "report_tools:starter"
 ```
 
-The implementation can return issues and a directory included in that distribution.
+Implement the callbacks in `report_tools.py`:
 
 ```python
 from pathlib import Path
@@ -91,19 +157,32 @@ from docgen.checks import Issue
 
 def review(project):
     if project.config.kind == "presentation" and len(project.config.slides) > 20:
-        yield Issue(code="deck_length", source=str(project.source), path="slides",
-                    message="Consider shortening the presentation.")
+        yield Issue(
+            code="deck_length",
+            source=str(project.source),
+            path="slides",
+            message="Consider shortening the presentation.",
+        )
 
 def starter():
     return Path(__file__).parent / "annual-report"
 ```
 
-Check callbacks receive a resolved `LoadedProject` and return an iterable of `Issue` objects or matching dictionaries. Template callbacks take no arguments and return a directory of ordinary files and directories. Symlinks and special files are rejected. Duplicate names in an entry point group fail discovery. The distribution name may differ from the import name.
+Run with the allowlist enabled:
 
 ```bash
 DOCGEN_PLUGINS=report-tools docgen check ./project
+docgen plugins list
 ```
 
-Use a clean environment when starting an MCP server that should use only built-in checks. The allowlist controls discovery, it does not sandbox a trusted plugin.
+> [!WARNING]
+> **Trust boundary:** `DOCGEN_PLUGINS` controls discovery only — enabled plugins run with your full local user permissions. Start `docgen mcp` in a clean environment without `DOCGEN_PLUGINS` if you want built-in checks only.
 
-The [component SDK](SDK.md) shows how to register typed blocks, sections, slides and chart renderers. Run `docgen plugins list` to read registration metadata without importing the factories.
+- Check callbacks receive a `LoadedProject` and yield `Issue` objects (or matching dicts).
+- Template callbacks take no arguments and return a directory of regular files (no symlinks or special files).
+- Duplicate entry-point names in a group fail discovery. `docgen plugins list` reads metadata only without importing plugin code.
+- To register custom typed **blocks, sections, slides, or charts**, see the [Component SDK](SDK.md).
+
+---
+
+**Next steps:** [Component SDK (API 1)](SDK.md) · [Validation & Rules](../checks/REFERENCE.md) · [Terminal & Desktop Editors](INTERACTIVE.md)

@@ -1,35 +1,59 @@
-# DOCX authoring guide
+# DOCX Authoring Guide
 
-[Home](../../README.md) · [Русский](REFERENCE.ru.md)
+[Home](../../README.md) · **English** · [Русский](REFERENCE.ru.md)
 
-Run `docgen init ./paper`, edit `paper/document.json` and run `docgen build ./paper`. The starter writes `paper/document.docx`. Set `output` to change the file name. Use `metadata` for Word properties such as `title`, `author` and `keywords`.
+Build editable Word (`.docx`) documents backed by native Word paragraph styles, automatic numbering and cross-references, structured forms, merged continuation tables, Office Math equations, Markdown chapters, footnotes, bibliographies, and reusable Word templates.
 
-[Styles](#page-and-text-styles) · [Numbering](#stable-ids-numbering-and-cross-references) · [Pages](#pages-forms-and-contents) · [Tables](#merged-cells-and-continuation-tables) · [Equations](#equations-and-editable-charts) · [Markdown](#markdown-chapters) · [Footnotes](#footnotes) · [Sources](#bibliography) · [Word templates](#existing-word-templates)
+```bash
+docgen init ./paper
+docgen build ./paper
+```
+
+Open `paper/document.docx`, edit `paper/document.json`, and rebuild. Set `output` to change the target filename and `metadata` for Word document properties (`title`, `author`, `keywords`).
+
+![Rendered DOCX showcase: numbered headings, merged table, formula, chart, editable signature form, footnotes, and bibliography](../../assets/document-preview.png)
+
+**On this page:**
+[Sections & blocks](#sections-and-blocks) · [Page & text styles](#page-and-text-styles) · [Numbering & cross-references](#stable-ids-numbering-and-cross-references) · [Pages, forms & TOC](#pages-forms-and-contents) · [Merged & continuation tables](#merged-cells-and-continuation-tables) · [Equations & editable charts](#equations-and-editable-charts) · [Markdown chapters](#markdown-chapters) · [Footnotes](#footnotes) · [Bibliography](#bibliography) · [Existing Word templates](#existing-word-templates)
+
+---
 
 ## Sections and blocks
 
-List sections in reading order in `sections`. Use `content` for a chapter, `toc` for a table of contents and `bibliography` for cited sources. Each content section takes either a `content` array or a `content_file` path to the same JSON array or a [Markdown chapter](#markdown-chapters).
+List sections in reading order inside `sections`:
+
+| Section `type` | Purpose | Key fields |
+|---|---|---|
+| `content` | Chapter or body section | `title`, optional `id` / `role`, and **exactly one** of `content` (block array) or `content_file` (`.json` or `.md`) |
+| `toc` | Word Table of Contents field | Optional `title`, `min_level`, `max_level`, `page_break_before` |
+| `bibliography` | Cited sources list | Optional `title`, `prefix` (e.g. `"[{number}] "`) |
 
 ```json
 {"type": "content", "title": "Results", "content_file": "content/results.md", "page_break_before": true}
 ```
 
-| Block | What to supply |
-|---|---|
-| `paragraph`, `heading` | `text`. Headings also need a `level` from 1 to 6 |
-| `bullet_list`, `numbered_list` | An array of strings in `items`. Each numbered block starts at 1 unless you set `start` |
-| `table`, `figure` | A `ref` matching an ID in `resources.tables` or `resources.figures` |
-| `form` | Editable [rows and cells](#pages-forms-and-contents) |
-| `formula` | An [equation](#equations-and-editable-charts) in `expression` |
-| `page_break` | Just the block type |
+### Supported block types
 
-Use `docgen describe block paragraph` to see options for a block. For document totals, insert `{{count:figures}}`, `{{count:tables}}`, `{{count:formulas}}`, `{{count:references}}` or `{{count:appendices}}` in the text.
+| Block `type` | Required / main fields | Notes |
+|---|---|---|
+| `paragraph` | `text` | Supports `markup: "markdown"`, `math`, `{{ref:...}}`, `{{cite:...}}`, `{{footnote:...}}` |
+| `heading` | `text`, `level` (`1`–`6`) | Optional `numbered`, `include_in_toc`, `alignment` |
+| `bullet_list`, `numbered_list` | `items` (list of strings) | Nested levels `0`–`8`; each numbered list resets at `1` unless `start` is set |
+| `table`, `figure` | `ref` (resource ID) | Matches an entry in `resources.tables` or `resources.figures` |
+| `form` | `rows` | Editable grid/borderless layout table (see [Pages, forms & TOC](#pages-forms-and-contents)) |
+| `formula` | `expression` | Editable Office Math object (see [Equations](#equations-and-editable-charts)) |
+| `page_break` | *(type only)* | Inserts an explicit Word page break |
+
+> [!TIP]
+> Run `docgen describe block paragraph` (or any block name) to inspect every accepted field. Insert document totals dynamically anywhere in text using `{{count:figures}}`, `{{count:tables}}`, `{{count:formulas}}`, `{{count:references}}`, or `{{count:appendices}}`.
+
+---
 
 ## Page and text styles
 
-Edit `styles/document.json` or set `style_profile` directly in your document. The
-[default profile](../config/defaults/document.json) shows every role. This shorter
-profile changes the body font, headings and table header fill.
+Edit `styles/document.json` (or embed `style_profile` directly in `document.json`). See the [default document profile](../config/defaults/document.json) for all semantic roles and neutral defaults.
+
+This concise profile overrides only the body font, level-1 heading, and table header fill:
 
 ```json
 {
@@ -42,16 +66,24 @@ profile changes the body font, headings and table header fill.
 }
 ```
 
-Omitted properties keep their role defaults. Set a secondary text property to `null` to inherit it from `body`, for example `"heading_1": {"font_size_pt": null}`. Explicit block settings take priority. For a figure, Word uses the first width specified on the block, the resource or the profile.
+### How style inheritance works
 
-Use `keep_with_next` to keep a heading with its paragraph, `keep_together` to avoid splitting a paragraph and `widow_control` to avoid isolated lines. In `lists`, set `indent_cm`, `level_indent_cm` and `hanging_cm` for indentation, and `bullet` or `number_suffix` for markers. The starter profile shows the available roles and their defaults.
+- **Word paragraph styles:** `docgen` maps roles (`body`, `heading_1`–`heading_6`, `list`, `table_header`, `table_cell`, `table_caption`, `figure_caption`, `form`, `formula`, `toc_entry`, `appendix_label`, `bibliography`, `footnote`, `page_number`) to real Word styles rather than hardcoded inline formatting.
+- **Partial overrides:** Omitted fields keep their role defaults. Set a secondary role property to `null` (for example `"heading_1": {"font_size_pt": null}`) to inherit from `body`.
+- **Priority:** Explicit block settings take priority over resource settings, which take priority over the profile (for example, figure width checks block → resource → profile).
+- **Flow control:** Use `keep_with_next` (keep heading glued to next paragraph), `keep_together` (prevent splitting a paragraph across pages), and `widow_control` (avoid single orphan/widow lines).
+- **Lists:** Configure `indent_cm`, `level_indent_cm`, `hanging_cm`, `bullet`, and `number_suffix` under `lists`.
+
+---
 
 ## Stable IDs, numbering and cross-references
 
-This self-contained project puts a forward reference in an introduction and generates the referenced table in a numbered chapter.
+Assign a unique `id` (letters, digits, underscores, dots, or hyphens) to any section or block, then insert `{{ref:id}}` in prose. `docgen` recalculates all numbers and appendix letters at build time — including forward references.
+
+In the complete example below, the same table resource (`times`) is placed twice and receives distinct labels: **Table 1.1 – First run** and **Table A.1 – Raw data**.
 
 <details>
-<summary>Numbering and cross-references · complete document.json</summary>
+<summary><strong>Complete example: numbering &amp; cross-references (document.json)</strong></summary>
 
 ```json
 {
@@ -89,19 +121,26 @@ This self-contained project puts a forward reference in an introduction and gene
 
 </details>
 
-The two placements of `times` receive different labels, **Table 1.1 – First run** and **Table A.1 – Raw data**. IDs are unique across blocks and sections. They may contain letters, digits, underscores, dots and hyphens. An optional `role` identifies meaning for checks and linked presentations. A single unlabelled table or figure placement can also be referenced by its resource ID. Prefer explicit IDs when reusing resources.
+### Numbering rules at a glance
 
-- `headings` enables numbering on headings and titled content sections with no role or with `chapter` or `appendix` roles. Set `numbered` on a heading or content section to override this. Numbered child headings require a numbered parent. TOC inclusion is controlled independently by `include_in_toc`.
-- Each of `figures`, `tables` and `formulas` accepts `off` (default), `global` or `chapter`. A numbered appendix resets its own object counters. With `single_global: true`, a single object of a given kind outside an appendix receives number 1. An explicit block caption overrides the resource caption.
-- Default labels are `Рисунок`, `Таблица` and `Приложение`. The default appendix alphabet is `АБВГДЕЖИКЛМНПРСТУФХЦШЩЭЮЯ`. Override the labels and alphabet together for other languages.
-- `{{ref:id}}` inserts a number or appendix letter. Keep wording and punctuation in the surrounding text. References and citations work in paragraph and heading text, lists, titles, form cells, captions and formula explanations. Numbering is recomputed at build time.
+| Setting | Accepted values | Behavior |
+|---|---|---|
+| `numbering.headings` | `true` / `false` | Numbers headings and titled content sections with no role or with `chapter` / `appendix` roles. Override per item via `numbered`. Numbered child headings require a numbered parent |
+| `figures`, `tables`, `formulas` | `"off"` (default), `"global"`, `"chapter"` | Appendices reset their own object counters (`A.1`, `B.1`, ...). Set `single_global: true` to number a lone object outside appendices as `1` |
+| Labels & alphabet | `figure_label`, `table_label`, `appendix_label`, `alphabet`, `separator` | Defaults are Russian (`Рисунок`, `Таблица`, `Приложение`, Cyrillic alphabet). Override them together for English or other languages |
+| `{{ref:id}}` | Any section/block ID (or resource ID for a single placement) | Inserts only the number or appendix letter — keep words like `"Table "` in surrounding text. Works in paragraphs, headings, lists, titles, form cells, captions, and formula explanations |
+
+> [!TIP]
+> Give reused placements explicit block `id` values instead of relying on the resource ID. Use `role` (e.g. `intro`, `chapter`, `appendix`, `finding`) to tag sections and blocks for [quality checks](../checks/REFERENCE.md) and [linked presentations](../presentation/REFERENCE.md#linking-a-deck-to-a-document).
+
+---
 
 ## Pages, forms and contents
 
-Enable a header or footer in the style profile to display page numbers. A section's optional `page` starts a physical Word section and supersedes `page_break_before`. The first section configures the initial sheet. Omitting `page` continues the current Word section. Using `page: {}` returns to the profile layout and continues numbering.
+Control physical Word sections (page size, landscape sheets, custom margins, hidden or restarted page numbers) via a section's `page` object, and build structured title pages or sign-off sheets with `form` blocks.
 
 <details>
-<summary>Forms, page numbers and a landscape sheet · complete document.json</summary>
+<summary><strong>Complete example: forms, page numbering &amp; landscape A3 sheet (document.json)</strong></summary>
 
 ```json
 {
@@ -136,19 +175,35 @@ Enable a header or footer in the style profile to display page numbers. A sectio
 
 </details>
 
-- `show_number: false` hides the number throughout that Word section. Use `start` on a later section to exclude intervening sheets from the count. Available sizes are `A3`, `A4`, `LETTER`. Orientations are `portrait` and `landscape`.
-- A section's `page.margins` overrides individual `left_cm`, `right_cm`, `top_cm` and `bottom_cm` values. Its `vertical_alignment` may be `top`, `center` or `bottom`. Some LibreOffice versions ignore vertical page placement during PDF conversion. Use form row heights and vertical cell alignment for precise positioning.
-- A form is an editable table with `borders` set to `none` by default. Use `width_cm` for a narrower table, `alignment` for its horizontal position, and `padding_cm` for the cell insets. The optional `widths` are relative column weights. Each row must span the same total number of columns.
-- Cells support `text`, `alignment`, `bold`, `italic`, `font_size_pt`, `space_before_pt` and `space_after_pt`. Cell overrides produce reusable Word paragraph styles. Set `column_span` to combine horizontal cells, `signature_line` to draw a bottom edge and `vertical_alignment` to align the text within a cell.
-- Use one `row_heights_cm` value per row. Set an entry to `null` to size that row automatically. The default `height_rule` is `at_least`. The alternative `exact` can clip text that exceeds the fixed height.
-- In ordinary paragraphs, `{{field:page_count}}` points to the last paragraph's logical page number. `{{field:pages}}` uses Word's NUMPAGES field, which may include implicit blank pages after a page-number restart. HTML shows an ellipsis for both.
-- Refresh the table of contents in Word or LibreOffice if page numbers are missing or out of date. Set `include_in_toc` to `false` to hide a heading from the contents while keeping its style.
-- Use `title_alignment` on a content section to align only its title. The appendix label retains its own style.
+### Page layout & TOC reference
+
+| Task | Configuration |
+|---|---|
+| Show page numbers | Set `page_number.position` to `"footer"` or `"header"` in `style_profile` |
+| Start a new Word section | Add `page: {...}` to a section (supersedes `page_break_before`). Use `page: {}` to restore profile defaults and continue numbering |
+| Hide or restart page numbers | Set `page.show_number: false` for that Word section, or `page.start: <N>` on a later section |
+| Change size, orientation, margins | `page.size` (`"A3"`, `"A4"`, `"LETTER"`), `page.orientation` (`"portrait"`, `"landscape"`), `page.margins` (`left_cm`, `right_cm`, `top_cm`, `bottom_cm`) |
+| Hide heading from TOC | Set `include_in_toc: false` — preserves full visual styling while setting Word outline level `9` |
+| Align a section title only | Set `title_alignment` on the `content` section (appendix labels keep their own style) |
+| Insert dynamic page counts | `{{field:page_count}}` (logical page of the last paragraph) or `{{field:pages}}` (Word `NUMPAGES`, may count implicit blank pages). HTML shows `…` |
+
+> [!NOTE]
+> Word's Table of Contents is a live Word field — update fields after opening the `.docx` if page numbers need refreshing. In LibreOffice PDF conversion, page-level `vertical_alignment` (`top` / `center` / `bottom`) may be ignored; prefer explicit `form` `row_heights_cm` and cell `vertical_alignment` for exact title-page positioning.
+
+### Structured forms (`form` block)
+
+A `form` renders as an editable Word table with `borders: "none"` by default (`borders: "grid"` draws borders).
+- **Table options:** `width_cm`, `alignment`, `padding_cm`, `widths` (relative column weights), `row_heights_cm` (one height per row or `null` for auto), and `height_rule` (`"at_least"` default, or `"exact"` which may clip overflowing text).
+- **Cell options:** `text`, `alignment`, `vertical_alignment` (`top` / `center` / `bottom`), `bold`, `italic`, `font_size_pt`, `space_before_pt`, `space_after_pt`, `column_span` (all rows must span the same column count), and `signature_line: true` (draws a clean bottom signature rule).
+
+---
 
 ## Merged cells and continuation tables
 
+Tables support header and body cell merges plus explicit page breaks that repeat headers and insert continuation captions with the original table number.
+
 <details>
-<summary>Merged cells and a page break · complete document.json</summary>
+<summary><strong>Complete example: merged cells &amp; table page break (document.json)</strong></summary>
 
 ```json
 {
@@ -174,14 +229,18 @@ Enable a header or footer in the style profile to display page numbers. A sectio
 
 </details>
 
-Merge coordinates count from zero, including the optional header row. The top-left cell holds the value. Supply empty strings in other cells of the merged rectangle. Each span defaults to 1. Regions must be disjoint, fit the table, and remain within the header or body.
+- **Merge coordinates:** Zero-based across the full table **including the header row** (if present). Place the cell text in the top-left cell and supply `""` in covered cells. Spans default to `1`, must be disjoint, and cannot cross between header and body.
+- **Explicit multi-page splits:** Use `rows_per_page` (fixed batch size of data rows per page) **or** `break_before_rows` (strictly increasing zero-based body row indexes excluding headers, e.g. `[2]`). Breaks cannot split a merged cell. Every fragment repeats headers and displays `table_continuation_label` with the table's number.
+- Automatic page overflow between explicit breaks is handled by Word (which can repeat headers without adding continuation captions — `docgen check --layout` detects this).
 
-On the document block, `rows_per_page` starts a new table on a new page after each batch of data rows. Alternatively set `break_before_rows` to increasing zero-based body indexes, excluding headers. In this example `[2]` places the third data row on a new page. Breaks cannot split a merge. Every fragment repeats the header. Each continuation caption uses the original table's number. Automatic overflow between explicit breaks still follows the office application's layout and can repeat headers without adding continuation captions.
+---
 
 ## Equations and editable charts
 
+Insert native Office Math equations (block or inline) and Excel-backed editable Word charts directly from JSON.
+
 <details>
-<summary>An equation and a chart · complete document.json</summary>
+<summary><strong>Complete example: equation &amp; editable chart (document.json)</strong></summary>
 
 ```json
 {
@@ -200,13 +259,27 @@ On the document block, `rows_per_page` starts a new table on a new page after ea
 
 </details>
 
-Formula blocks and opt-in inline expressions use editable Office Math objects. The default block format is `unicode` for linear input. For fractions, powers and roots install the `math` extra and use, for example, `{"type":"formula","format":"latex","expression":"\\frac{a}{b} = \\sqrt{x^2+y^2}"}`. Inline expressions use `math: "latex"` on the paragraph. This is a subset of LaTeX math, with a 4096-character limit per expression. Macros and external commands are unsupported. The application does not invoke TeX. HTML previews show the expression as text.
+### Office Math (`formula` & inline `math`)
 
-Set `native: true` on a figure block for an editable chart with an embedded workbook. This supports `bar`, `horizontal_bar`, `line`, `pie`, `donut`, `grouped_bar`, `stacked_bar` and `scatter`. Native charts follow Office rendering conventions. Use the default PNG output for Matplotlib-specific details. Native charts preserve data, axis titles, palette, value or percentage labels, and the aspect ratio given by `options.figsize`.
+| Mode | Usage | Requirements |
+|---|---|---|
+| Linear Unicode (default) | `{"type": "formula", "expression": "E = mc²"}` or paragraph `"math": "unicode"` with `\\(...\\)` | Built-in |
+| LaTeX math subset | `{"type": "formula", "format": "latex", "expression": "\\frac{a}{b} = \\sqrt{x^2+y^2}"}` or paragraph `"math": "latex"` | Install `.[math]` extra (`all` includes it). No TeX binary required |
+
+- LaTeX expressions are limited to 4,096 characters; custom macros and external TeX commands are unsupported. HTML previews render expressions as plain text.
+
+### Editable charts (`"native": true`)
+
+Set `"native": true` on a `figure` block to embed a native Word chart with an editable spreadsheet workbook instead of a static PNG.
+- **Supported native types:** `bar`, `horizontal_bar`, `line`, `pie`, `donut`, `grouped_bar`, `stacked_bar`, `scatter`.
+- Preserves data, axis labels, palette, value/percentage labels, and aspect ratio from `options.figsize`.
+- Omit `"native"` (default PNG) for Matplotlib-specific rendering or chart types outside the native set (such as `heatmap`, `waterfall`, `pareto`, `gantt`, or `mermaid`).
+
+---
 
 ## Markdown chapters
 
-Use `content_file` with a local `.md` or `.markdown` file. The following input generates a heading, formatted prose, nested lists, a shared table and a native Office equation.
+Point a `content` section's `content_file` to a local `.md` or `.markdown` file to write long prose naturally:
 
 ````markdown
 ## Measurements
@@ -228,18 +301,27 @@ Use `content_file` with a local `.md` or `.markdown` file. The following input g
 ```
 ````
 
-Numbered and bulleted lists support levels 0 through 8. A numbered list resumes after nested items. Keep one paragraph per list item. Pipe tables use plain cell text and respect header alignment markers. Each table becomes a shared resource named `md-<section>-<table>`. Both numbers start at 1. The section count includes all project sections. Reordering sections can change these IDs. Prefer explicit `{{table:id}}` directives for stable IDs.
+### Supported Markdown features & directives
 
-On separate lines use `{{figure:id}}`, `{{table:id}}` and `{{page_break}}` to insert existing resources and page breaks. Horizontal rules also produce page breaks. Math fences labelled `math` and `latex` require the `math` extra, while `math-unicode` accepts linear expressions directly. Unsupported fenced blocks raise errors. Use a project image resource for pictures.
+| Syntax | Result in DOCX |
+|---|---|
+| Headings `#`–`######`, bold `**`, italic `*`, inline code `` ` ``, HTTP(S) links | Styled Word headings and inline runs (configured via `style_profile.inline`: `code_font_name`, `link_color`, `link_underline`) |
+| Nested bullet & numbered lists (levels `0`–`8`) | Numbered lists resume properly after nested items (one paragraph per list item) |
+| Pipe tables with alignment markers | Shared table resource named `md-<section>-<table>` (1-based; prefer `{{table:id}}` for stable IDs when reordering sections) |
+| Standalone directives `{{figure:id}}`, `{{table:id}}`, `{{page_break}}` | Inserts project resources or page breaks (`---` horizontal rules also create page breaks) |
+| Fenced `math` / `latex` or `math-unicode` | Native Office Math block (`math`/`latex` requires `.[math]`; unsupported fenced languages raise validation errors) |
 
-JSON paragraphs, headings and lists support opt-in `"markup": "markdown"` for inline bold, italics, code and absolute HTTP(S) links. Keep each substitution, citation or reference inside one formatting span. Raw HTML is treated as text. The renderer never fetches a link. The DOCX style profile's `inline` object controls `code_font_name`, `link_color` and `link_underline`.
+> [!TIP]
+> **Inline Markdown inside JSON:** Add `"markup": "markdown"` to any JSON `paragraph`, `heading`, or list block for bold, italic, inline code, and HTTP(S) links. Keep each `{{var}}`, `{{ref:...}}`, or `{{cite:...}}` inside a single formatting span. Raw HTML is treated as plain text and links are never fetched during builds.
+
+---
 
 ## Footnotes
 
-Set `footnotes` to an object mapping IDs to text or a path to a JSON file containing that object. Place `{{footnote:id}}` markers in paragraphs and lists outside math expressions. Each occurrence creates a new editable Word footnote. Word manages its visible number. Note text accepts citations and numbered references. Nested notes and page fields in footnotes are unsupported. The HTML preview collects linked notes after the document. Linked presentation text omits footnote markers.
+Define footnotes in `footnotes` (an inline `{id: text}` object or path to a JSON file) and insert `{{footnote:id}}` inside paragraphs or list items (outside math expressions).
 
 <details>
-<summary>A footnote with a citation · complete document.json</summary>
+<summary><strong>Complete example: footnote with citation (document.json)</strong></summary>
 
 ```json
 {
@@ -263,12 +345,18 @@ Set `footnotes` to an object mapping IDs to text or a path to a JSON file contai
 
 </details>
 
+- Each marker creates a real Word footnote numbered automatically by Word.
+- Footnote text supports `{{cite:...}}` and `{{ref:...}}`; nested footnotes and page fields inside footnotes are unsupported.
+- HTML previews collect linked footnotes at the bottom of the document; linked presentation slides strip footnote markers cleanly.
+
+---
+
 ## Bibliography
 
-Add a source to `references` and cite it with `{{cite:id}}`. Repeated citations keep their number. Only cited sources appear in the bibliography, even when it precedes the chapters. To format the entry number, set the bibliography section's `prefix` to a string such as `"[{number}] "`. Only `{number}` is supported. Escape literal braces as `{{` and `}}`.
+Add sources to `references`, cite them with `{{cite:id}}` (or multi-citations like `{{cite:a;b@45}}` and indirect citations like `{{cite:via:c@12–13}}`), and include a `bibliography` section. Only cited sources appear in the bibliography, and repeated citations reuse the same number.
 
 <details>
-<summary>Citations grouped by language · complete document.json</summary>
+<summary><strong>Complete example: language-grouped citations (document.json)</strong></summary>
 
 ```json
 {
@@ -292,13 +380,24 @@ Add a source to `references` and cite it with `{{cite:id}}`. Repeated citations 
 
 </details>
 
-This renders `См. [3; 1, с. 45] и [цит. по: 2, с. 12–13].` Unlisted languages follow the explicitly listed groups. By default all used references are in a single group in first-use order. Use `order: "alphabetical"` for case-insensitive sorting by the formatted entry within each group. Override `page_label`, `via_label`, `citation_open`, `citation_close` and `citation_separator` to change inline citations.
+That example renders: `См. [3; 1, с. 45] и [цит. по: 2, с. 12–13].`
 
-Use `"language_groups": [["be", "ru", "uk"], ["en", "de", "fr"]]` to keep first-use or alphabetical order across multiple languages in each group. Choose either `language_order` or `language_groups`. A language can appear only once. An optional HTTP(S) `repository_url` on a source appends the repository address unless already present in the formatted description.
+### Ordering, grouping & formatting options (`bibliography_style`)
 
-`bibliography_style` accepts an inline object or a path to an external JSON profile. Each optional `templates` entry supplies a format string for one structured reference type. Supply `id`, `type`, all required fields in the appropriate row, and optionally `language`. An unstructured `{"id":"a","text":"Ready-made description."}` is used verbatim.
+`bibliography_style` accepts an inline object or path to a JSON profile:
+- **Ordering:** `"order": "appearance"` (default, first-use order) or `"alphabetical"` (case-insensitive sort within each language group).
+- **Language grouping (choose one):**
+  - `language_order`: e.g. `["ru", "en"]` — each language forms its own sequential group.
+  - `language_groups`: e.g. `[["be", "ru", "uk"], ["en", "de", "fr"]]` — sorts languages *together* within each group. Unlisted languages follow at the end; each language may appear once.
+- **Inline citation labels:** Customize `page_label`, `via_label`, `citation_open`, `citation_close`, and `citation_separator`.
+- **Entry prefix:** Set `prefix` on the `bibliography` section (e.g. `"[{number}] "`). Only `{number}` is allowed; escape literal braces as `{{` and `}}`.
+- **Custom templates:** Provide `templates` per structured reference type using simple named placeholders from the table below. Optional `repository_url` (HTTP/S) appends the repository URL if not already present.
 
-| Type | Required source fields and available placeholders |
+### Reference types & required fields
+
+An unstructured entry `{"id": "a", "text": "Ready-made description."}` is rendered verbatim. Structured entries require `id`, `type`, and the fields below (plus optional `language` and `repository_url`):
+
+| `type` | Required fields (and available template placeholders) |
 |---|---|
 | `book` | `authors`, `title`, `city`, `publisher`, `year`, `pages` |
 | `web` | `title`, `url`, `accessed` |
@@ -307,14 +406,23 @@ Use `"language_groups": [["be", "ru", "uk"], ["en", "de", "fr"]]` to keep first-
 | `thesis` | `authors`, `title`, `degree`, `institution`, `city`, `year`, `pages` |
 | `standard` | `designation`, `title`, `city`, `publisher`, `year`, `pages` |
 
-`authors` is a list of strings joined with `author_separator`. `accessed` uses an ISO date in JSON and appears as `DD.MM.YYYY`. For articles and chapters use a page or range string such as `"21"` or `"21–23"`. Other page counts are positive integers. Format strings accept simple named fields only. Check institutional punctuation and bibliographic conventions before submission.
+> [!NOTE]
+> `authors` is a string array joined by `author_separator`. `accessed` uses ISO format (`"2025-01-21"`) and renders as `DD.MM.YYYY`. `pages` is a string range (`"21–23"`) for `article` and `chapter`, and a positive integer for other types. Always review bibliography formatting against your organization's specific guidelines before submission.
+
+---
 
 ## Existing Word templates
 
-Set `base_template` to a project-local DOCX with one standalone `{{content}}` body paragraph to insert all sections together. Alternatively use named slots such as `{{content:intro}}`, `{{content:chapter}}` and `{{content:bibliography}}`. Each marker must occupy a separate body paragraph. Existing paragraphs, tables and Word section breaks can appear between slots.
+Reuse an existing corporate or academic `.docx` shell via `base_template` (pointing to a project-local `.docx` and writing to a separate `output` path):
 
-For each project section, specify `template_slot` explicitly or let the loader match its `id`, then `role`, then `type` against the named slots. A single slot can receive several consecutive sections. Place slots in the order of the sections in the JSON file. Missing, surplus, duplicate and reordered markers fail validation. Do not mix named and unnamed markers.
+1. **Single insertion point:** Put one standalone paragraph containing `{{content}}` in the template body to insert all sections there.
+2. **Multiple named slots:** Instead of `{{content}}`, place standalone paragraphs like `{{content:intro}}`, `{{content:chapter}}`, and `{{content:bibliography}}` in the exact order of your JSON sections (existing paragraphs, tables, and section breaks may appear between slots; do not mix named and unnamed markers).
+3. **Slot matching:** Set `template_slot` on each section explicitly, or let `docgen` match automatically by `id` → `role` → `type`. Several consecutive sections can target one slot. Missing, extra, duplicate, or out-of-order markers fail validation.
+4. **Template variables:** Use `{{author.name}}`, `{{var:author.name}}`, `{{upper:title}}`, or `{{metric:average}}` in body paragraphs, tables, headers, and footers (if Word splits a placeholder across runs, replacement keeps the first run's formatting).
 
-Use `{{author.name}}`, `{{var:author.name}}`, `{{upper:title}}` or `{{metric:average}}` in body paragraphs, tables, headers and footers. If Word splits a variable into several runs, its replacement takes the first run's formatting. Other runs remain intact.
+> [!TIP]
+> Omit `style_profile` when you want generated content to inherit your template's built-in Word styles and page margins untouched. Supplying an explicit `style_profile` updates those Word styles for generated content and may also affect surrounding paragraphs sharing the same style names. HTML previews display generated content only.
 
-Without an explicit style profile, generated text reuses the template's existing styles and page layout. An explicit profile applies its styles and layout to the generated portion and can affect surrounding paragraphs that use the same Word styles. Supply a separate output path. HTML previews show the generated content only.
+---
+
+**Next steps:** [Datasets & Charts](../data/REFERENCE.md) · [Link a Presentation to this Document](../presentation/REFERENCE.md#linking-a-deck-to-a-document) · [Rules & Layout Checks](../checks/REFERENCE.md)

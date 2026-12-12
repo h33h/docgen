@@ -1,14 +1,17 @@
-# Datasets, calculations and charts
+# Datasets, Metrics & Charts
 
-[Home](../../README.md) · [Русский](REFERENCE.ru.md)
+[Home](../../README.md) · **English** · [Русский](REFERENCE.ru.md)
 
-Use the same `datasets`, `metrics`, `units`, `resources`, `variables` and `chart_style` in documents, presentations and standalone chart projects. Each field accepts an object or a path to a JSON file. Paths inside imported files also resolve from the root configuration directory and must stay inside it.
+Load structured data from inline JSON, CSV, JSON, or Excel, compute unit-checked metrics, and render 15+ chart types or offline Mermaid flowcharts — shared identically across Word documents, PowerPoint decks, and standalone chart projects.
 
-[Input files](#input-data) · [Calculations](#metrics) · [Chart types](#resource-bindings) · [Styling](#chart-appearance) · [Export](#batch-export)
+**On this page:**
+[Quick example](#quick-example) · [Input data](#input-data) · [Metrics & units](#metrics) · [Chart types & bindings](#resource-bindings) · [Chart appearance](#chart-appearance) · [Mermaid flowcharts](#mermaid-flowcharts) · [Batch export](#batch-export)
 
-## Complete example
+---
 
-Save as `charts.json` and run `docgen charts export charts.json --format svg`. For use in a document or presentation, copy the data and resource fields into the project and insert the resources by ID. The paragraph `Mean after treatment: {{metric:after}} ms` and a slide using the same placeholder will share the computed value.
+## Quick example
+
+Save this standalone chart project as `charts.json` and run `docgen charts export charts.json --format svg`. Open `output/charts/chart-001.svg` to see the grouped bar chart with the calculated percentage change (`-37.8%`) automatically placed in its title.
 
 ```json
 {
@@ -49,97 +52,173 @@ Save as `charts.json` and run `docgen charts export charts.json --format svg`. F
 }
 ```
 
+> [!TIP]
+> **Reuse in DOCX and PPTX:** Copy `datasets`, `metrics`, `units`, `resources`, `variables`, and `chart_style` directly into `document.json` or `presentation.json` (each accepts either an inline object or a path to a JSON file). All nested file paths resolve from the root configuration directory and must stay inside it.
+
+---
+
 ## Input data
 
-Dataset and metric IDs consist of letters, digits, underscores or hyphens. The first dot in a metric source separates the dataset from the column. Column names may contain spaces and dots. Data must form a non-empty rectangular table with unique non-empty headers. Cell values are text or finite numbers. Calculations and numeric charts also accept numeric strings.
+Each named entry under `datasets` must form a non-empty rectangular table with unique, non-empty headers. Dataset and metric IDs may contain letters, digits, underscores, and hyphens. Cell values are strings or finite numbers (numeric strings are also accepted by calculations and charts).
 
-| Source | Example | Notes |
+| Source type | Example under `datasets` | Notes |
 |---|---|---|
-| Inline | `{"columns":["x","y"],"rows":[[1,2]]}` | Rows follow column order |
-| CSV | `{"path":"data/results.csv","delimiter":";"}` | UTF-8, optional BOM, first row contains headers. Delimiters include comma by default, semicolon, tab and vertical bar |
-| JSON | `{"path":"data/results.json"}` | Inline table or array of objects with the same keys |
-| XLSX | `{"path":"data/results.xlsx","sheet":"Results"}` | Uses the active worksheet if omitted. Reads cached values only. Blank cells become empty strings. Dates are ISO strings |
-| View | `{"source":"results","where":{"method":"A"},"sort_by":"after"}` | Filters and optionally aggregates another dataset, then sorts its result |
+| **Inline** | `{"columns": ["x", "y"], "rows": [[1, 2]]}` | Row values follow column order |
+| **CSV** | `{"path": "data/results.csv", "delimiter": ";"}` | UTF-8 (optional BOM), first row = headers. Delimiters: `,` (default), `;`, tab, `\|` |
+| **JSON** | `{"path": "data/results.json"}` | Either `{"columns", "rows"}` or an array of objects with matching keys |
+| **Excel (`.xlsx`)** | `{"path": "data/results.xlsx", "sheet": "Results"}` | Uses active sheet if omitted; reads cached formula values; dates become ISO strings |
+| **Filtered / grouped view** | `{"source": "results", "where": {"method": "A"}, "sort_by": "after"}` | Filters, aggregates, and sorts another dataset |
 
-A grouped view is another entry in `datasets`. This example computes a mean per method and sorts the resulting groups by decreasing mean.
+### Grouped views
+
+Create a derived table as another entry in `datasets`. This view computes the mean `after` value per `method` and sorts groups from highest to lowest:
 
 ```json
 {
   "source": "results",
   "group_by": ["method"],
-  "aggregates": {"mean_after": {"operation": "mean", "column": "after", "round": 2}},
+  "aggregates": {
+    "mean_after": {"operation": "mean", "column": "after", "round": 2}
+  },
   "sort_by": "mean_after",
   "descending": true
 }
 ```
 
-A `where` object requires all named columns to match the supplied values by displayed text. Rows in groups preserve first occurrence order unless sorted. Sorting is numeric when the entire sort column is numeric, otherwise lexical. Use `aggregates` without `group_by` for one summary row.
+- `where` matches rows where **all** specified columns equal the given displayed text.
+- Sorting is numeric whenever the entire sort column is numeric, otherwise lexical; groups keep first-occurrence order unless sorted.
+- Omit `group_by` with `aggregates` to produce a single summary row.
+
+---
 
 ## Metrics
 
-Use `{{metric:change}}` to display a result or `{{metric:change|comma}}` for a decimal comma. Both keep the value numeric for further calculations. For variables use `{{author.name}}` or `{{var:author.name}}`. Use `{{upper:title}}` for uppercase text.
+Reference calculated values anywhere in prose, chart titles, or slides using placeholders:
 
-Aggregate operations accept `source: "dataset.column"` and optional `where`. Supported operations are `sum`, `count`, `mean`, `median`, `min` and `max`. Count returns the number of matching rows, including zero. Other aggregates reject empty selections.
+| Placeholder | Output | Notes |
+|---|---|---|
+| `{{metric:change}}` | `-37.8` | Keeps underlying numeric value for downstream formulas |
+| `{{metric:change\|comma}}` | `-37,8` | Decimal comma display (useful for Russian/European text) |
+| `{{author.name}}` or `{{var:author.name}}` | Variable value | Nested dot paths into `variables` |
+| `{{upper:title}}` | Uppercase string | Uppercase transform for variables |
 
-Binary operations use `source` and `other`. Each operand is a number or a metric name. For operands A and B the supported operations are `add`, `subtract`, `multiply`, `divide`, `percent` (100 × A / B) and `percent_change` (100 × (B − A) / A). The optional `round` applies 0–15 decimal places before downstream calculations. Forward references work. Unknown dependencies, cycles, division by zero and non-finite results fail validation.
+### Supported operations
+
+| Category | Fields | Operations |
+|---|---|---|
+| **Column aggregates** | `source: "dataset.column"`, optional `where`, optional `round` | `sum`, `count`, `mean`, `median`, `min`, `max` (`count` allows empty selections and returns `0`; others reject empty selections) |
+| **Binary math** | `source` (A) and `other` (B) — numbers or metric names, optional `round` | `add`, `subtract`, `multiply`, `divide`, `percent` ($100 \times A / B$), `percent_change` ($100 \times (B - A) / A$) |
+
+- The first dot in `"dataset.column"` separates the dataset name from the column name (column names themselves may contain spaces and dots).
+- `round` accepts `0`–`15` decimal places and rounds before downstream calculations.
+- Forward references between metrics work; cycles, unknown references, division by zero, and non-finite results fail validation.
 
 ### Units
 
-`units` maps dataset columns to unit names. Views retain units for matching columns and aggregates other than `count`. When both operands have units, `add`, `subtract`, `percent` and `percent_change` require identical units. Convert values before loading them. The calculated percentage unit is `%`. A ratio of like units is dimensionless. `docgen inspect PROJECT --json` exposes `metric_units` alongside the numeric results. Write unit labels explicitly in prose and axis titles.
+Map columns to unit names in `units` (for example `{"results.before": "ms", "results.after": "ms"}`):
+- Views inherit column units automatically (except `count`).
+- When both operands carry units, `add`, `subtract`, `percent`, and `percent_change` **require identical units** — incompatible units fail validation before rendering.
+- Percentage results carry unit `%`; a ratio of like units is dimensionless.
+- Run `docgen inspect ./report --json` to inspect resolved values and `metric_units`. Add unit labels explicitly in prose and axis titles.
+
+---
 
 ## Resource bindings
 
-Give each entry in `resources.tables` or `resources.figures` a unique `id` within its list. To use it in a block or slide, set `ref` to that ID. For a picture, add `{"type":"image","id":"photo","path":"assets/photo.png"}` to `figures`. PNG and JPEG work in both formats. Use positive DPI for Word images.
+Give every entry in `resources.tables` or `resources.figures` a unique `id` within its list, then insert it in any document block or slide via `"ref": "<id>"`.
 
-A table can specify `dataset`, optional `columns` for projection and reordering, and optional `headers` for display. Omit its literal `rows`. A figure with `dataset` replaces its inline arrays with column names. A `series` maps legend labels to numeric arrays or column names.
+- **Dataset-backed tables:** Set `"dataset"` and omit `"rows"`. Optionally pick/reorder columns with `"columns"` and override display headers with `"headers"`.
+- **Dataset-backed charts:** Supply column names instead of literal arrays. In `series`, keys are legend labels and values are column names (or inline arrays).
+- **Static images:** Add `{"type": "image", "id": "photo", "path": "assets/photo.png"}` to `resources.figures`. PNG and JPEG work in both Word and PowerPoint (Word images require positive DPI).
 
-| Figure type | Fields | Meaning |
+### Chart gallery
+
+![Gallery of 8 chart types rendered directly by docgen Matplotlib renderers](../../assets/charts-gallery.png)
+
+### Complete figure type reference
+
+| `type` | Required fields | Best for / Notes |
 |---|---|---|
-| `bar`, `horizontal_bar`, `line` | `labels`, `values` | Categories with one numeric series |
-| `area` | `labels`, `values` | Line with shaded area down to zero |
-| `waterfall` | `labels`, `values` | Signed increments from zero, in input order |
-| `pareto` | `labels`, `values` | Descending bars with a cumulative percentage line. Requires nonnegative values and a positive total |
-| `pie`, `donut` | `labels`, `values` | Nonnegative counts with a positive total |
-| `grouped_bar`, `stacked_bar` | `labels`, `series` | One number per category for each series |
-| `scatter` | `x`, `y` | Paired numeric values |
-| `histogram` | `values`, optional `bins` | Numeric distribution, 10 bins by default |
-| `boxplot` | `series` | Named samples, which can differ in length in inline data |
-| `heatmap` | `rows`, `columns`, `values` | Inline row labels, column labels and numeric matrix. With `dataset`, specify the row label column and the list of numeric columns, omit `values` |
-| `gantt` | `labels`, `starts`, `durations` | Task labels, numeric starts and positive durations |
-| `auto` | `dataset`, `purpose` | Deterministic selection as described below |
-| `structure` | `nodes`, `connections`, `options` | Directed node graph with manual, tree, grid and force layouts |
-| `mermaid` | `source` or `path` | Restricted flowchart import |
+| `bar`, `horizontal_bar`, `line` | `labels`, `values` | Category comparisons or trends with one series |
+| `area` | `labels`, `values` | Trend line with shaded fill down to zero |
+| `waterfall` | `labels`, `values` | Signed sequential deltas from zero in input order |
+| `pareto` | `labels`, `values` | Descending bars + cumulative % line (nonnegative values, positive total) |
+| `pie`, `donut` | `labels`, `values` | Part-to-whole shares (nonnegative counts, positive total) |
+| `grouped_bar`, `stacked_bar` | `labels`, `series` | Multiple series per category |
+| `scatter` | `x`, `y` | Paired numeric observations |
+| `histogram` | `values`, optional `bins` | Numeric distribution (`10` bins by default) |
+| `boxplot` | `series` | Named numeric samples (inline arrays may differ in length) |
+| `heatmap` | `rows`, `columns`, `values` | Numeric matrix (with `dataset`: row label column + list of numeric columns; omit `values`) |
+| `gantt` | `labels`, `starts`, `durations` | Task schedules with numeric starts and positive durations |
+| `auto` | `dataset`, `purpose` | Deterministic chart selection by analytical intent (see below) |
+| `structure` | `nodes`, `connections`, `options` | Directed graph with `manual`, `tree`, `grid`, or `force` layout |
+| `mermaid` | `source` or `path` | Offline flowchart import (see [Mermaid flowcharts](#mermaid-flowcharts)) |
 
-For `auto`, `comparison` selects a bar chart for two columns or grouped bars for more columns. The first column holds labels. `trend` and `composition` use the first two columns as labels and values in a line or pie chart. `relationship` uses the first two columns, which must both be numeric. `distribution` uses the final column for a histogram.
+#### Deterministic `auto` chart selection
+
+| `purpose` | Chosen chart | Columns used |
+|---|---|---|
+| `comparison` | `bar` (2 cols) or `grouped_bar` (3+ cols) | First column = labels, remaining columns = values |
+| `trend` | `line` | First two columns (labels, values) |
+| `composition` | `pie` | First two columns (labels, values) |
+| `relationship` | `scatter` | First two columns (both must be numeric) |
+| `distribution` | `histogram` | Final column |
+
+---
 
 ## Chart appearance
 
-In the paired starter, edit `styles/charts.json` to change the shared palette and export resolution. Other projects can set `chart_style` to an object or a JSON path. A figure’s `options` override individual properties.
+Set shared chart styling via `chart_style` (inline object or JSON file path such as `styles/charts.json` in the `research` starter). Per-figure `options` override shared defaults.
 
-The available shared properties are `figsize` in inches, `dpi`, `font_name`, `font_size_pt`, `palette`, `background_color`, `foreground_color`, `transparent` and `monochrome`. Use `foreground_color` for text, axes and connectors on a dark background. Pareto charts use the second palette color for the cumulative line.
+| Goal | Properties |
+|---|---|
+| Canvas size & crispness | `figsize` (width, height in inches), `dpi` |
+| Typography | `font_name`, `font_size_pt` |
+| Colors | `palette`, `background_color`, `foreground_color` (text, axes, and connectors — ideal for dark backgrounds) |
+| Monochrome / transparency | `monochrome` (overrides explicit `colors` and `palette`), `transparent` |
+| Axes & grid | `xlabel`, `ylabel`, `grid`, increasing `xlim` / `ylim` pairs |
+| Value annotations | `show_values`, `value_decimals`, `value_suffix` |
+| Legends (multi-bar charts) | `legend`: `"best"`, `"off"`, or corner name such as `"upper left"` |
+| Pie & donut options | `show_percentages`, `start_angle`, `minimum_label_percent` |
 
-Monochrome takes precedence over explicit category or series `colors`, which in turn override the palette. These settings apply to Matplotlib output. Native Office charts also use the palette for supported series and categories.
+> [!NOTE]
+> Color precedence: `monochrome` > explicit figure `colors` > `chart_style.palette`. Pareto charts use the second palette color for the cumulative line. Native editable Office charts (`"native": true` in Word or `"type": "chart"` in PowerPoint) also honor the palette for supported types.
 
-Cartesian charts accept `xlabel`, `ylabel`, `grid`, `show_values`, increasing `xlim` and `ylim` pairs, `value_decimals` and `value_suffix`. For charts with multiple bars per category set `legend` to `best`, `off` or a corner such as `upper left`. Pie and donut charts support `show_percentages`, `start_angle` and `minimum_label_percent`.
+---
 
 ## Mermaid flowcharts
 
+Render flowcharts cleanly to PNG or SVG **without JavaScript, Node.js, or a browser** — `docgen` parses a deterministic subset directly into its `structure` renderer:
+
+![Mermaid JSON resource definition and rendered Matplotlib flowchart output](../../assets/mermaid-flowchart.png)
+
 ```json
-{"type":"mermaid","id":"flow","source":"flowchart LR\nA[Input] --> B{Validate}\nB -->|Yes| C((Render))\nB -->|No| D[Report]"}
+{"type": "mermaid", "id": "flow", "source": "flowchart LR\nA[Input] --> B{Validate}\nB -->|Yes| C((Render))\nB -->|No| D[Report]"}
 ```
 
-Use a `graph` or `flowchart` header and a direction of `LR`, `TD` or `TB`. Separate statements with newlines or semicolons. Use plain node IDs, rectangles, circles, diamonds and arrows with optional plain-text labels. Chained arrows and standalone nodes are allowed. A `path` can point to UTF-8 `.mmd` or `.mermaid` files. The parser converts this subset to a structure diagram without calling JavaScript, a browser or an external process. Other diagram languages, styles, HTML, directives and interactive actions are unsupported. For precise placement or complex graphs use a manual `structure` resource.
+- **Supported syntax:** `graph` or `flowchart` header with direction `LR`, `TD`, or `TB`; newline or `;` separators; plain node IDs; rectangles `[Text]`, circles `((Text))`, diamonds `{Text}`; chained arrows `-->` with optional plain-text labels `-->|Label|`; standalone nodes.
+- **External files:** Use `"path": "diagrams/flow.mmd"` for UTF-8 `.mmd` or `.mermaid` files.
+- **Not supported:** Other Mermaid diagram languages (sequence, ER, etc.), custom CSS styles, HTML labels, directives, and click actions. For custom coordinates or complex graphs, use a manual `structure` figure.
+
+---
 
 ## Batch export
 
-Run `docgen charts list` to see available renderers and `docgen describe chart line` to inspect one chart. In a document or presentation HTML preview, expand the panel below a built-in chart to inspect exact values and toggle comparison bars. Each numeric column has its own scale including zero.
+Inspect available renderers or export charts without needing Word or PowerPoint installed:
 
 ```bash
+docgen charts list
+docgen describe chart line
 docgen charts export charts.json --format svg
 docgen charts export project.json -o ./figures
 docgen charts export document.json -o ./figure.png
 ```
 
-For a directory, the exporter looks for `charts.json` first, then a project, document or presentation. Office projects skip static images and export identical shared charts once. Standalone chart projects reject static images.
+- Passing a **directory** checks for `charts.json` first, then `project.json`, `document.json`, or `presentation.json`.
+- Office projects skip static `image` resources and export identical shared charts once. Standalone `kind: "charts"` projects reject static images.
+- Default output directory is `output/charts/` (`chart-001.png`, `chart-002.png`, or `.svg` with `--format svg`). For a single chart, `-o ./figure.svg` or `-o ./figure.png` writes directly to that filename.
+- In HTML previews (`docgen preview` / `--html`), expand the data drawer beneath any built-in chart to inspect exact tabular values and toggle comparison bars.
 
-The default batch goes to `output/charts` in insertion order. Use `--format svg` for `chart-001.svg`, `chart-002.svg` and so on. Only paths for the selected format are checked and written. A standalone project can set `output` to a local directory. With `-o` you can choose another directory or, for one chart, a file whose extension selects PNG or SVG.
+---
+
+**See also:** [DOCX Editable Charts](../document/REFERENCE.md#equations-and-editable-charts) · [PPTX Charts & Grids](../presentation/REFERENCE.md#editable-charts-and-compositions) · [Custom Chart SDK](../interfaces/SDK.md)

@@ -1,12 +1,21 @@
-# Component SDK · API 1
+# Component SDK (API 1)
 
-[Home](../../README.md) · [Русский](SDK.ru.md)
+[Home](../../README.md) · **English** · [Русский](SDK.ru.md)
 
-Add a block, section, slide or chart type with a Python package. For project checks and starter directories, see [automation](AUTOMATION.md#installed-extensions).
+Extend `docgen` with your own strictly typed DOCX blocks, DOCX sections, PPTX slides, or Matplotlib chart renderers using standard Python entry points and `docgen.sdk.Component`.
 
-## Try a custom block
+*(For custom quality checks and starter project directories, see [Installed extensions](AUTOMATION.md#installed-extensions).)*
 
-Create a folder and save these files in it. Register the block name in `pyproject.toml`.
+**On this page:**
+[Build a custom block in 3 steps](#build-a-custom-block-in-3-steps) · [Component contract](#component-contract) · [Validation, preview & safety rules](#validation-preview-and-safety-rules)
+
+---
+
+## Build a custom block in 3 steps
+
+Create an empty directory for your plugin package and add the three files below.
+
+### 1. Declare the entry point (`pyproject.toml`)
 
 ```toml
 [build-system]
@@ -25,7 +34,9 @@ alert = "report_blocks:alert"
 py-modules = ["report_blocks"]
 ```
 
-In `report_blocks.py`, define a factory that receives the base model for this category.
+### 2. Define the component factory (`report_blocks.py`)
+
+Your factory receives the category's strict base model from `docgen` and returns a `Component`:
 
 ```python
 from typing import Literal
@@ -49,7 +60,9 @@ def alert(base):
     return Component(Alert, render, preview=preview, validate=validate)
 ```
 
-Save this as `document.json` to try the block.
+### 3. Install, allowlist & test (`document.json`)
+
+Save a sample `document.json` alongside your package:
 
 ```json
 {
@@ -60,7 +73,7 @@ Save this as `document.json` to try the block.
 }
 ```
 
-Use an environment with the Word generator installed. Enable only trusted distributions. Their code runs with your user permissions.
+Install the package into an environment with the DOCX generator and enable it explicitly via `DOCGEN_PLUGINS`:
 
 ```bash
 python -m pip install .
@@ -71,21 +84,37 @@ docgen validate document.json
 docgen build document.json --html
 ```
 
-`plugins list` reads registration metadata. Model commands load the enabled factories. Separate distribution names with commas and restart the CLI, editor or MCP server after changing the list. A project cannot enable an extension by itself.
+> [!WARNING]
+> **Security:** Only allowlist trusted distributions in `DOCGEN_PLUGINS`. Enabled plugins execute with your local user permissions. A project JSON file can never enable extensions on its own. After changing `DOCGEN_PLUGINS` (comma-separated distribution names), restart the CLI, interactive editor, or MCP server.
+
+---
 
 ## Component contract
 
-| Entry point group | Callback | What it does |
+| Entry point group | `render` signature | What `render` must do |
 |---|---|---|
-| `docgen.blocks` | `render(node, context)` | Insert a block in `context.doc` |
-| `docgen.sections` | `render(node, context)` | Write a Word section to `context.doc` |
-| `docgen.slides` | `render(node, context)` | Create exactly one slide using `context.factory` and return it or `None` |
-| `docgen.charts` | `render(node, axes)` | Draw on the supplied Matplotlib axes. docgen saves the PNG or SVG |
+| `docgen.blocks` | `render(node, context)` | Insert a Word block into `context.doc` |
+| `docgen.sections` | `render(node, context)` | Write a Word section into `context.doc` |
+| `docgen.slides` | `render(node, context)` | Create **exactly one** slide using `context.factory` and return it (or `None`) |
+| `docgen.charts` | `render(node, axes)` | Draw onto the provided Matplotlib `Axes`; `docgen` saves the PNG or SVG |
 
-For a slide with `title` and `text`, return `context.factory.add_text_slide(node.title, node.text)`. For a chart, define `points` with Pydantic `FiniteFloat` items and call `axes.plot(node.points, "o")`. Use these charts as images. Native Office charts have a separate set of supported types.
+### Tips for slides and charts
 
-- Declare one `type: Literal["name"]` matching the entry point. Names must match `[a-z][a-z0-9_-]*`. Duplicate names and built-in overrides are rejected. Charts reserve `dataset`.
-- Keep `extra="forbid"`. The CLI generates schemas from the model. Import renderer dependencies inside the callback so the model can load when only the other Office generator is installed.
-- Optional `validate(node, config)` runs after data and reference resolution. Raise `ValueError` for invalid input. Resolve project files with `resolve_project_path` from `docgen.config.paths` using the project root.
-- Optional `preview(node)` returns plain text for blocks, sections and slides. docgen escapes it for HTML. If omitted, the preview shows the type name in brackets.
-- `Component.api_version` defaults to 1. See the [integration tests](../../tests/test_component_sdk.py) for all four categories.
+- **Slides (`docgen.slides`):** For a simple text slide with `title` and `text`, return `context.factory.add_text_slide(node.title, node.text)`.
+- **Charts (`docgen.charts`):** Type numeric arrays with Pydantic `FiniteFloat` (for example `points: list[FiniteFloat]`) and plot on `axes` (e.g. `axes.plot(node.points, "o")`). Custom charts render as PNG/SVG figures; native Office charts support only the built-in native types.
+
+---
+
+## Validation, preview and safety rules
+
+- **Type naming:** Declare a single `type: Literal["name"]` matching the entry-point key. Names must match `[a-z][a-z0-9_-]*`. Duplicate names and overriding built-in types are rejected. Chart models reserve the `dataset` field.
+- **Strict schemas & lazy imports:** Keep `extra="forbid"` (inherited from `base`). CLI `schema` and `describe` commands introspect your model automatically. Import format-specific libraries (`docx`, `pptx`, `matplotlib`) **inside** `render` so models remain loadable in single-engine environments.
+- **Custom validation (`validate(node, config)`):** Optional callback executed after data and reference resolution, before any output file is written. Raise `ValueError` for invalid configurations. Resolve project-local files with `resolve_project_path` from `docgen.config.paths` anchored at the project root.
+- **HTML preview (`preview(node)`):** Optional callback returning plain text for blocks, sections, and slides (`docgen` HTML-escapes it automatically). If omitted, HTML preview renders the type name in brackets.
+- **API versioning:** `Component.api_version` defaults to `1`. `docgen plugins list` reads registration metadata without importing factory code.
+
+For working examples covering all four categories (`blocks`, `sections`, `slides`, `charts`), inspect the [component SDK integration tests](../../tests/test_component_sdk.py).
+
+---
+
+**See also:** [CLI, MCP & Check/Template Extensions](AUTOMATION.md#installed-extensions) · [DOCX Authoring Guide](../document/REFERENCE.md) · [PPTX Presentation Guide](../presentation/REFERENCE.md)

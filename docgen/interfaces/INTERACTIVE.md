@@ -1,44 +1,81 @@
-# Terminal and desktop editors
+# Terminal & Desktop Editors
 
-[Home](../../README.md) · [Русский](INTERACTIVE.ru.md)
+[Home](../../README.md) · **English** · [Русский](INTERACTIVE.ru.md)
 
-Run `docgen ui ./report` in a terminal or `docgen gui ./report` for a desktop window. The desktop editor requires Python with Tk. In an interactive terminal, `docgen` alone opens the menu. With redirected input or output it prints help.
+Edit variables, styles, document sections, slide decks, and resources visually without manually editing JSON files — either inside your terminal (`docgen ui`) or in a native desktop window (`docgen gui`).
 
-## Open a project
+```bash
+docgen ui ./report    # Terminal editor (Textual TUI)
+docgen gui ./report   # Desktop window (requires Python with Tk)
+```
 
-1. Choose **Создать** to create a project in a new or empty folder. Choose **Открыть** for an existing folder or JSON file. For a [report and slides](../project/REFERENCE.md), open the folder containing `project.json` so edits are checked against both files.
-2. Select **Документ** for Word, **Презентация** for PowerPoint or **Оба формата** for both. The standalone tools `docgen-doc` and `docgen-slides` show only their own format.
-3. Edit **Переменные** for variables and **Оформление** for styles. Open **Структура** to edit content. With both formats selected, these editors open the document.
-4. Choose **Проверить** to check the project. Build with **Собрать**. The log shows where the files were saved. Building again replaces previous outputs.
+> [!NOTE]
+> Running bare `docgen` in an interactive terminal launches the terminal editor automatically. When stdin/stdout is redirected (e.g. in scripts or pipes), `docgen` prints CLI help instead.
 
-## Terminal shortcuts
+![docgen terminal editor (docgen ui ./report) showing project tree, target switcher, live check status, and shortcut bar](../../assets/tui-editor.png)
 
-| Key | Action |
+**On this page:**
+[Quick workflow](#quick-workflow) · [Keyboard shortcuts](#keyboard-shortcuts) · [Editing structure & content](#editing-structure-and-content) · [Validation, preview & export](#validation-preview-and-export) · [Safe saving & external files](#safe-saving-and-external-files)
+
+---
+
+## Quick workflow
+
+1. **Open or create:** Choose **Создать** (`F3`) to scaffold a project into a new/empty folder, or **Открыть** (`F2`) for an existing directory or JSON file. For [paired report + slide projects](../project/REFERENCE.md), open the folder containing `project.json` so edits are validated across both formats.
+2. **Choose target scope:** Pick **Документ** (Word), **Презентация** (PowerPoint), or **Оба формата** (both). Standalone tools (`docgen-doc`, `docgen-slides`) display only their own format.
+3. **Edit project:** Open **Переменные** for variables, **Оформление** for styles, and **Структура** (`F4`) to edit sections, blocks, slides, and resources. *(When both formats are active, these editors open the document.)*
+4. **Check & build:** Run **Проверить** (`F6`), then **Собрать** (`F5`). Output paths appear in the log panel; rebuilding atomically replaces previous files.
+
+---
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
 |---|---|
-| F2 / F3 | Open a project / create a project |
-| F4 | Edit sections, blocks, slides and resources |
-| F5 | Build the selected formats |
-| F6 | Check content and rules |
-| F7 | Write an HTML preview |
-| F8 | Choose additional exports for this build |
-| Ctrl+S | Check and save edits |
-| Esc | Cancel a dialog |
-| Ctrl+Q | Quit |
+| `F2` / `F3` | Open an existing project / create a new project from a starter |
+| `F4` | Open the structure editor (sections, blocks, slides, resources) |
+| `F5` | Build the selected format(s) |
+| `F6` | Run editorial rules and overflow checks (`check`) |
+| `F7` | Generate standalone HTML preview (or refresh unsaved preview inside desktop editor) |
+| `F8` | Open export dialog (HTML, PNG charts, validation report, PDF + engine choice) |
+| `Ctrl+S` | Validate open project and save edits |
+| `Esc` | Discard unsaved changes (press again to close editor/dialog) |
+| `Ctrl+Q` | Quit the terminal editor |
 
-**Валидация** checks configuration and inputs. **Проверить** also evaluates project rules. For page layout, run `docgen check ./report --layout`.
+---
 
-Use **Экспорт** to add PNG charts, HTML, a validation report or [PDF](../project/REFERENCE.md#pdf). The selected PDF engine applies to this build. **По умолчанию** uses the environment settings. Formats in `project.json` under `exports` are always included. In the desktop app, **Открыть HTML** opens the generated previews in your browser.
+## Editing structure and content
 
-## Change the content
+- **Drill into containers:** Select a section or slide and choose **Внутрь** (TUI) or **Открыть содержимое** (desktop) to edit its blocks or composition components. In the terminal, press `Enter` to select a row. External Markdown chapters open as a single editable text item.
+- **Add, reorder, delete:** Choose an item type and click **+ Новый** — saving appends to the list. Arrow controls reorder immediately; deletion always prompts for confirmation.
+- **Add figures and tables in order:** Register the resource under **Графики и изображения** (or tables) *first*, then insert a `figure` or `table` block pointing to its `ref` ID. Edit shared resources in the document that owns them.
+- **Desktop GUI extras (`docgen gui`):**
+  - Edit fields individually via form controls or toggle **Исходный JSON** to inspect/edit raw properties (enter arrays and nested objects as JSON).
+  - Press `F7` inside the editor to preview unsaved edits live.
+  - Drag rows to reorder; inside **Компоненты**, drag components directly between layout slots on the visual preview (dropping onto an occupied slot swaps the two components and saves immediately).
 
-- Select a section or slide and use **Внутрь** in the terminal or **Открыть содержимое** on the desktop to reach its blocks or components. In the terminal, press Enter to select a row. A Markdown chapter opens as a single text item.
-- Pick a type and choose **+ Новый**. Saving appends the item. Arrows reorder items immediately. Deletion requires confirmation.
-- To insert an image, add a resource under **Графики и изображения** first. Then add a figure block with its `ref` set to the resource ID. Follow the same order for tables. Edit shared resources in the document that owns them.
-- In the desktop editor, edit fields individually or enable **Исходный JSON** to see all properties. Enter arrays and nested values as JSON. F7 inside this editor previews unsaved values. Check the final layout in Office or PDF.
-- Drag a row to reorder it. In **Компоненты**, drag a component between slots on the preview. Two occupied slots swap their contents. A successful drop saves immediately.
+---
 
-## Save changes
+## Validation, preview and export
 
-Ctrl+S validates the open project before writing. Esc discards unsaved input, then closes the editor on a second press. If the file changed on disk, reopen the editor. A failed check leaves the source intact.
+| Button / Action | What it does |
+|---|---|
+| **Валидация** | Checks JSON schemas, files, paths, and references (`docgen validate`) |
+| **Проверить** (`F6`) | Runs full project rules and slide overflow estimation (`docgen check`). For rendered PDF page checks, run `docgen check ./report --layout` in CLI |
+| **Просмотр** (`F7`) | Writes self-contained HTML previews; in the desktop app, **Открыть HTML** opens them directly in your browser |
+| **Экспорт** (`F8`) | Adds PNG charts, HTML, validation report, or [PDF](../project/REFERENCE.md#pdf) for the current build. Selecting a PDF engine applies to that build only (**По умолчанию** follows environment variables). Formats listed under `exports` in `project.json` are always generated |
 
-The path above the editor identifies the file that will change. External files and inherited lists are edited where they are defined. Check other projects sharing those files separately. Variables and references stay in their original form. Edit shared variables in the document or override them locally using the presentation’s `variables`.
+---
+
+## Safe saving and external files
+
+> [!IMPORTANT]
+> Every save (`Ctrl+S`) **validates the entire open project in memory before writing** and performs an atomic file replacement. If validation fails, your source files remain untouched. If a file was modified externally on disk while open, reopen the editor before saving.
+
+- The path banner above the editor always shows the exact file that will be written.
+- External JSON/Markdown files and inherited lists are edited in place where they are defined — if other projects share those files, validate them separately.
+- Placeholders (`{{var}}`, `{{ref:...}}`, `{{metric:...}}`) are preserved verbatim without expanding them. Edit shared variables in the document, or override them locally in the presentation's `variables`.
+
+---
+
+**Next steps:** [Projects & Styling](../project/REFERENCE.md) · [CLI & MCP Automation](AUTOMATION.md)

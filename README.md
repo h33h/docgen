@@ -3,87 +3,140 @@
 **English** · [Русский](README.ru.md)
 
 Generate structured DOCX documents and PPTX presentations from validated JSON configurations.
-A report and its slides can share the same text, tables and charts.
+Keep reports, slide decks, tables, charts, and calculated metrics synchronized from a single local source — without needing Microsoft Office or LibreOffice installed to build `.docx` and `.pptx` files.
+
+![docgen single-source workflow: CSV and JSON building a linked Word report and PowerPoint slide](assets/showcase-overview.png)
+
+## Why docgen?
+
+- **One source of truth** — share CSV/JSON/Excel datasets, computed metrics (`{{metric:change}}`), tables, charts, and text blocks across both Word documents and PowerPoint decks.
+- **Native, editable Office files** — produces real `.docx` (Word paragraph styles, Office Math equations, footnotes, editable charts, forms) and `.pptx` (typed slide layouts, embedded workbooks, speaker notes).
+- **Strict validation before rendering** — every configuration is checked against Pydantic schemas with `extra="forbid"`, path boundary enforcement, reference verification, and optional editorial/layout rules.
+- **Built for both humans and automation** — edit visually in the terminal (`docgen ui`) or desktop app (`docgen gui`), live-preview in HTML (`docgen watch`), or automate via CLI `--json`, local MCP, and Python plugins.
+
+```mermaid
+flowchart LR
+    A["Sources<br/>JSON · Markdown · CSV · XLSX"] --> B["Validate &amp; Resolve<br/>Schemas · Metrics · Refs · Units"]
+    B --> C["report.docx<br/>Styled Word file"]
+    B --> D["slides.pptx<br/>Linked slide deck"]
+    B --> E["Charts<br/>PNG &amp; SVG"]
+    B --> F["HTML Preview<br/>&amp; Check Report"]
+    C -. "optional PDF engine" .-> G["PDF &amp; Layout Checks"]
+    D -. "optional PDF engine" .-> G
+```
 
 ## Installation
 
-Use Python 3.10+ in a virtual environment. Run this command from the repository root.
+Requires **Python 3.10+** in a virtual environment. Run from the repository root:
 
 ```bash
 python -m pip install '.[all]'
 ```
 
-For a [smaller install](docgen/interfaces/AUTOMATION.md#command-line), choose a single generator. For a packaged release, follow the instructions on [GitHub Releases](https://github.com/h33h/docgen/releases).
-**The `docgen` package on PyPI belongs to a different project.**
+| Install option | Command / Source | Includes |
+|---|---|---|
+| Full local install | `python -m pip install '.[all]'` | Word, PowerPoint, charts, LaTeX math, local MCP server |
+| Single Office engine | `python -m pip install '.[document]'` or `'.[presentation]'` | One Office generator + shared charts and CLI |
+| Prebuilt release wheels | [GitHub Releases](https://github.com/h33h/docgen/releases) | Full package or standalone component wheels (`docgen-doc`, `docgen-slides`, `docgen-charts`) |
 
-## Build your first report
+> [!WARNING]
+> **Do not run `pip install docgen` from PyPI.** The `docgen` name on PyPI belongs to an unrelated project. Install from a local clone or download release wheels from [GitHub Releases](https://github.com/h33h/docgen/releases).
 
-Choose a new or empty folder. You can create Word and PowerPoint files without installing Office.
+## Quick start
+
+Pick a new or empty directory and generate a complete paired report + slide deck:
 
 ```bash
 docgen init ./report --template research
 docgen build ./report
 ```
 
-Open **`report/output/report.docx`** and **`report/output/slides.pptx`**.
-Change `title` in `report/variables.json` and run `docgen build ./report` again. Both files get the new title.
+This creates **`report/output/report.docx`** and **`report/output/slides.pptx`** from one shared project.
 
-| What to change | Where to edit in `report/` |
+Try changing `title` in `report/variables.json` or any number in `report/resources/results.csv`, then run `docgen build ./report` again — the document, table, chart, calculated metrics, and slides all update together.
+
+### Where to edit in `report/`
+
+| What you want to change | File in `report/` | Guide |
+|---|---|---|
+| Shared title and author | `variables.json` | [Projects & Workflow](docgen/project/REFERENCE.md) |
+| Report chapters and slide deck | `content/` | [Word](docgen/document/REFERENCE.md) · [PowerPoint](docgen/presentation/REFERENCE.md) |
+| Numbers for tables, charts & metrics | `resources/results.csv` | [Data & Charts](docgen/data/REFERENCE.md) |
+| Fonts, margins, and slide geometry | `styles/document.json`, `styles/presentation.json` | [DOCX Styles](docgen/document/REFERENCE.md#page-and-text-styles) · [PPTX Layout](docgen/presentation/REFERENCE.md#fonts-and-layout) |
+| Chart palette and resolution | `styles/charts.json` | [Chart Styling](docgen/data/REFERENCE.md#chart-appearance) |
+
+> [!TIP]
+> Prefer a visual editor? Launch the terminal workspace with `docgen ui ./report` or the desktop window with `docgen gui ./report`.
+
+## Common commands
+
+| Goal | Command |
 |---|---|
-| Report text and slides | `content/` |
-| Numbers in the table and chart | `resources/results.csv` |
-| Fonts, margins and slide layout | [styles/document.json](docgen/document/REFERENCE.md#page-and-text-styles) and [styles/presentation.json](docgen/presentation/REFERENCE.md#fonts-and-layout) |
-| Chart colors | [styles/charts.json](docgen/data/REFERENCE.md#chart-appearance) |
-
-Prefer an editor? Run `docgen ui ./report` in a terminal or `docgen gui ./report` for a desktop window.
-
-## Common tasks
-
-| Task | Command |
-|---|---|
-| Start a Word document | `docgen init ./paper` |
-| Start a presentation | `docgen init ./slides --kind presentation` |
-| Check the project | `docgen check ./report` |
-| Preview in HTML | `docgen preview ./report` |
-| Rebuild on every save | `docgen watch ./report --html` |
-| [Export PDF](docgen/project/REFERENCE.md#pdf) with LibreOffice or Office on macOS | `docgen build ./report --pdf` |
+| Start a standalone Word document | `docgen init ./paper` |
+| Start a standalone presentation | `docgen init ./slides --kind presentation` |
+| Validate schemas, files, and links | `docgen validate ./report` |
+| Run quality checks and overflow detection | `docgen check ./report` |
+| Generate self-contained HTML previews | `docgen preview ./report` |
+| Rebuild automatically on every save | `docgen watch ./report --html` |
+| Export PDF (via LibreOffice or Office on macOS) | `docgen build ./report --pdf` |
+| Export standalone SVG/PNG charts | `docgen charts export ./report --format svg` |
+| Inspect fields for any block, slide, or chart | `docgen describe slide composition` |
 
 <details>
-<summary>Start from your own JSON files</summary>
+<summary><strong>Start from scratch with minimal JSON files</strong></summary>
 
-Save **document.json** and run `docgen build document.json` to create `document.docx`.
+You do not need a starter template to build files. Create **`document.json`** and run `docgen build document.json` to produce `document.docx`:
 
 ```json
 {
   "kind": "document",
-  "sections": [{"type": "content", "content": [
-    {"type": "paragraph", "text": "Processing took 80 seconds."}
-  ]}]
+  "sections": [
+    {
+      "type": "content",
+      "content": [
+        {"type": "paragraph", "text": "Processing took 80 seconds."}
+      ]
+    }
+  ]
 }
 ```
 
-Save **presentation.json** and run `docgen build presentation.json` to create `presentation.pptx`.
+Create **`presentation.json`** and run `docgen build presentation.json` to produce `presentation.pptx`:
 
 ```json
 {
   "kind": "presentation",
   "title": "Results",
-  "slides": [{"type": "text", "title": "Timing", "text": "Processing took 80 seconds."}]
+  "slides": [
+    {"type": "text", "title": "Timing", "text": "Processing took 80 seconds."}
+  ]
 }
 ```
 
-To build both, put **project.json** in the same folder and run `docgen build .` there.
+To build both together with one command, place **`project.json`** in the same directory and run `docgen build .`:
 
 ```json
-{"kind": "project", "document": "document.json", "presentation": "presentation.json"}
+{
+  "kind": "project",
+  "document": "document.json",
+  "presentation": "presentation.json"
+}
 ```
 
-Use [linked slides](docgen/presentation/REFERENCE.md#linking-a-deck-to-a-document) to update both files from one paragraph.
+Want a single paragraph edit to update both files automatically? See [Linking a deck to a document](docgen/presentation/REFERENCE.md#linking-a-deck-to-a-document).
 
 </details>
 
-## Guides
+## Documentation
 
-- [Shared data, styles and PDF](docgen/project/REFERENCE.md) · [Terminal and desktop editors](docgen/interfaces/INTERACTIVE.md)
-- [Word documents](docgen/document/REFERENCE.md) · [PowerPoint slides](docgen/presentation/REFERENCE.md) · [Data and charts](docgen/data/REFERENCE.md)
-- [Automation and MCP](docgen/interfaces/AUTOMATION.md) · [Component SDK](docgen/interfaces/SDK.md) · [Release notes](CHANGELOG.md)
+| Category | Guide | What it covers |
+|---|---|---|
+| **Workspace** | [Projects, Styles & PDF](docgen/project/REFERENCE.md) | Paired `project.json` workspaces, template reuse, `extends` inheritance, PDF engines |
+| **Word (DOCX)** | [DOCX Authoring Guide](docgen/document/REFERENCE.md) | Sections, blocks, typography profiles, auto-numbering, forms, tables, Office Math, Markdown, footnotes, bibliography, Word templates |
+| **PowerPoint (PPTX)** | [PPTX Presentation Guide](docgen/presentation/REFERENCE.md) | Slide catalog, fractional layout grid, editable charts, multi-slot compositions, KPIs & timelines, linked slides, PowerPoint templates |
+| **Data & Visuals** | [Data, Metrics & Charts](docgen/data/REFERENCE.md) | Inline/CSV/JSON/Excel datasets, grouped views, metrics & units, 15+ chart types, offline Mermaid flowcharts, batch export |
+| **Quality** | [Validation, Rules & Layout Checks](docgen/checks/REFERENCE.md) | `validate` vs `check`, declarative `rules`, page/word limits, Russian typography & `--fix`, PDF `--layout` checks, HTML reports |
+| **Editors** | [Terminal & Desktop Editors](docgen/interfaces/INTERACTIVE.md) | `docgen ui` (Textual TUI) and `docgen gui` (Tk desktop app), keyboard shortcuts, structure editing |
+| **Automation** | [CLI, Component Packages & MCP](docgen/interfaces/AUTOMATION.md) | Machine-readable `--json` CLI, standalone wheels, local stdio MCP server, check & template plugins |
+| **Extending** | [Component SDK (API 1)](docgen/interfaces/SDK.md) | Register custom typed blocks, sections, slides, and Matplotlib chart renderers |
+| **Releases** | [Changelog](CHANGELOG.md) | Version history and breaking changes |

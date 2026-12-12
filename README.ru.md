@@ -2,88 +2,141 @@
 
 [English](README.md) · **Русский**
 
-docgen собирает документы Word и презентации PowerPoint из JSON.
-Для отчёта и слайдов можно использовать одни и те же тексты, таблицы и диаграммы.
+Собирает структурированные документы Word (`.docx`) и презентации PowerPoint (`.pptx`) из строгих JSON-конфигураций.
+Отчёт, слайды, таблицы, диаграммы и расчётные показатели обновляются из единого локального источника — без необходимости устанавливать Microsoft Office или LibreOffice для генерации DOCX и PPTX.
+
+![Единый источник данных в docgen: CSV и JSON собирают связанный отчёт Word и слайд PowerPoint](assets/showcase-overview-ru.png)
+
+## Зачем нужен docgen
+
+- **Единый источник данных** — общие таблицы CSV/JSON/Excel, расчётные метрики (`{{metric:change|comma}}`), диаграммы и текстовые блоки одновременно для документа и презентации.
+- **Редактируемые файлы Office** — создаёт нативные `.docx` (стили абзацев Word, формулы Office Math, сноски, редактируемые диаграммы, бланки) и `.pptx` (типизированные слайды, встроенные таблицы данных, заметки докладчика).
+- **Строгая проверка до рендеринга** — валидация всех полей по схемам Pydantic (`extra="forbid"`), контроль границ путей, проверка ссылок и настраиваемые правила оформления.
+- **Удобно и вручную, и в автоматизации** — редактируйте проект в терминале (`docgen ui`) или окне (`docgen gui`), смотрите живой HTML (`docgen watch`) или подключайте CLI `--json`, локальный MCP и Python-расширения.
+
+```mermaid
+flowchart LR
+    A["Исходники<br/>JSON · Markdown · CSV · XLSX"] --> B["Проверка и расчёты<br/>Схемы · Метрики · Ссылки · Единицы"]
+    B --> C["report.docx<br/>Документ Word"]
+    B --> D["slides.pptx<br/>Связанные слайды"]
+    B --> E["Диаграммы<br/>PNG и SVG"]
+    B --> F["HTML-просмотр<br/>и отчёт проверки"]
+    C -. "опционально PDF" .-> G["PDF и проверка вёрстки"]
+    D -. "опционально PDF" .-> G
+```
 
 ## Установка
 
-Понадобится Python 3.10 или новее. Активируйте виртуальное окружение и выполните команду в корне репозитория.
+Понадобится **Python 3.10+** в виртуальном окружении. Выполните команду из корня репозитория:
 
 ```bash
 python -m pip install '.[all]'
 ```
 
-Можно [установить только один генератор](docgen/interfaces/AUTOMATION.ru.md#командная-строка). Готовые пакеты и инструкции по установке есть в [GitHub Releases](https://github.com/h33h/docgen/releases).
-**Пакет `docgen` на PyPI относится к другому проекту.**
+| Вариант установки | Команда / источник | Что входит |
+|---|---|---|
+| Полная локальная установка | `python -m pip install '.[all]'` | Word, PowerPoint, диаграммы, формулы LaTeX, локальный MCP-сервер |
+| Только один движок Office | `python -m pip install '.[document]'` или `'.[presentation]'` | Один генератор + общие диаграммы и CLI |
+| Готовые пакеты выпуска | [GitHub Releases](https://github.com/h33h/docgen/releases) | Полный пакет или раздельные компоненты (`docgen-doc`, `docgen-slides`, `docgen-charts`) |
 
-## Первый отчёт и презентация
+> [!WARNING]
+> **Не устанавливайте `docgen` с PyPI.** Пакет с именем `docgen` на PyPI относится к другому проекту. Используйте локальный репозиторий или файлы из [GitHub Releases](https://github.com/h33h/docgen/releases).
 
-Выберите новую или пустую папку. Для создания DOCX и PPTX устанавливать Office не нужно.
+## Быстрый старт
+
+Выберите новую или пустую папку и соберите готовый связанный проект отчёта и презентации:
 
 ```bash
 docgen init ./report --template research
 docgen build ./report
 ```
 
-Откройте **`report/output/report.docx`** и **`report/output/slides.pptx`**.
-Измените название в поле `title` файла `report/variables.json` и снова выполните `docgen build ./report`. Название обновится в обоих файлах.
+В папке появятся **`report/output/report.docx`** и **`report/output/slides.pptx`**.
 
-| Что изменить | Где искать в папке `report/` |
-|---|---|
-| Текст отчёта и слайды | `content/` |
-| Числа в таблице и на диаграмме | `resources/results.csv` |
-| Шрифты, поля и макеты слайдов | [styles/document.json](docgen/document/REFERENCE.ru.md#оформление) и [styles/presentation.json](docgen/presentation/REFERENCE.ru.md#оформление) |
-| Цвета диаграмм | [styles/charts.json](docgen/data/REFERENCE.ru.md#оформление) |
+Попробуйте изменить название в поле `title` файла `report/variables.json` или любое число в `report/resources/results.csv`, а затем снова выполните `docgen build ./report` — документ, таблица, диаграмма, расчёты в тексте и слайды обновятся синхронно.
 
-Редактор можно открыть в терминале командой `docgen ui ./report` или в отдельном окне командой `docgen gui ./report`.
+### Где что редактировать в `report/`
 
-## Частые задачи
+| Что изменить | Файл в папке `report/` | Руководство |
+|---|---|---|
+| Общее название и автор | `variables.json` | [Проекты и сборка](docgen/project/REFERENCE.ru.md) |
+| Главы отчёта и слайды | `content/` | [Word](docgen/document/REFERENCE.ru.md) · [PowerPoint](docgen/presentation/REFERENCE.ru.md) |
+| Числа для таблиц, графиков и метрик | `resources/results.csv` | [Данные и диаграммы](docgen/data/REFERENCE.ru.md) |
+| Шрифты, поля и макеты слайдов | `styles/document.json`, `styles/presentation.json` | [Стили DOCX](docgen/document/REFERENCE.ru.md#оформление) · [Макеты PPTX](docgen/presentation/REFERENCE.ru.md#оформление) |
+| Палитра и разрешение диаграмм | `styles/charts.json` | [Стили диаграмм](docgen/data/REFERENCE.ru.md#оформление) |
+
+> [!TIP]
+> Предпочитаете визуальный редактор? Откройте терминальный интерфейс командой `docgen ui ./report` или оконное приложение командой `docgen gui ./report`.
+
+## Частые команды
 
 | Задача | Команда |
 |---|---|
-| Создать проект документа | `docgen init ./paper` |
-| Создать проект презентации | `docgen init ./slides --kind presentation` |
-| Проверить проект | `docgen check ./report` |
-| Посмотреть результат в HTML | `docgen preview ./report` |
+| Создать проект документа Word | `docgen init ./paper` |
+| Создать проект презентации PowerPoint | `docgen init ./slides --kind presentation` |
+| Проверить схемы, пути и ссылки | `docgen validate ./report` |
+| Проверить правила проекта и переполнение слайдов | `docgen check ./report` |
+| Сгенерировать автономный HTML-предпросмотр | `docgen preview ./report` |
 | Пересобирать при каждом сохранении | `docgen watch ./report --html` |
-| [Получить PDF](docgen/project/REFERENCE.ru.md#pdf) через LibreOffice или Office на macOS | `docgen build ./report --pdf` |
+| Экспортировать PDF (через LibreOffice или Office на macOS) | `docgen build ./report --pdf` |
+| Выгрузить диаграммы в SVG или PNG | `docgen charts export ./report --format svg` |
+| Посмотреть поля любого блока, слайда или графика | `docgen describe slide composition` |
 
 <details>
-<summary>Как начать со своих JSON-файлов</summary>
+<summary><strong>Как начать с нуля со своими минимальными JSON-файлами</strong></summary>
 
-Сохраните **document.json** и выполните `docgen build document.json`. Получится `document.docx`.
+Стартовый шаблон не обязателен. Сохраните **`document.json`** и выполните `docgen build document.json` — получится `document.docx`:
 
 ```json
 {
   "kind": "document",
-  "sections": [{"type": "content", "content": [
-    {"type": "paragraph", "text": "Обработка заняла 80 секунд."}
-  ]}]
+  "sections": [
+    {
+      "type": "content",
+      "content": [
+        {"type": "paragraph", "text": "Обработка заняла 80 секунд."}
+      ]
+    }
+  ]
 }
 ```
 
-Сохраните **presentation.json** и выполните `docgen build presentation.json`. Получится `presentation.pptx`.
+Сохраните **`presentation.json`** и выполните `docgen build presentation.json` — получится `presentation.pptx`:
 
 ```json
 {
   "kind": "presentation",
   "title": "Результаты",
-  "slides": [{"type": "text", "title": "Время обработки", "text": "Обработка заняла 80 секунд."}]
+  "slides": [
+    {"type": "text", "title": "Время обработки", "text": "Обработка заняла 80 секунд."}
+  ]
 }
 ```
 
-Чтобы собрать оба файла одной командой, добавьте рядом **project.json** и выполните в этой папке `docgen build .`.
+Чтобы собирать оба файла одной командой, добавьте рядом **`project.json`** и выполните `docgen build .`:
 
 ```json
-{"kind": "project", "document": "document.json", "presentation": "presentation.json"}
+{
+  "kind": "project",
+  "document": "document.json",
+  "presentation": "presentation.json"
+}
 ```
 
-Если текст должен обновляться в обоих файлах, [свяжите слайд с абзацем](docgen/presentation/REFERENCE.ru.md#слайды-из-документа).
+Чтобы правка одного абзаца автоматически обновляла и документ, и презентацию, см. раздел [Слайды из документа](docgen/presentation/REFERENCE.ru.md#слайды-из-документа).
 
 </details>
 
-## Руководства
+## Документация
 
-- [Общие данные, оформление и PDF](docgen/project/REFERENCE.ru.md) · [Редактор в терминале и в окне](docgen/interfaces/INTERACTIVE.ru.md)
-- [Документы Word](docgen/document/REFERENCE.ru.md) · [Презентации PowerPoint](docgen/presentation/REFERENCE.ru.md) · [Данные и диаграммы](docgen/data/REFERENCE.ru.md)
-- [Автоматизация и MCP](docgen/interfaces/AUTOMATION.ru.md) · [Расширения и SDK](docgen/interfaces/SDK.ru.md) · [История версий на английском](CHANGELOG.md)
+| Раздел | Руководство | О чём рассказывает |
+|---|---|---|
+| **Проекты** | [Проекты, оформление и PDF](docgen/project/REFERENCE.ru.md) | Связанные проекты `project.json`, наследование шаблонов и стилей (`extends`), движки PDF |
+| **Word (DOCX)** | [Документы Word](docgen/document/REFERENCE.ru.md) | Разделы, блоки, профили стилей, автонумерация, бланки, таблицы, формулы, Markdown, сноски, список источников, шаблоны Word |
+| **PowerPoint (PPTX)** | [Презентации PowerPoint](docgen/presentation/REFERENCE.ru.md) | Каталог слайдов, координатная сетка, редактируемые графики, композиции, KPI и этапы, связь с документом, шаблоны PowerPoint |
+| **Данные и графика** | [Данные, расчёты и диаграммы](docgen/data/REFERENCE.ru.md) | Источники CSV/JSON/Excel, выборки и группировки, расчётные метрики и единицы, 15+ типов графиков, блок-схемы Mermaid, экспорт |
+| **Контроль качества** | [Проверки, правила и контроль вёрстки](docgen/checks/REFERENCE.ru.md) | Отличие `validate` от `check`, декларативные правила `rules`, лимиты страниц/слов, типографика и `--fix`, PDF `--layout`, HTML-отчёты |
+| **Редакторы** | [Редактор в терминале и в окне](docgen/interfaces/INTERACTIVE.ru.md) | `docgen ui` (Textual TUI) и `docgen gui` (оконный Tk), горячие клавиши, редактирование структуры |
+| **Автоматизация** | [CLI, отдельные пакеты и MCP](docgen/interfaces/AUTOMATION.ru.md) | Машиночитаемый `--json`, раздельные wheel-пакеты, локальный MCP-сервер, плагины проверок и шаблонов |
+| **Расширение** | [Расширения и SDK (API 1)](docgen/interfaces/SDK.ru.md) | Создание собственных типов блоков, разделов, слайдов и диаграмм Matplotlib |
+| **Выпуски** | [История версий (англ.)](CHANGELOG.md) | Список изменений по версиям |
