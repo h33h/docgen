@@ -46,7 +46,7 @@ def test_cli_reports_generation_failure(tmp_path: Path, capsys, monkeypatch):
     def fail_generation(*_args, **_kwargs):
         raise RuntimeError("renderer failed")
 
-    monkeypatch.setattr("docgen.cli.DocumentGenerator.generate", fail_generation)
+    monkeypatch.setattr("docgen.document.DocumentGenerator.generate", fail_generation)
 
     assert main(["build", str(source)]) == 1
     assert "docgen: error: renderer failed" in capsys.readouterr().err

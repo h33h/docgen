@@ -13,31 +13,26 @@ from .pdf import ENGINES
 KINDS = ("document", "presentation")
 
 
-def __getattr__(name):
-    import docgen
-
-    if name in {"DocumentGenerator", "PresentationGenerator"}:
-        return getattr(docgen, name)
-    raise AttributeError(name)
-
-
 def create_parser(tool=None) -> argparse.ArgumentParser:
+    def add_config(command):
+        command.add_argument("config", type=Path, nargs="?", default=Path("."), help="project directory or JSON file")
+
     parser = argparse.ArgumentParser(
         prog={"document": "docgen-doc", "presentation": "docgen-slides"}.get(tool, "docgen"),
         description="Build documents and presentations from validated local sources.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    commands = parser.add_subparsers(dest="command")
+    commands = parser.add_subparsers(dest="command", title="commands", metavar="COMMAND")
     doctor = commands.add_parser("doctor", help="show installed PDF engines and selection per format")
     doctor.add_argument("--json", action="store_true")
     engines = commands.add_parser("engines", help="list PDF engines")
     engines.add_argument("action", choices=["list"])
     engines.add_argument("--json", action="store_true")
     init = commands.add_parser("init", help="create an editable project")
-    init.add_argument("path", type=Path)
+    init.add_argument("path", type=Path, help="new or empty project directory")
     init.add_argument("--kind", choices=[tool] if tool else [*KINDS, "project"], default=tool or "document")
     starter = init.add_mutually_exclusive_group()
-    starter.add_argument("--template")
+    starter.add_argument("--template", help="starter name from 'docgen templates list'")
     starter.add_argument(
         "--from", dest="from_path", type=Path, help="copy an editable local project directory"
     )
@@ -50,19 +45,19 @@ def create_parser(tool=None) -> argparse.ArgumentParser:
     describe.add_argument("name")
     charts = commands.add_parser("charts", help="list or export charts")
     actions = charts.add_subparsers(dest="action", required=True)
-    actions.add_parser("list")
-    export = actions.add_parser("export")
-    export.add_argument("config", type=Path, nargs="?", default=Path("."))
+    actions.add_parser("list", help="show available chart types")
+    export = actions.add_parser("export", help="save charts as PNG or SVG")
+    add_config(export)
     export.add_argument("--format", choices=["png", "svg"], default="png")
-    export.add_argument("-o", "--output", type=Path)
+    export.add_argument("-o", "--output", type=Path, help="directory or file for a single chart")
     if not tool:
         server = commands.add_parser("mcp", help="serve local MCP tools over stdio")
         server.add_argument("--root", type=Path, default=Path("."))
         plugins = commands.add_parser("plugins", help="show explicitly enabled extensions")
         plugins.add_argument("action", choices=["list"])
-    for name in ("ui", "gui"):
-        interface = commands.add_parser(name, help="open the project manager")
-        interface.add_argument("config", type=Path, nargs="?", default=Path("."))
+    for name, mode in (("ui", "terminal"), ("gui", "desktop")):
+        interface = commands.add_parser(name, help=f"open the {mode} project editor")
+        add_config(interface)
     for command, help_text in (
         ("inspect", "show resolved configuration, metrics and dependencies"),
         ("watch", "rebuild targets as their inputs change"),
@@ -72,11 +67,11 @@ def create_parser(tool=None) -> argparse.ArgumentParser:
         ("validate", "validate configuration and all inputs without writing files"),
     ):
         sub = commands.add_parser(command, help=help_text)
-        sub.add_argument("config", type=Path, nargs="?", default=Path("."))
+        add_config(sub)
         if command != "watch":
             sub.add_argument("--json", action="store_true", help="write machine-readable diagnostics")
         group = sub.add_mutually_exclusive_group()
-        group.add_argument("--only", choices=[tool] if tool else KINDS, default=tool)
+        group.add_argument("--only", choices=[tool] if tool else KINDS, default=tool, help="select one target")
         if not tool:
             group.add_argument("--all", action="store_true", help="select the entire manifest (default)")
         if command in {"check", "watch", "build"}:
@@ -86,14 +81,14 @@ def create_parser(tool=None) -> argparse.ArgumentParser:
             sub.add_argument(
                 "--typography", action="store_true", help="include Russian quotes, dashes and unit spacing"
             )
-            sub.add_argument("--fix", action="store_true", help="normalize spacing in JSON prose")
-        if command == "watch":
-            sub.add_argument("--html", action="store_true")
-            sub.add_argument("--pdf", action="store_true")
+            sub.add_argument("--fix", action="store_true", help="rewrite spacing in JSON source files")
+        if command in {"watch", "build"}:
+            sub.add_argument("--html", action="store_true", help="write HTML previews")
+            sub.add_argument("--pdf", action="store_true", help="export PDF using a local Office application")
         if command == "build":
-            sub.add_argument("-o", "--output", type=Path)
-            for extra in ("pdf", "report", "charts", "html"):
-                sub.add_argument("--" + extra, action="store_true", help=f"also export {extra}")
+            sub.add_argument("-o", "--output", type=Path, help="DOCX or PPTX file for a single target")
+            sub.add_argument("--report", action="store_true", help="write validation-report.html")
+            sub.add_argument("--charts", action="store_true", help="save charts as separate PNG files")
     return parser
 
 
@@ -104,6 +99,10 @@ def _print(data):
 def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
     parser = create_parser(tool)
     args = parser.parse_args(argv)
+    if args.command is None and not (sys.stdin.isatty() and sys.stdout.isatty()):
+        parser.print_help()
+        return 0
+
     try:
         if args.command in {"doctor", "engines"}:
             from .pdf import doctor
@@ -129,12 +128,8 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
             return 0
 
         from .application import build, load_targets
-        from .config.schema import schema
-        from .project.starters import TEMPLATES, init_project
 
-        if args.command is None and not (sys.stdin.isatty() and sys.stdout.isatty()):
-            parser.print_help()
-        elif args.command in (None, "ui", "gui"):
+        if args.command in (None, "ui", "gui"):
             if args.command == "gui":
                 from .interfaces.desktop import run
             else:
@@ -145,9 +140,9 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
 
             return watch(args.config, args.only, html=args.html, pdf=args.pdf, engine=args.engine)
         elif args.command == "init":
-            if args.from_path:
-                from .project.starters import copy_project
+            from .project.starters import copy_project, init_project
 
+            if args.from_path:
                 print(copy_project(args.from_path, args.path))
             else:
                 print(init_project(args.path, args.kind, args.template))
@@ -166,6 +161,7 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
             create_server(args.root).run(transport="stdio")
         elif args.command == "templates":
             from .plugins import templates
+            from .project.starters import TEMPLATES
 
             for key, name in (TEMPLATES | templates()).items():
                 print(f"{key:22} {name}")
@@ -195,6 +191,8 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
                         unit = info["metric_units"].get(key, "")
                         print(f"  {key} = {value} {unit}".rstrip())
         elif args.command == "schema":
+            from .config.schema import schema
+
             _print(schema(args.kind))
         elif args.command in ("build", "preview"):
             if args.command == "preview":

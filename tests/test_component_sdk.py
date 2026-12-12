@@ -95,6 +95,7 @@ def example(tmp_path):
             cwd=tmp_path,
             text=True,
             capture_output=True,
+            check=False,
             env=dict(
                 os.environ,
                 PYTHONPATH=os.pathsep.join([str(tmp_path), str(Path.cwd())]),
@@ -161,3 +162,10 @@ def test_listing_only_reads_distribution_metadata(example, tmp_path):
     result = example("plugins", "list")
     assert result.returncode == 0, result.stderr
     assert {plugin["name"] for plugin in json.loads(result.stdout)} == {"notice", "status", "alert", "dots"}
+
+
+def test_redirected_help_works_with_a_broken_plugin(example, tmp_path):
+    (tmp_path / "widgets.py").write_text("raise RuntimeError('plugin executed')")
+    result = example()
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == example("--help").stdout
