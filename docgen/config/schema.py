@@ -1,6 +1,7 @@
 """Generate raw-input schemas from the live Pydantic contracts."""
 
 from pathlib import Path
+from typing import Annotated, Union, get_args
 
 from pydantic import TypeAdapter, create_model
 
@@ -11,8 +12,14 @@ from .document_style import DocumentStyleProfile
 from .presentation import PresentationConfig
 from .presentation_style import PresentationStyleProfile
 from .project import Workspace
-from .resources import FigureResource, ResourceInputs
+from .resources import AutoBinding, FigureResource, MermaidFigure, ResourceInputs
 from .rules import RuleSet
+
+
+def _chart_contract():
+    union, *metadata = get_args(FigureResource)
+    extended = Union[(*get_args(union), MermaidFigure, AutoBinding)]
+    return Annotated[(extended, *metadata)]
 
 
 def _input_model(model, style):
@@ -41,7 +48,7 @@ def schema(kind: str) -> dict:
 
         return ChartsConfig.model_json_schema()
     if kind == "chart":
-        return TypeAdapter(FigureResource).json_schema()
+        return TypeAdapter(_chart_contract()).json_schema()
     if kind == "project":
         return Workspace.model_json_schema()
     if kind not in {"document", "presentation"}:
@@ -64,13 +71,15 @@ def describe(category: str, name: str) -> dict:
     from .document import ContentBlock, DocumentSection
     from .presentation import PresentationSlide
 
-    contract = {
+    contracts = {
         "block": ContentBlock,
         "section": DocumentSection,
         "slide": PresentationSlide,
-        "chart": FigureResource,
-    }[category]
-    union = TypeAdapter(contract).json_schema()
+        "chart": _chart_contract(),
+    }
+    if category not in contracts:
+        raise ValueError(f"unknown category: {category}")
+    union = TypeAdapter(contracts[category]).json_schema()
     path = union["discriminator"]["mapping"].get(name)
     if path is None:
         raise ValueError(f"unknown {category}: {name}")

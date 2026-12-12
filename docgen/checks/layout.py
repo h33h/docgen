@@ -62,8 +62,10 @@ def layout_issues(project, pages, *, renderer: PdfRenderer | None = None):
         yield from _slide_issues(config, pages, warn)
         return
     from docgen.config.numbering import plan_document
+    from docgen.project.citations import CitationRegistry
 
     plan = plan_document(config)
+    citations = CitationRegistry.from_document(config)
     yield from page_limits(project, pages)
     yield from text_page_limits(project, renderer)
     min_lines = max((r.headings.min_lines_after for r in config.rules if r.headings), default=3)
@@ -73,7 +75,8 @@ def layout_issues(project, pages, *, renderer: PdfRenderer | None = None):
     for i, section in enumerate(config.sections):
         if section.type == "content" and section.level > 1 and section.title:
             number = plan.number(section)
-            title = (number + " " if number else "") + section.title
+            resolved = citations.replace(plan.resolve(section.title))
+            title = (number + " " if number else "") + resolved
             headings[" ".join(title.split())] = f"sections.{i}"
         for j, node in enumerate(section_blocks(section)):
             path = f"sections.{i}.content.{j}"
@@ -81,7 +84,8 @@ def layout_issues(project, pages, *, renderer: PdfRenderer | None = None):
                 yield from _table_issues(compact_pages, plan, node, resources.table(node.ref), path, warn)
             if node.type == "heading" and node.level > 1:
                 number = plan.number(node)
-                title = (number + " " if number else "") + visible_text(node.text, node.markup)
+                resolved = citations.replace(plan.resolve(visible_text(node.text, node.markup)))
+                title = (number + " " if number else "") + resolved
                 headings[" ".join(title.split())] = path
     for i, page in enumerate(pages, 1):
         lines = [line.strip() for line in page.splitlines() if line.strip()]
@@ -114,12 +118,26 @@ def inspect_layout(projects, *, engine=None):
             yield from layout_issues(project, pages, renderer=renderer)
 
 
+def _starts_on_new_page(config, prev_section, next_section) -> bool:
+    if next_section.page or next_section.page_break_before:
+        return True
+    if next_section.title:
+        level = getattr(next_section, "level", 1)
+        style = config.style_profile.styles.resolved(f"heading_{level}")
+        if style.page_break_before:
+            return True
+    prev_blocks = section_blocks(prev_section)
+    return bool(prev_blocks and prev_blocks[-1].type == "page_break")
+
+
 def page_limits(project, pages):
     """Match titles in reading order. Never guess a boundary we cannot locate."""
     from docgen.config.numbering import plan_document
+    from docgen.project.citations import CitationRegistry
 
     config = project.config
     plan = plan_document(config)
+    citations = CitationRegistry.from_document(config)
     page_lines = [{" ".join(line.split()) for line in page.splitlines()} for page in pages]
     starts = {}
     start = 0
@@ -127,8 +145,12 @@ def page_limits(project, pages):
         if not section.title:
             continue
         label = plan.number(section)
-        text = f"{label} {section.title}" if label and section.role != "appendix" else section.title
-        for index in range(start, len(page_lines)):
+        resolved = citations.replace(plan.resolve(section.title))
+        text = f"{label} {resolved}" if label and section.role != "appendix" else resolved
+        search_from = start
+        if i and config.sections[i - 1].type == "toc" and _starts_on_new_page(config, config.sections[i - 1], section):
+            search_from = min(start + 1, len(page_lines))
+        for index in range(search_from, len(page_lines)):
             if " ".join(text.split()) in page_lines[index]:
                 starts[i] = start = index
                 break
@@ -145,15 +167,18 @@ def page_limits(project, pages):
                         continue
                     size = None
                     if i in starts:
-                        if i + 1 == len(config.sections):
+                        next_titled = next(
+                            (k for k in range(i + 1, len(config.sections)) if config.sections[k].title),
+                            None,
+                        )
+                        if next_titled is None:
                             size = len(pages) - starts[i]
-                        elif i + 1 in starts:
-                            following = config.sections[i + 1]
-                            size = (
-                                starts[i + 1]
-                                - starts[i]
-                                + int(not (following.page or following.page_break_before))
+                        elif next_titled in starts:
+                            has_break = any(
+                                _starts_on_new_page(config, config.sections[k - 1], config.sections[k])
+                                for k in range(i + 1, next_titled + 1)
                             )
+                            size = starts[next_titled] - starts[i] + int(not has_break)
                     spans.append((f"sections.{i}", size))
             for path, n in spans:
                 if n is None:
@@ -166,12 +191,13 @@ def page_limits(project, pages):
                 elif (limit.minimum is not None and n < limit.minimum) or (
                     limit.maximum is not None and n > limit.maximum
                 ):
+                    upper = limit.maximum if limit.maximum is not None else "∞"
                     yield Issue(
                         code="limit.pages",
                         path=path,
                         source=str(project.source),
                         severity=limit.severity,
-                        message=f"{limit.role or 'Document'}: {n} pages, expected {limit.minimum or 0}–{limit.maximum or '∞'}",
+                        message=f"{limit.role or 'Document'}: {n} pages, expected {limit.minimum or 0}–{upper}",
                     )
 
 

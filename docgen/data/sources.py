@@ -54,6 +54,10 @@ def _read_xlsx(path: Path, sheet: str | None) -> Dataset:
         book.close()
 
 
+def _reject_constant(token: str):
+    raise ValueError(f"invalid JSON constant: {token}")
+
+
 def load_dataset(source: DatasetFile, root: Path) -> Dataset:
     path = resolve_project_path(root, source.path)
     suffix = source.path.suffix.lower()
@@ -62,7 +66,7 @@ def load_dataset(source: DatasetFile, root: Path) -> Dataset:
             return _read_xlsx(path, source.sheet)
         with path.open(encoding="utf-8-sig", newline="") as stream:
             if suffix == ".json":
-                data = json.load(stream)
+                data = json.load(stream, parse_constant=_reject_constant)
                 return _records(data) if isinstance(data, list) else Dataset.model_validate(data)
             return _from_rows(csv.reader(stream, delimiter=source.delimiter or ",", strict=True))
     except (

@@ -36,12 +36,12 @@ from .style_common import NonNegativeNumber, PositiveNumber
 
 
 class DocumentMetadata(StrictModel):
-    title: str | None = None
-    author: str | None = None
-    subject: str | None = None
-    keywords: str | None = None
-    comments: str | None = None
-    category: str | None = None
+    title: Annotated[str, Field(max_length=255)] | None = None
+    author: Annotated[str, Field(max_length=255)] | None = None
+    subject: Annotated[str, Field(max_length=255)] | None = None
+    keywords: Annotated[str, Field(max_length=255)] | None = None
+    comments: Annotated[str, Field(max_length=255)] | None = None
+    category: Annotated[str, Field(max_length=255)] | None = None
 
 
 class DocumentNode(StrictModel):
@@ -55,10 +55,13 @@ class MarkedBlock(DocumentNode):
     @model_validator(mode="after")
     def checked_markup(self):
         if self.markup:
-            from docgen.project.markdown import inline_spans
+            from docgen.project.markdown import inline_spans, paragraph_inline_chunks
 
-            for value in self.items if hasattr(self, "items") else [self.text]:
-                inline_spans(value, self.markup)
+            if isinstance(self, ParagraphBlock) and self.math:
+                list(paragraph_inline_chunks(self.text, self.markup, self.math))
+            else:
+                for value in self.items if hasattr(self, "items") else [self.text]:
+                    inline_spans(value, self.markup)
         return self
 
 
@@ -69,8 +72,8 @@ class ParagraphBlock(MarkedBlock):
     alignment: Alignment | None = None
     bold: bool | None = None
     italic: bool | None = None
-    space_before_pt: float | None = None
-    space_after_pt: float | None = None
+    space_before_pt: NonNegativeNumber | None = None
+    space_after_pt: NonNegativeNumber | None = None
 
     @model_validator(mode="after")
     def inline_syntax(self):
@@ -203,7 +206,7 @@ class FormBlock(DocumentNode):
             raise ValueError("form widths must match row width")
         if self.row_heights_cm is not None and len(self.row_heights_cm) != len(self.rows):
             raise ValueError("row_heights_cm must match the number of form rows")
-        if self.height_rule == "exact" and not self.row_heights_cm:
+        if self.height_rule == "exact" and not any(h is not None for h in self.row_heights_cm or []):
             raise ValueError("exact height requires row_heights_cm")
         return self
 
@@ -215,7 +218,13 @@ class FormBlock(DocumentNode):
             raise ValueError("form width exceeds page content width")
         if any(h and h > usable_height + 1e-6 for h in self.row_heights_cm or []):
             raise ValueError("form row exceeds page content height")
-        if self.padding_cm and 2 * self.padding_cm >= (self.width_cm or usable_width):
+        total_width = self.width_cm or usable_width
+        if self.widths is not None:
+            weight_sum = sum(self.widths)
+            min_column_width = min(total_width * w / weight_sum for w in self.widths)
+        else:
+            min_column_width = total_width / self.columns
+        if self.padding_cm and 2 * self.padding_cm >= min_column_width:
             raise ValueError("form padding must leave positive content width")
 
 

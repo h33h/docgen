@@ -17,11 +17,28 @@ def create_parser(tool=None) -> argparse.ArgumentParser:
     def add_config(command):
         command.add_argument("config", type=Path, nargs="?", default=Path("."), help="project directory or JSON file")
 
+    def add_chart_actions(subparsers):
+        subparsers.add_parser("list", help="show available chart types")
+        export = subparsers.add_parser("export", help="save charts as PNG or SVG")
+        add_config(export)
+        export.add_argument("--format", choices=["png", "svg"], default=None)
+        export.add_argument("-o", "--output", type=Path, help="directory or file for a single chart")
+
     parser = argparse.ArgumentParser(
-        prog={"document": "docgen-doc", "presentation": "docgen-slides"}.get(tool, "docgen"),
-        description="Build documents and presentations from validated local sources.",
+        prog={"document": "docgen-doc", "presentation": "docgen-slides", "charts": "docgen-charts"}.get(
+            tool, "docgen"
+        ),
+        description=(
+            "List or export charts from validated local sources."
+            if tool == "charts"
+            else "Build documents and presentations from validated local sources."
+        ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    if tool == "charts":
+        actions = parser.add_subparsers(dest="action", title="commands", metavar="COMMAND")
+        add_chart_actions(actions)
+        return parser
     commands = parser.add_subparsers(dest="command", title="commands", metavar="COMMAND")
     doctor = commands.add_parser("doctor", help="show installed PDF engines and selection per format")
     doctor.add_argument("--json", action="store_true")
@@ -45,11 +62,7 @@ def create_parser(tool=None) -> argparse.ArgumentParser:
     describe.add_argument("name")
     charts = commands.add_parser("charts", help="list or export charts")
     actions = charts.add_subparsers(dest="action", required=True)
-    actions.add_parser("list", help="show available chart types")
-    export = actions.add_parser("export", help="save charts as PNG or SVG")
-    add_config(export)
-    export.add_argument("--format", choices=["png", "svg"], default="png")
-    export.add_argument("-o", "--output", type=Path, help="directory or file for a single chart")
+    add_chart_actions(actions)
     if not tool:
         server = commands.add_parser("mcp", help="serve local MCP tools over stdio")
         server.add_argument("--root", type=Path, default=Path("."))
@@ -99,7 +112,12 @@ def _print(data):
 def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
     parser = create_parser(tool)
     args = parser.parse_args(argv)
-    if args.command is None and not (sys.stdin.isatty() and sys.stdout.isatty()):
+    if tool == "charts":
+        if args.action is None:
+            parser.print_help()
+            return 0
+        args.command = "charts"
+    elif args.command is None and not (sys.stdin.isatty() and sys.stdout.isatty()):
         parser.print_help()
         return 0
 
@@ -121,32 +139,12 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
             return 0
 
         if args.command == "plugins":
-            # Loading the project models also initializes component factories.
             from .plugins import describe
 
             _print(describe())
             return 0
 
-        from .application import build, load_targets
-
-        if args.command in (None, "ui", "gui"):
-            if args.command == "gui":
-                from .interfaces.desktop import run
-            else:
-                from .interfaces.interactive import run
-            return run(getattr(args, "config", Path(".")), tool)
-        elif args.command == "watch":
-            from .watch import watch
-
-            return watch(args.config, args.only, html=args.html, pdf=args.pdf, engine=args.engine)
-        elif args.command == "init":
-            from .project.starters import copy_project, init_project
-
-            if args.from_path:
-                print(copy_project(args.from_path, args.path))
-            else:
-                print(init_project(args.path, args.kind, args.template))
-        elif args.command == "charts":
+        if args.command == "charts":
             if args.action == "list":
                 from .diagrams import DiagramRegistry
 
@@ -155,16 +153,48 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
                 from .charts import export_charts
 
                 print(*export_charts(args.config, args.output, args.format), sep="\n")
+            return 0
+
+        if args.command == "templates":
+            from .plugins import templates
+            from .project.starters import templates_for
+
+            for key, name in (templates_for(tool) | templates()).items():
+                print(f"{key:22} {name}")
+            return 0
+
+        from .application import build, load_targets
+
+        if args.command in (None, "ui", "gui"):
+            if args.command == "gui":
+                try:
+                    from .interfaces.desktop import run
+                except ModuleNotFoundError as error:
+                    if error.name in {"tkinter", "_tkinter"}:
+                        raise ImportError(
+                            "Tk desktop interface requires tkinter; install Python Tk support or use 'docgen ui'"
+                        ) from error
+                    raise
+            else:
+                from .interfaces.interactive import run
+            return run(getattr(args, "config", Path(".")), tool)
+        elif args.command == "watch":
+            from .watch import watch
+
+            return watch(
+                args.config, args.only, html=args.html, pdf=args.pdf, engine=args.engine, prog=parser.prog
+            )
+        elif args.command == "init":
+            from .project.starters import copy_project, init_project
+
+            if args.from_path:
+                print(copy_project(args.from_path, args.path, only=tool))
+            else:
+                print(init_project(args.path, args.kind, args.template, tool=tool))
         elif args.command == "mcp":
             from .interfaces.automation import create_server
 
             create_server(args.root).run(transport="stdio")
-        elif args.command == "templates":
-            from .plugins import templates
-            from .project.starters import TEMPLATES
-
-            for key, name in (TEMPLATES | templates()).items():
-                print(f"{key:22} {name}")
         elif args.command == "describe":
             from .config.schema import describe
 
@@ -196,9 +226,9 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
             _print(schema(args.kind))
         elif args.command in ("build", "preview"):
             if args.command == "preview":
-                from .export import preview
+                from .export import preview_targets
 
-                results = [preview(p) for p in load_targets(args.config, args.only)]
+                results = preview_targets(load_targets(args.config, args.only))
             else:
                 results = build(
                     args.config,
@@ -238,6 +268,8 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
                     }
                 )
             else:
+                for path in fixed:
+                    print(f"fixed {path}")
                 for i in issues:
                     print(f"{i.severity} [{i.code}] {i.source} {i.path}: {i.message}")
                 print(f"{len(errors)} errors, {len(issues) - len(errors)} warnings")
@@ -245,12 +277,19 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
         elif args.command == "validate":
             from .project.files import read_json
 
-            raw = read_json(args.config) if args.config.is_file() and not args.only else None
-            if isinstance(raw, dict) and raw.get("kind") == "charts":
+            chart_source = None
+            if not args.only:
+                if args.config.is_dir() and (args.config / "charts.json").is_file():
+                    chart_source = args.config / "charts.json"
+                elif args.config.is_file():
+                    raw = read_json(args.config)
+                    if isinstance(raw, dict) and raw.get("kind") == "charts":
+                        chart_source = args.config
+            if chart_source is not None:
                 from .charts import validate_charts
 
-                validate_charts(args.config.resolve())
-                inputs = [args.config.resolve()]
+                validate_charts(chart_source.resolve())
+                inputs = [chart_source.resolve()]
             else:
                 inputs = [p.source for p in load_targets(args.config, args.only)]
             if args.json:
@@ -280,4 +319,4 @@ def presentation_entrypoint() -> None:
 
 
 def chart_entrypoint() -> None:
-    raise SystemExit(main(["charts", *sys.argv[1:]]))
+    raise SystemExit(main(tool="charts"))

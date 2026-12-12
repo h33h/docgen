@@ -79,10 +79,11 @@ def prepare(
     variables = data.pop("variables", {})
     if not isinstance(variables, dict):
         raise ConfigLoadError("variables must be an object")
+    inherited_resources = None
     if inherited:
         variables = inherited.config.variables | variables
         if "resources" not in data:
-            data["resources"] = inherited.config.resources.model_dump(
+            inherited_resources = inherited.config.resources.model_dump(
                 mode="json", by_alias=True, exclude_unset=True
             )
     metrics = dict(inherited.metrics) if inherited else {}
@@ -105,6 +106,8 @@ def prepare(
         units.update(resolved_units)
     metrics.update(current)
     data = expand(data, variables, metrics)
+    if inherited_resources is not None:
+        data["resources"] = inherited_resources
     if "resources" in data:
         data["resources"] = expand_resources(spec, data["resources"], datasets, root)
     data["variables"] = variables

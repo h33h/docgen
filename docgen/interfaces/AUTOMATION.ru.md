@@ -47,10 +47,10 @@ docgen-slides build ./report
 
 | Пакет | Команда | Зависимости и назначение |
 |---|---|---|
-| `docgen-core` | `docgen` | Загрузчик, проверка схем и правил, HTML-просмотр, CLI и редакторы |
+| `docgen-core` | `docgen` | Загрузчик, проверка схем и правил, CLI и редакторы |
 | `docgen-charts` | `docgen-charts` | `docgen-core` + рендереры Matplotlib (`docgen-charts export ./report --format svg`) |
-| `docgen-doc` | `docgen-doc` | `docgen-charts` + генератор DOCX |
-| `docgen-slides` | `docgen-slides` | `docgen-charts` + генератор PPTX (умеет читать связанный `document.json` без `docgen-doc`) |
+| `docgen-doc` | `docgen-doc` | `docgen-charts` + генератор DOCX и HTML-просмотр |
+| `docgen-slides` | `docgen-slides` | `docgen-charts` + генератор PPTX и HTML-просмотр (умеет читать связанный `document.json` без `docgen-doc`) |
 
 `docgen-doc` и `docgen-slides` можно устанавливать вместе в одном компонентном окружении.
 

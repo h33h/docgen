@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -26,7 +27,7 @@ class PresentationGenerator:
     def generate(self, output: Path | None = None) -> Path:
         config = self.loaded.config
         target = self.loaded.output_path(output)
-        presentation = Presentation(str(config.base_template) if config.base_template else None)
+        presentation = Presentation(BytesIO(config.base_template.read_bytes()) if config.base_template else None)
         factory = SlideFactory(presentation, config.style_profile, template=config.base_template is not None)
 
         with TemporaryDirectory(prefix="docgen-") as temporary:
@@ -37,7 +38,7 @@ class PresentationGenerator:
                     frame = slide.notes_slide.notes_text_frame
                     if frame is None:
                         raise ValueError("slide notes require a notes body in the template")
-                    frame.text = model.notes
+                    frame.text = model.notes.replace("\r\n", "\n").replace("\r", "\n")
                 if model.duration_seconds is not None:
                     transition = OxmlElement("p:transition")
                     transition.set("advTm", str(model.duration_seconds * 1000))

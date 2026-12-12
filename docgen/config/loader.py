@@ -87,18 +87,39 @@ def _validate_document(config: DocumentConfig, linked: bool, metrics: dict):
         validate_template(config, metrics)
 
 
-def _slide_sources(document: DocumentConfig):
+def _document_resolver(document: DocumentConfig):
     from docgen.project.citations import CitationRegistry
-    from docgen.project.markdown import visible_text
 
     citations = CitationRegistry.from_document(document)
     numbers = plan_document(document)
 
-    def resolve(value):
+    def resolve(value: str) -> str:
         value = value.replace("{{field:page_count}}", "…").replace("{{field:pages}}", "…")
         return numbers.resolve(citations.replace(FOOTNOTE_PATTERN.sub("", value)))
 
-    captions = {f.id: f.caption for f in document.resources.figures}
+    return resolve
+
+
+def _resolve_resource_captions(document: DocumentConfig) -> DocumentConfig:
+    resolve = _document_resolver(document)
+    tables = [
+        table.model_copy(update={"caption": resolve(table.caption)}) if table.caption else table
+        for table in document.resources.tables
+    ]
+    figures = [
+        figure.model_copy(update={"caption": resolve(figure.caption)}) if figure.caption else figure
+        for figure in document.resources.figures
+    ]
+    resources = document.resources.model_copy(update={"tables": tables, "figures": figures})
+    return document.model_copy(update={"resources": resources})
+
+
+def _slide_sources(document: DocumentConfig):
+    from docgen.project.markdown import visible_text
+
+    resolve = _document_resolver(document)
+    figure_captions = {f.id: f.caption for f in document.resources.figures}
+    table_captions = {t.id: t.caption for t in document.resources.tables}
     result = []
     for section in document.sections:
         item = section.model_dump(mode="json", exclude_none=True)
@@ -109,7 +130,11 @@ def _slide_sources(document: DocumentConfig):
             if block["type"] in ("paragraph", "heading"):
                 block["text"] = resolve(visible_text(block["text"], block.get("markup")))
             if block["type"] == "figure":
-                caption = block.get("caption", captions[block["ref"]])
+                caption = block.get("caption", figure_captions[block["ref"]])
+                if caption:
+                    block["caption"] = resolve(caption)
+            if block["type"] == "table":
+                caption = block.get("caption", table_captions[block["ref"]])
                 if caption:
                     block["caption"] = resolve(caption)
             if block["type"] in ("bullet_list", "numbered_list"):
@@ -138,6 +163,7 @@ def _load(source: Path, *, linked=False, charts_only=False) -> LoadedProject:
             parent = _load(
                 resolve_project_path(root, Path(raw["source_document"])), linked=True, charts_only=charts_only
             )
+            parent = replace(parent, config=_resolve_resource_captions(parent.config))
         origins = {}
         style_sources, units = {}, {}
         data, metrics = prepare(
@@ -153,6 +179,8 @@ def _load(source: Path, *, linked=False, charts_only=False) -> LoadedProject:
         output = resolve_project_output(root, config.output)
         if config.base_template is not None:
             base = resolve_project_path(root, config.base_template)
+            if not base.is_file():
+                raise ConfigLoadError(f"base_template must be a file: {base}")
             if base.suffix.lower() != config.output.suffix.lower():
                 raise ConfigLoadError(f"base_template must use {config.output.suffix}: {base}")
             if output == base:

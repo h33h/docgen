@@ -14,7 +14,7 @@ from PIL import Image
 from docgen.config.loader import LoadedProject
 from docgen.config.paths import resolve_project_output
 from docgen.config.resources import ImageFigure
-from docgen.io import atomic_save
+from docgen.io import atomic_save, staged_outputs
 from docgen.resources import ResourceRegistry
 
 
@@ -35,9 +35,23 @@ def _html(title: str, fragment: str) -> str:
 
 def render_html(project: LoadedProject) -> str:
     if project.config.kind == "document":
-        from .document.preview import render
+        try:
+            from .document.preview import render
+        except ModuleNotFoundError as error:
+            if error.name in {"docgen.document", "docgen.document.preview"}:
+                raise ImportError(
+                    "DOCX HTML preview requires docgen-doc (or the full docgen package)"
+                ) from error
+            raise
     else:
-        from .presentation.preview import render
+        try:
+            from .presentation.preview import render
+        except ModuleNotFoundError as error:
+            if error.name in {"docgen.presentation", "docgen.presentation.preview"}:
+                raise ImportError(
+                    "PPTX HTML preview requires docgen-slides (or the full docgen package)"
+                ) from error
+            raise
     resources = ResourceRegistry(project.config.resources)
     with TemporaryDirectory(prefix="docgen-preview-") as directory:
 
@@ -47,7 +61,7 @@ def render_html(project: LoadedProject) -> str:
             if isinstance(item, ImageFigure):
                 path = item.path
                 with Image.open(path) as pic:
-                    mime = pic.get_format_mimetype()
+                    mime = pic.get_format_mimetype() or "application/octet-stream"
             else:
                 from .diagrams import DiagramRegistry
 
@@ -62,6 +76,16 @@ def preview(project: LoadedProject) -> Path:
     target = resolve_project_output(project.root, project.config.output.with_suffix(".html"))
     text = render_html(project)
     return atomic_save(lambda name: Path(name).write_text(text, encoding="utf-8"), target)
+
+
+def preview_targets(projects: list[LoadedProject]) -> list[Path]:
+    targets = [resolve_project_output(p.root, p.config.output.with_suffix(".html")) for p in projects]
+    if len(targets) == 1:
+        return [preview(projects[0])]
+    with staged_outputs(targets) as paths:
+        for project, path in zip(projects, paths):
+            path.write_text(render_html(project), encoding="utf-8")
+    return targets
 
 
 def report_html(issues, projects, pages, engines=None):

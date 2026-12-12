@@ -47,10 +47,10 @@ docgen-slides build ./report
 
 | Wheel | Entry point | Dependencies & scope |
 |---|---|---|
-| `docgen-core` | `docgen` | Config loader, validation, rules, HTML preview, CLI & editors |
+| `docgen-core` | `docgen` | Config loader, validation, rules, CLI & editors |
 | `docgen-charts` | `docgen-charts` | `docgen-core` + Matplotlib chart renderers (`docgen-charts export ./report --format svg`) |
-| `docgen-doc` | `docgen-doc` | `docgen-charts` + DOCX generator |
-| `docgen-slides` | `docgen-slides` | `docgen-charts` + PPTX generator (reads linked `document.json` without `docgen-doc`!) |
+| `docgen-doc` | `docgen-doc` | `docgen-charts` + DOCX generator & HTML preview |
+| `docgen-slides` | `docgen-slides` | `docgen-charts` + PPTX generator & HTML preview (reads linked `document.json` without `docgen-doc`!) |
 
 Both `docgen-doc` and `docgen-slides` can be installed side-by-side in the same component environment.
 

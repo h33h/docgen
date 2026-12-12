@@ -101,9 +101,9 @@ def _axes(chart, resource):
                 labels.position = XL_DATA_LABEL_POSITION.ABOVE
             if options.value_decimals is not None or options.value_suffix:
                 digits = options.value_decimals
-                decimal = ".###############" if digits is None else "." + "0" * digits if digits else ""
+                base = "General" if digits is None else ("0." + "0" * digits if digits else "0")
                 suffix = options.value_suffix.replace('"', '""')
-                labels.number_format = "0" + decimal + (f'"{suffix}"' if suffix else "")
+                labels.number_format = base + (f'"{suffix}"' if suffix else "")
     chart.value_axis.has_major_gridlines = options.grid
     horizontal = resource.type == "horizontal_bar"
     x, y = chart.category_axis, chart.value_axis
@@ -126,12 +126,15 @@ def _colors(chart, resource):
     if not colors:
         return
     palette_rgb = [RGBColor.from_string(to_hex(color)[1:]) for color in colors]
-    if resource.type in ("line", "scatter"):
+    if resource.type == "line":
+        chart.series[0].format.line.color.rgb = palette_rgb[0]
+        return
+    if resource.type == "scatter":
         series = chart.series[0]
-        series.format.line.color.rgb = palette_rgb[0]
-        if resource.type == "scatter":
-            series.marker.format.fill.solid()
-            series.marker.format.fill.fore_color.rgb = palette_rgb[0]
+        series.format.line.fill.background()
+        series.marker.format.fill.solid()
+        series.marker.format.fill.fore_color.rgb = palette_rgb[0]
+        series.marker.format.line.color.rgb = palette_rgb[0]
         return
     targets = chart.series if isinstance(resource, MultiSeriesFigure) else chart.series[0].points
     for index, target in enumerate(targets):

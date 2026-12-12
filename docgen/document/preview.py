@@ -21,9 +21,8 @@ from docgen.config.document import (
     TocSection,
 )
 from docgen.config.loader import LoadedProject
-from docgen.config.math import paragraph_chunks
 from docgen.config.numbering import plan_document
-from docgen.project.markdown import inline_spans, visible_text
+from docgen.project.markdown import inline_spans, paragraph_inline_chunks, visible_text
 from docgen.resources import ResourceRegistry
 
 from .citations import CitationRegistry
@@ -45,20 +44,21 @@ class _Preview:
     def text(self, value: str) -> str:
         return escape(self.citations.replace(self.plan.resolve(value)))
 
+    def _span_html(self, content: str, span) -> str:
+        if span is None:
+            return content
+        if span.code:
+            content = f"<code>{content}</code>"
+        if span.strong:
+            content = f"<strong>{content}</strong>"
+        if span.emphasis:
+            content = f"<em>{content}</em>"
+        if span.href:
+            content = f'<a href="{escape(span.href)}" rel="noreferrer">{content}</a>'
+        return content
+
     def inline(self, value: str, markup=None) -> str:
-        parts = []
-        for span in inline_spans(value, markup):
-            content = self._notes(span.text)
-            if span.code:
-                content = f"<code>{content}</code>"
-            if span.strong:
-                content = f"<strong>{content}</strong>"
-            if span.emphasis:
-                content = f"<em>{content}</em>"
-            if span.href:
-                content = f'<a href="{escape(span.href)}" rel="noreferrer">{content}</a>'
-            parts.append(content)
-        return "".join(parts)
+        return "".join(self._span_html(self._notes(span.text), span) for span in inline_spans(value, markup))
 
     def _notes(self, value: str) -> str:
         parts = []
@@ -169,13 +169,13 @@ class _Preview:
     def block(self, node) -> str:
         if isinstance(node, ParagraphBlock):
             fragments = []
-            for kind, value in paragraph_chunks(node.text, node.math):
+            for kind, value, span in paragraph_inline_chunks(node.text, node.markup, node.math):
                 if kind == "field":
-                    fragments.append("…")
+                    fragments.append(self._span_html("…", span))
                 elif kind == "math":
-                    fragments.append(f"<i>{escape(value)}</i>")
+                    fragments.append(self._span_html(f"<i>{escape(value)}</i>", span))
                 else:
-                    fragments.append(self.inline(value, node.markup))
+                    fragments.append(self._span_html(self._notes(value), span))
             text = "".join(fragments)
             css = text_css(node)
             style = f' style="{css}"' if css else ""

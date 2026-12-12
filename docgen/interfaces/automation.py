@@ -185,9 +185,10 @@ def create_server(root: Path):
     @tool(read)
     def validate_project(path: str = ".") -> Result:
         """Check structure, inputs, paths and references without writing outputs."""
+        target = workspace_path(path)
         try:
-            projects = load_targets(workspace_path(path))
-        except (OSError, ValueError) as error:
+            projects = load_targets(target)
+        except (OSError, ValueError, RuntimeError, ImportError) as error:
             return {"valid": False, "error": str(error)}
         return {"valid": True, "targets": [project.config.kind for project in projects]}
 
@@ -196,10 +197,18 @@ def create_server(root: Path):
         """Run quality checks against all targets and return structured issues."""
         from docgen.checks import check
 
+        def relative_source(source: str) -> str:
+            resolved = Path(source).resolve(strict=False)
+            return str(resolved.relative_to(root)) if resolved.is_relative_to(root) else Path(source).name
+
         projects = load_targets(workspace_path(path))
         return {
             "issues": [
-                {"target": project.config.kind, **issue.model_dump(mode="json")}
+                {
+                    "target": project.config.kind,
+                    **issue.model_dump(mode="json"),
+                    "source": relative_source(issue.source),
+                }
                 for project in projects
                 for issue in check(project)
             ]

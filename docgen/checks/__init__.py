@@ -14,11 +14,9 @@ from docgen.config.citations import (
 from docgen.config.common import StrictModel
 from docgen.config.document import DocumentConfig, section_blocks
 from docgen.config.loader import LoadedProject
-from docgen.config.numbering import REF_PATTERN
 from docgen.config.presentation import presentation_warnings
 from docgen.config.rules import Severity
 from docgen.project.markdown import visible_text
-from docgen.project.variables import expand_text
 from docgen.resources import ResourceRegistry
 
 from .spacing import normalize
@@ -74,13 +72,23 @@ def _count(config, limit):
     return sum(bool(word.strip()) for phrase in texts for word in phrase.split(","))
 
 
+def _has_variable(variables: dict, name: str) -> bool:
+    if not name or not name.strip():
+        return False
+    value: object = variables
+    for part in [name] if name in variables else name.split("."):
+        if not isinstance(value, dict) or part not in value:
+            return False
+        value = value[part]
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return False
+    return bool(str(value).strip())
+
+
 def _rules(config, rule, emit):
     for name in rule.required_variables:
-        try:
-            if expand_text("{{var:" + name + "}}", config.variables, {}).strip():
-                continue
-        except ValueError:
-            pass
+        if _has_variable(config.variables, name):
+            continue
         emit("required_variable", f"variables.{name}", f"Missing required variable: {name}", "error")
     style = config.style_profile
     for field, expected, actual in _mismatches(style.model_dump(mode="json"), rule.style, "style_profile"):
@@ -135,7 +143,9 @@ def _rules(config, rule, emit):
     if positions != sorted(positions):
         emit("section_order", "sections", f"Expected order: {', '.join(rule.order)}", "error")
     if rule.require_mentions or rule.mentions_before:
-        refs = {key for text in iter_citation_text(config) for key in REF_PATTERN.findall(text)}
+        from .structure import referenced_ids
+
+        refs = referenced_ids(config)
         for i, section in enumerate(config.sections):
             for j, block in enumerate(section_blocks(section)):
                 if block.type in {"figure", "table"} and (block.id or block.ref) not in refs:

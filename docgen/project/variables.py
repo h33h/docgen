@@ -22,7 +22,7 @@ def expand_text(text: str, variables: dict, metrics: dict) -> str:
                 raise ValueError(f"non-finite value: {key}")
             if value.is_integer():
                 return str(int(value))
-        if not isinstance(value, (str, int, float)):
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
             raise ValueError(f"expected scalar value: {key}")
         if modifier == "comma":
             return str(value).replace(".", ",")

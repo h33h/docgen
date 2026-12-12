@@ -27,14 +27,14 @@ def extend(category, base, contract):
     additions = {}
     for dist, entry in _entries(f"docgen.{category}s"):
         name = entry.name
-        origin = f"{category} plugin {dist.metadata['Name']}:{name}"
+        origin = f"{category} plugin {dist.metadata['Name'] or ''}:{name}"
         if not re.fullmatch(r"[a-z][a-z0-9_-]*", name):
             raise ValueError(f"{origin}: invalid type name")
         if name in reserved or name in additions:
             raise ValueError(f"{origin}: duplicate {category} type")
         try:
             item = entry.load()(base)
-            if not isinstance(item, Component) or item.api_version != API_VERSION:
+            if not isinstance(item, Component) or type(item.api_version) is not int or item.api_version != API_VERSION:
                 raise ValueError(f"expected a Component with API version {API_VERSION}")
             if not issubclass(item.model, base) or item.model.model_config.get("extra") != "forbid":
                 raise ValueError(f"model must extend {base.__name__} and forbid unknown fields")

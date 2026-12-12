@@ -100,10 +100,12 @@ class SlideFactory:
     def _write_text(self, frame, content: str | tuple[str, ...], role: str):
         self._format_frame(frame)
         if isinstance(content, str):
-            frame.text = content
+            frame.text = content.replace("\r\n", "\n").replace("\r", "\n")
         else:
             # PowerPoint uses soft breaks inside a paragraph and newlines between paragraphs.
-            frame.text = "\n".join(item.replace("\n", "\v") for item in content)
+            frame.text = "\n".join(
+                item.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\v") for item in content
+            )
         for paragraph in frame.paragraphs:
             self._format_paragraph(paragraph, role)
 
@@ -197,6 +199,8 @@ class SlideFactory:
         columns = len(values[0])
         geometry = self._box(box)
         shape = slide.shapes.add_table(len(values), columns, *geometry)
+        shape.table.first_row = has_header
+        shape.table.horz_banding = False
         for merge in table_resource.merges:
             origin = shape.table.cell(merge.row, merge.column)
             target = shape.table.cell(
@@ -209,7 +213,12 @@ class SlideFactory:
             weights = [value / maximum for value in table_resource.column_widths_cm]
             total, assigned = sum(weights), 0
             for index, weight in enumerate(weights):
-                width = round(geometry[2] * weight / total) if index < columns - 1 else geometry[2] - assigned
+                remaining_cols = columns - 1 - index
+                if remaining_cols > 0:
+                    max_allowed = max(1, geometry[2] - assigned - remaining_cols)
+                    width = max(1, min(round(geometry[2] * weight / total), max_allowed))
+                else:
+                    width = max(1, geometry[2] - assigned)
                 shape.table.columns[index].width = width
                 assigned += width
         for row_index, row in enumerate(values):
@@ -217,7 +226,7 @@ class SlideFactory:
                 cell = shape.table.cell(row_index, column_index)
                 if cell.is_spanned:
                     continue
-                cell.text = value
+                cell.text = value.replace("\r\n", "\n").replace("\r", "\n")
                 header = row_index == 0 and has_header
                 cell.fill.solid()
                 cell.fill.fore_color.rgb = _color(

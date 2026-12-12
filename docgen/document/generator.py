@@ -33,6 +33,12 @@ class DocumentGenerator:
         selected = [(i, s) for i, s in enumerate(config.sections) if (s.role or s.type) not in self.exclude_roles]
         if not selected:
             raise ValueError("no sections selected for rendering")
+        selected_indices = {i for i, _ in selected}
+        last_selected = selected[-1][0]
+        # Advance staged template section layouts for skipped leading slots before applying first-section page rules.
+        leading_ends = sorted(end for end in fragments if end < selected[0][0])
+        for end in leading_ends:
+            fragments[end].advance_section(doc)
         DocumentFormatter(config.style_profile).apply(doc, selected[0][1].page, preserve=preserve)
         for name, value in config.metadata.model_dump().items():
             if value is not None:
@@ -48,10 +54,19 @@ class DocumentGenerator:
                 text_only=self.text_only,
                 first_section=selected[0][1],
             )
-            for index, section in selected:
-                SectionRendererRegistry.render(section, context)
-                if index in fragments:
-                    fragments[index].append_to(doc)
+            rendered_in_slot = False
+            for index, section in enumerate(config.sections):
+                if index in selected_indices:
+                    SectionRendererRegistry.render(section, context)
+                    rendered_in_slot = True
+                if index in fragments and index >= selected[0][0]:
+                    fragment = fragments[index]
+                    if rendered_in_slot:
+                        if index < last_selected or fragment.section_break is None:
+                            fragment.append_to(doc)
+                    elif index < last_selected:
+                        fragment.advance_section(doc)
+                    rendered_in_slot = False
             populate_contents(context)
             context.footnotes.finish()
             return atomic_save(doc.save, target)

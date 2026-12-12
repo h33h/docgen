@@ -72,12 +72,15 @@ def stylesheet(profile: DocumentStyleProfile) -> str:
         ".resource td": "table_cell",
         "> table:not(.resource) td": "form",
         "figcaption": "figure_caption",
+        ".appendix-label": "appendix_label",
         ".formula": "formula",
         ".bibliography": "bibliography",
         "nav a": "toc_entry",
     }
     for selector, role in roles.items():
         style = profile.styles.resolved(role)
+        if role == "list" and profile.styles.list.first_line_indent_cm is None:
+            style = style.model_copy(update={"first_line_indent_cm": 0})
         css.append(f".docgen-doc {selector} {{{text_css(style)}}}\n")
     css.append("</style>")
     return "".join(css)

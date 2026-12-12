@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from markdown_it import MarkdownIt
 
 _DIRECTIVE = re.compile(r"\{\{(figure|table):([\w.-]+)\}\}")
+_INLINE_TOKEN = re.compile(r"\{\{(?:cite|footnote|ref|field):[^{}]+\}\}")
 _PARSER = MarkdownIt("commonmark", {"html": False}).enable("table")
 
 
@@ -24,7 +25,13 @@ class InlineSpan:
 def _safe_link(value: str) -> str:
     try:
         parts = urlsplit(value)
-        if parts.scheme in ("https", "http") and parts.hostname and not parts.username:
+        if (
+            parts.scheme in ("https", "http")
+            and parts.hostname
+            and parts.username is None
+            and parts.password is None
+            and "@" not in parts.netloc
+        ):
             return value
     except ValueError:
         pass
@@ -35,23 +42,43 @@ def inline_spans(value: str, markup: str | None) -> list[InlineSpan]:
     """Tokenize only explicitly marked text. Never interpret HTML or fetch a URL."""
     if not markup:
         return [InlineSpan(value)]
+    saved: list[str] = []
+    prefix = "\ue000"
+    while prefix in value:
+        prefix += "\ue000"
+
+    def mask(match: re.Match[str]) -> str:
+        index = len(saved)
+        saved.append(match[0])
+        return f"{prefix}{index}\ue001"
+
+    masked = _INLINE_TOKEN.sub(mask, value) if "{{" in value else value
+    restore_pattern = re.compile(re.escape(prefix) + r"(\d+)\ue001") if saved else None
+
+    def restore(text: str) -> str:
+        if restore_pattern is None or prefix not in text:
+            return text
+        return restore_pattern.sub(lambda m: saved[int(m[1])], text)
+
     strong = emphasis = 0
     link = None
     spans = []
-    for token in _PARSER.parseInline(value)[0].children or []:
+    for token in _PARSER.parseInline(masked)[0].children or []:
         if token.tag == "strong":
             strong += token.nesting
         elif token.tag == "em":
             emphasis += token.nesting
         elif token.type == "link_open":
-            link = _safe_link(token.attrGet("href"))
+            link = _safe_link(restore(token.attrGet("href") or ""))
         elif token.type == "link_close":
             link = None
         elif token.type in {"text", "code_inline", "hardbreak", "softbreak"}:
             text = {"softbreak": " ", "hardbreak": "\n"}.get(token.type, token.content)
             if text:
                 spans.append(
-                    InlineSpan(text, bool(strong), bool(emphasis), token.type == "code_inline", link)
+                    InlineSpan(
+                        restore(text), bool(strong), bool(emphasis), token.type == "code_inline", link
+                    )
                 )
         elif token.type == "image":
             raise ValueError("use a local image resource and {{figure:id}} for Markdown images")
@@ -62,6 +89,40 @@ def inline_spans(value: str, markup: str | None) -> list[InlineSpan]:
 
 def visible_text(value: str, markup: str | None) -> str:
     return "".join(span.text for span in inline_spans(value, markup)) if markup else value
+
+
+def paragraph_inline_chunks(value: str, markup: str | None, math: str | None):
+    """Parse Markdown across inline math and dynamic fields without splitting spans."""
+    from docgen.config.math import paragraph_chunks
+
+    if not markup:
+        for kind, chunk in paragraph_chunks(value, math):
+            yield kind, chunk, None
+        return
+    saved: list[tuple[str, str]] = []
+    prefix = "\ue002"
+    while prefix in value:
+        prefix += "\ue002"
+    pieces = []
+    for kind, chunk in paragraph_chunks(value, math):
+        if kind == "text":
+            pieces.append(chunk)
+        else:
+            index = len(saved)
+            saved.append((kind, chunk))
+            pieces.append(f"{prefix}{index}\ue003")
+    joined = "".join(pieces)
+    splitter = re.compile(re.escape(prefix) + r"(\d+)\ue003") if saved else None
+    for span in inline_spans(joined, markup):
+        if splitter is None or prefix not in span.text:
+            yield "text", span.text, span
+            continue
+        for idx, part in enumerate(splitter.split(span.text)):
+            if idx % 2:
+                kind, chunk = saved[int(part)]
+                yield kind, chunk, span
+            elif part:
+                yield "text", part, span
 
 
 @dataclass

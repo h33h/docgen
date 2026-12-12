@@ -8,7 +8,6 @@ from pydantic import (
     AfterValidator,
     Discriminator,
     Field,
-    PositiveInt,
     StrictInt,
     Tag,
     model_validator,
@@ -108,9 +107,12 @@ def _color(value: str) -> str:
 Color = Annotated[str, AfterValidator(_color)]
 
 
+ChartDimension = Annotated[float, Field(gt=0, le=56, allow_inf_nan=False)]
+
+
 class ChartStyle(StrictModel):
-    figsize: tuple[PositiveNumber, PositiveNumber] = (10, 7)
-    dpi: PositiveInt = 300
+    figsize: tuple[ChartDimension, ChartDimension] = (10, 7)
+    dpi: int = Field(default=300, gt=0, le=1200)
     font_name: FontName | None = None
     font_size_pt: PositiveNumber | None = None
     palette: list[Color] | None = Field(default=None, min_length=1)

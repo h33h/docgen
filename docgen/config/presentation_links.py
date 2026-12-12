@@ -22,7 +22,7 @@ def _project(block: dict, origin: LinkedSlide | OutlineSlide | TextSlide | Bulle
     )
     kind = block["type"]
     if kind == "table":
-        return TableSlide(type="table", ref=block["ref"], title=title, **common)
+        return TableSlide(type="table", ref=block["ref"], title=title or block.get("caption"), **common)
     if kind == "figure":
         return FigureSlide(
             type="figure", ref=block["ref"], title=title, caption=block.get("caption"), **common

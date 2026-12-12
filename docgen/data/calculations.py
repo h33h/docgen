@@ -49,7 +49,9 @@ def number(value: Cell) -> float:
 
 
 def display(value: Cell) -> str:
-    return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+    if isinstance(value, float) and value.is_integer() and abs(value) <= 2**53:
+        return str(int(value))
+    return str(value)
 
 
 def _filtered(dataset: Dataset, where: Where) -> list:

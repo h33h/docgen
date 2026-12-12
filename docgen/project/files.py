@@ -30,9 +30,13 @@ def read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _reject_constant(token: str):
+    raise ValueError(f"invalid JSON constant: {token}")
+
+
 def read_json(path: Path) -> Any:
     try:
-        return json.loads(read_text(path))
+        return json.loads(read_text(path), parse_constant=_reject_constant)
     except FileNotFoundError as error:
         raise ConfigLoadError(f"configuration file not found: {path}") from error
     except UnicodeDecodeError as error:
@@ -41,6 +45,8 @@ def read_json(path: Path) -> Any:
         raise ConfigLoadError(
             f"invalid JSON in {path}: line {error.lineno}, column {error.colno}: {error.msg}"
         ) from error
+    except ValueError as error:
+        raise ConfigLoadError(f"invalid JSON in {path}: {error}") from error
 
 
 def validation_error(source: Path, error: ValidationError) -> ConfigLoadError:

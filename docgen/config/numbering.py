@@ -68,7 +68,7 @@ def _main_object_counts(config: DocumentConfig) -> Counter:
     for section in config.sections:
         if not isinstance(section, ContentSection):
             continue
-        if section.level == 1:
+        if section.level == 1 and section.title:
             appendix = section.role == "appendix" and _numbered(section, config.numbering)
         for block in section.content or []:
             if isinstance(block, HeadingBlock) and block.level == 1:

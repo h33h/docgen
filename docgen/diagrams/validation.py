@@ -29,6 +29,7 @@ def find_overlaps(nodes: list[dict], padding: float = 0.02):
 
 def adjust_overlaps(nodes: list[dict], iterations: int, padding: float):
     result = copy.deepcopy(nodes)
+    unit_square = all(0.0 <= node["x"] <= 1.0 and 0.0 <= node["y"] <= 1.0 for node in result)
     by_id = {node["id"]: node for node in result}
     for _ in range(iterations):
         overlaps = find_overlaps(result, padding)
@@ -41,8 +42,10 @@ def adjust_overlaps(nodes: list[dict], iterations: int, padding: float):
             if distance < 0.001:
                 dx, dy, distance = 1.0, 0.0, 1.0
             shift = padding
-            left["x"] = max(0.05, min(0.95, left["x"] - shift * dx / distance))
-            left["y"] = max(0.05, min(0.95, left["y"] - shift * dy / distance))
-            right["x"] = max(0.05, min(0.95, right["x"] + shift * dx / distance))
-            right["y"] = max(0.05, min(0.95, right["y"] + shift * dy / distance))
+            lx, ly = left["x"] - shift * dx / distance, left["y"] - shift * dy / distance
+            rx, ry = right["x"] + shift * dx / distance, right["y"] + shift * dy / distance
+            if unit_square:
+                lx, ly = max(0.05, min(0.95, lx)), max(0.05, min(0.95, ly))
+                rx, ry = max(0.05, min(0.95, rx)), max(0.05, min(0.95, ry))
+            left["x"], left["y"], right["x"], right["y"] = lx, ly, rx, ry
     return result

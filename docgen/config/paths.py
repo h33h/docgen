@@ -26,15 +26,19 @@ class ConfigLoadError(ValueError):
 
 def resolve_project_path(root: Path, relative: Path) -> Path:
     root = root.resolve(strict=True)
+    raw = (root / relative).resolve(strict=False)
     try:
         candidate = (root / relative).resolve(strict=True)
     except FileNotFoundError as error:
+        inputs = _tracking.get()
+        if inputs is not None and raw.is_relative_to(root):
+            inputs.add(raw)
         raise ConfigLoadError(f"project file not found: {relative}") from error
     if not candidate.is_relative_to(root):
         raise ConfigLoadError(f"path is outside project root: {relative}")
     inputs = _tracking.get()
     if inputs is not None:
-        inputs.add(root / relative)
+        inputs.add(candidate)
     return candidate
 
 

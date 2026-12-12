@@ -1,5 +1,6 @@
 """Shared resource contracts for DOCX, PPTX and standalone charts."""
 
+from math import isfinite, ulp
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -70,6 +71,11 @@ class TableResource(StrictModel):
                     covered.add((r, c))
 
 
+def _require_finite_span(values: list[float] | tuple[float, ...], message: str = "chart range must be finite"):
+    if values and not isfinite(max(values) - min(values)):
+        raise ValueError(message)
+
+
 class ChartOptions(ChartStyle):
     show_values: bool = True
     grid: bool = False
@@ -83,8 +89,11 @@ class ChartOptions(ChartStyle):
     @model_validator(mode="after")
     def limits_increase(self):
         for bounds in (self.xlim, self.ylim):
-            if bounds and bounds[0] >= bounds[1]:
-                raise ValueError("axis limits must increase")
+            if bounds:
+                if bounds[0] >= bounds[1]:
+                    raise ValueError("axis limits must increase")
+                if not isfinite(bounds[1] - bounds[0]):
+                    raise ValueError("axis limit range must be finite")
         return self
 
 
@@ -121,6 +130,7 @@ class CategoryFigure(StrictModel):
             raise ValueError("figure labels and values must have equal length")
         if self.colors is not None and len(self.colors) != len(self.labels):
             raise ValueError("figure colors must match labels")
+        _require_finite_span(self.values)
         return self
 
 
@@ -195,6 +205,22 @@ class MultiSeriesFigure(ChartBase):
             raise ValueError("each series must match labels")
         if self.colors is not None and len(self.colors) != len(self.series):
             raise ValueError("figure colors must match series")
+        all_values = [value for values in self.series.values() for value in values]
+        _require_finite_span(all_values)
+        if self.type == "stacked_bar":
+            pos = [0.0] * len(self.labels)
+            neg = [0.0] * len(self.labels)
+            for values in self.series.values():
+                for index, value in enumerate(values):
+                    if value >= 0:
+                        pos[index] += value
+                        if not isfinite(pos[index]):
+                            raise ValueError("stacked bar totals must be finite")
+                    else:
+                        neg[index] += value
+                        if not isfinite(neg[index]):
+                            raise ValueError("stacked bar totals must be finite")
+            _require_finite_span([*pos, *neg])
         return self
 
 
@@ -207,6 +233,8 @@ class ScatterFigure(ChartBase):
     def axes_match(self):
         if len(self.x) != len(self.y):
             raise ValueError("scatter x and y must have equal length")
+        _require_finite_span(self.x)
+        _require_finite_span(self.y)
         return self
 
 
@@ -215,10 +243,27 @@ class HistogramFigure(ChartBase):
     values: Numbers
     bins: PositiveInt = Field(default=10, le=10000)
 
+    @model_validator(mode="after")
+    def valid_histogram_range(self):
+        lo, hi = min(self.values), max(self.values)
+        span = hi - lo
+        if not isfinite(span):
+            raise ValueError("chart range must be finite")
+        edge_lo, edge_hi = (lo - 0.5, hi + 0.5) if span == 0 else (lo, hi)
+        effective_span = edge_hi - edge_lo
+        if not isfinite(effective_span) or effective_span <= 0 or effective_span / self.bins <= ulp(max(abs(edge_lo), abs(edge_hi))):
+            raise ValueError("too many bins for histogram data range")
+        return self
+
 
 class BoxPlotFigure(ChartBase):
     type: Literal["boxplot"]
     series: dict[Column, Numbers] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def valid_boxplot_range(self):
+        _require_finite_span([value for values in self.series.values() for value in values])
+        return self
 
 
 class HeatmapFigure(ChartBase):
@@ -231,6 +276,7 @@ class HeatmapFigure(ChartBase):
     def matrix_matches(self):
         if len(self.rows) != len(self.values) or any(len(row) != len(self.columns) for row in self.values):
             raise ValueError("heatmap dimensions must match row and column labels")
+        _require_finite_span([value for row in self.values for value in row])
         return self
 
 
@@ -244,6 +290,10 @@ class GanttFigure(ChartBase):
     def lengths_match(self):
         if not len(self.labels) == len(self.starts) == len(self.durations):
             raise ValueError("gantt starts and durations must match labels")
+        ends = [start + duration for start, duration in zip(self.starts, self.durations)]
+        if not all(map(isfinite, ends)):
+            raise ValueError("gantt end positions must be finite")
+        _require_finite_span([*self.starts, *ends])
         return self
 
 
@@ -300,8 +350,11 @@ class StructureFigure(StrictModel):
         for connection in self.connections:
             if connection.from_id not in known or connection.to_id not in known:
                 raise ValueError("connection references unknown structure node")
-        if self.options.layout == "manual" and any(node.x is None or node.y is None for node in self.nodes):
-            raise ValueError("manual structure layout requires x and y for every node")
+        if self.options.layout == "manual":
+            if any(node.x is None or node.y is None for node in self.nodes):
+                raise ValueError("manual structure layout requires x and y for every node")
+            _require_finite_span([node.x for node in self.nodes])
+            _require_finite_span([node.y for node in self.nodes])
         return self
 
 

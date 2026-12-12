@@ -34,10 +34,27 @@ def render_table(block: TableBlock, context: RenderContext) -> None:
         _render_part(part, block, context, resource)
 
 
+def apply_table_borders(table, doc, borders: str) -> None:
+    name = "Table Grid" if borders == "grid" else "Normal Table"
+    if name in doc.styles:
+        table.style = name
+        return
+    if borders == "grid":
+        tbl_borders = OxmlElement("w:tblBorders")
+        for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+            edge = OxmlElement(f"w:{side}")
+            edge.set(qn("w:val"), "single")
+            edge.set(qn("w:sz"), "4")
+            edge.set(qn("w:space"), "0")
+            edge.set(qn("w:color"), "auto")
+            tbl_borders.append(edge)
+        table._tbl.tblPr.insert_element_before(tbl_borders, "w:shd", "w:tblLayout", "w:tblCellMar", "w:tblLook")
+
+
 def _render_part(part: TablePart, block: TableBlock, context: RenderContext, resource) -> None:
     table = context.doc.add_table(rows=len(part.rows), cols=len(part.rows[0]))
     appearance = context.config.style_profile.tables
-    table.style = "Table Grid" if appearance.borders == "grid" else "Normal Table"
+    apply_table_borders(table, context.doc, appearance.borders)
     table.autofit = resource.column_widths_cm is None
 
     if resource.column_widths_cm:
@@ -52,9 +69,10 @@ def _render_part(part: TablePart, block: TableBlock, context: RenderContext, res
             cell = row.cells[column_index]
             # An empty run becomes a stray paragraph when python-docx merges cells.
             if value:
-                cell.text = value
+                cell.text = value.replace("\r\n", "\n").replace("\r", "\n")
             if row_index == 0 and resource.headers is not None and appearance.header_fill_color:
                 shading = OxmlElement("w:shd")
+                shading.set(qn("w:val"), "clear")
                 shading.set(qn("w:fill"), appearance.header_fill_color[1:])
                 cell._tc.get_or_add_tcPr().append(shading)
             if resource.column_widths_cm is not None:

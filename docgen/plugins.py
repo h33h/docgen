@@ -32,7 +32,8 @@ def _entries(group: str | None = None):
             distribution = metadata.distribution(package)
         except metadata.PackageNotFoundError:
             continue
-        if _canonical(distribution.metadata["Name"]) != package:
+        dist_name = distribution.metadata["Name"]
+        if not dist_name or _canonical(dist_name) != package:
             continue
         for entry in distribution.entry_points:
             if entry.group not in _GROUPS or (group and entry.group != group):
@@ -48,7 +49,7 @@ def describe() -> list[dict[str, str]]:
     """Read enabled registration metadata without importing any plugin."""
     return [
         {
-            "distribution": dist.metadata["Name"],
+            "distribution": dist.metadata["Name"] or "",
             "version": dist.version,
             "kind": _GROUPS[entry.group],
             "name": entry.name,

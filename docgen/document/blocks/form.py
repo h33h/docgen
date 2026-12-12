@@ -14,7 +14,7 @@ from docgen.config.document_style import DocumentTextStyle
 from docgen.document.formatter import STYLE_NAMES, DocumentFormatter
 
 from .base import BlockRendererRegistry, RenderContext
-from .table import _prevent_row_split
+from .table import _prevent_row_split, apply_table_borders
 
 
 def _cell_style(cell: FormCell, context: RenderContext, styles: dict) -> str:
@@ -53,7 +53,7 @@ def _signature(cell) -> None:
 def render_form(block: FormBlock, context: RenderContext) -> None:
     widths = block.widths or [1] * block.columns
     table = context.doc.add_table(rows=len(block.rows), cols=len(widths))
-    table.style = "Table Grid" if block.borders == "grid" else "Normal Table"
+    apply_table_borders(table, context.doc, block.borders)
     table.autofit = False
     if block.alignment:
         table.alignment = WD_TABLE_ALIGNMENT[block.alignment.upper()]

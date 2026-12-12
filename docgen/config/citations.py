@@ -82,7 +82,12 @@ def citation_items(group: str) -> Iterator[tuple[str, str | None]]:
         item = _ITEM.fullmatch(value.strip())
         if not item:
             raise ValueError(f"invalid citation: {group}")
-        yield item[1], item[2]
+        pages = item[2]
+        if pages is not None and ("-" in pages or "–" in pages):
+            start, end = re.split(r"[–-]", pages, maxsplit=1)
+            if int(start) > int(end):
+                raise ValueError(f"invalid citation page range: {group}")
+        yield item[1], pages
 
 
 def iter_citation_ids(text: str) -> Iterator[str]:

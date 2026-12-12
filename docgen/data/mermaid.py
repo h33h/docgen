@@ -13,21 +13,48 @@ _NODE = re.compile(
 _EDGE = re.compile(r"-->\s*(?:\|([^|<>]+)\|)?")
 
 
+def _split_statements(text: str) -> list[str]:
+    parts: list[str] = []
+    for raw_line in (text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("%%"):
+            if line.startswith("%%{"):
+                parts.append(line)
+            continue
+        buf: list[str] = []
+        in_quotes = False
+        for ch in line:
+            if ch == '"':
+                in_quotes = not in_quotes
+                buf.append(ch)
+            elif ch == ";" and not in_quotes:
+                stmt = "".join(buf).strip()
+                if stmt:
+                    parts.append(stmt)
+                buf.clear()
+            else:
+                buf.append(ch)
+        stmt = "".join(buf).strip()
+        if stmt:
+            parts.append(stmt)
+    return parts
+
+
 def structure(spec: MermaidFigure, root: Path | None) -> dict:
     text = spec.source
     if spec.path is not None:
         if root is None:
             raise ValueError("Mermaid paths require a project directory")
         text = resolve_project_path(root, spec.path).read_text(encoding="utf-8-sig")
-    parts = [line.strip() for line in re.split(r"[;\n]", text or "") if line.strip()]
+    parts = _split_statements(text or "")
     header = _HEADER.fullmatch(parts[0]) if parts else None
     if not header:
         raise ValueError("expected Mermaid flowchart TD, TB or LR")
     nodes = {}
     edges = []
     for line in parts[1:]:
-        if line.startswith("%%") and not line.startswith("%%{"):
-            continue
         previous = label = None
         rest = line
         while True:
@@ -38,7 +65,7 @@ def structure(spec: MermaidFigure, root: Path | None) -> dict:
             shape = node.lastgroup
             target = nodes.setdefault(key, {"id": key, "label": key})
             if shape != "id":
-                name = node[shape].strip().strip('"')
+                name = node[shape].strip().strip('"').strip()
                 if not name or ("shape" in target and (name != target["label"] or shape != target["shape"])):
                     raise ValueError(f"conflicting or empty Mermaid label for node {key!r}")
                 target.update(label=name, shape=shape)
@@ -50,7 +77,8 @@ def structure(spec: MermaidFigure, root: Path | None) -> dict:
             edge = _EDGE.match(rest)
             if not edge:
                 raise ValueError(f"unsupported Mermaid syntax in {line!r}")
-            previous, label = key, edge[1]
+            edge_label = edge[1].strip() if edge[1] is not None else None
+            previous, label = key, edge_label or None
             rest = rest[edge.end() :].lstrip()
 
     if not nodes:

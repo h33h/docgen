@@ -3,6 +3,8 @@
 from dataclasses import replace
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from docgen.config.loader import LoadedProject, load_project
 from docgen.config.paths import (
     ConfigLoadError,
@@ -11,7 +13,7 @@ from docgen.config.paths import (
 )
 from docgen.config.project import Workspace
 from docgen.io import staged_outputs
-from docgen.project.files import read_json
+from docgen.project.files import read_json, validation_error
 
 
 def find_source(source: Path, only: str | None = None) -> Path:
@@ -31,7 +33,10 @@ def load_targets(source: Path, only: str | None = None, *, charts_only=False) ->
     source = find_source(source, only)
     raw = read_json(source)
     if isinstance(raw, dict) and raw.get("kind") == "project":
-        workspace = Workspace.model_validate(raw)
+        try:
+            workspace = Workspace.model_validate(raw)
+        except ValidationError as error:
+            raise validation_error(source, error) from error
         result = []
         for kind in ("document", "presentation"):
             name = getattr(workspace, kind)
@@ -52,10 +57,24 @@ def load_targets(source: Path, only: str | None = None, *, charts_only=False) ->
 
 def generate(project: LoadedProject, target: Path):
     if project.config.kind == "document":
-        from .document import DocumentGenerator
+        try:
+            from .document import DocumentGenerator
+        except ModuleNotFoundError as error:
+            if error.name in {"docx", "docgen.document"}:
+                raise ImportError(
+                    "DOCX generation requires python-docx; install docgen[document], docgen[all], or docgen-doc"
+                ) from error
+            raise
 
         return DocumentGenerator(project).generate(target)
-    from .presentation import PresentationGenerator
+    try:
+        from .presentation import PresentationGenerator
+    except ModuleNotFoundError as error:
+        if error.name in {"pptx", "docgen.presentation"}:
+            raise ImportError(
+                "PPTX generation requires python-pptx; install docgen[presentation], docgen[all], or docgen-slides"
+            ) from error
+        raise
 
     return PresentationGenerator(project).generate(target)
 
@@ -76,7 +95,9 @@ def build(
 
 
 def build_loaded(projects, output=None, *, pdf=False, html=False, report=False, charts=False, engine=None):
-    exports = projects[0].exports
+    if not projects:
+        raise ValueError("no targets to build")
+    exports = frozenset().union(*(p.exports for p in projects))
     pdf = pdf or "pdf" in exports
     html = html or "html" in exports
     report = report or "report" in exports
@@ -87,8 +108,6 @@ def build_loaded(projects, output=None, *, pdf=False, html=False, report=False, 
     if any(p.config.base_template in targets for p in projects):
         raise ValueError("base_template cannot also be the output")
     if pdf or html or report or charts:
-        for target in targets:
-            target.parent.mkdir(parents=True, exist_ok=True)
         return _build_extras(projects, targets, pdf, html, report, charts, engine)
     if len(projects) == 1:
         return [generate(projects[0], targets[0])]
@@ -116,15 +135,22 @@ def _build_extras(projects, targets, pdf, html, report, charts, engine):
                 derived[path, suffix] = extra
                 outputs.append(extra)
     root = targets[0].parent
+    configured_first = targets[0] == resolve_project_output(projects[0].root, projects[0].config.output)
+    boundary = projects[0].root if configured_first else None
     charts_to_write = []
     if charts:
         from .charts import chart_paths, project_charts
 
         charts_to_write = project_charts(projects)
-        chart_targets = chart_paths(Path("charts"), len(charts_to_write), root=root)
+        chart_targets = chart_paths(root / "charts", len(charts_to_write), root=boundary)
         outputs.extend(chart_targets)
     if report:
-        outputs.append(resolve_project_output(root, Path("validation-report.html")))
+        report_path = root / "validation-report.html"
+        outputs.append(
+            resolve_project_output(boundary, report_path)
+            if boundary is not None
+            else report_path.resolve(strict=False)
+        )
     with staged_outputs(outputs) as paths:
         staged = dict(zip(outputs, paths))
         pages = {}

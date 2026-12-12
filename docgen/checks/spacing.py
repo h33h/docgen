@@ -6,7 +6,10 @@ import re
 from docgen.io import staged_outputs
 from docgen.project.files import read_json
 
-_PROTECTED = re.compile(r"(\\\(.*?\\\)|\{\{.*?\}\}|https?://\S+|`[^`]*`)")
+_PROTECTED = re.compile(
+    r"\\\(.*?\\\)|\{\{.*?\}\}|\[[^\]\n]*\]\([^)\n]*\)|https?://\S+|(`+).*?\1",
+    re.DOTALL,
+)
 _MEASUREMENT = re.compile(r"(?<![\w.,])(\d+)(?:[.,](\d+))?[ \u00a0]+(?=(?:кг|г|мс|мм|см|км|м|мл|л|пт)\b|%)")
 
 
@@ -18,14 +21,34 @@ def _quantity(match):
 
 
 def normalize(text, typography=False):
-    parts = _PROTECTED.split(text)
+    saved: list[str] = []
+    prefix = "\ue004"
+    while prefix in text:
+        prefix += "\ue004"
+
+    def mask(match):
+        index = len(saved)
+        saved.append(match[0])
+        return f"{prefix}{index}\ue005"
+
+    masked = _PROTECTED.sub(mask, text)
+    sentinel = re.compile(re.escape(prefix) + r"(\d+)\ue005")
+    parts = sentinel.split(masked) if saved else [masked]
     for i in range(0, len(parts), 2):
-        parts[i] = re.sub(r" +([,.;!?])", r"\1", re.sub(" {2,}", " ", parts[i]))
+        prose = re.sub(r" {2,}(?!\n)", " ", parts[i])
+        prose = re.sub(r" +([,.;!?])", r"\1", prose)
         if typography:
-            prose = re.sub(r'"([^"\n]+)"', r"«\1»", parts[i])
             prose = _MEASUREMENT.sub(_quantity, prose)
-            parts[i] = prose.replace(" - ", " — ")
-    return "".join(parts)
+            prose = prose.replace(" - ", " — ")
+        parts[i] = prose
+    rebuilt = "".join(
+        f"{prefix}{part}\ue005" if idx % 2 else part for idx, part in enumerate(parts)
+    )
+    if typography:
+        rebuilt = re.sub(r'"([^"\n]+)"', r"«\1»", rebuilt)
+    if not saved:
+        return rebuilt
+    return sentinel.sub(lambda m: saved[int(m[1])], rebuilt)
 
 
 def _fix_blocks(blocks, typography):

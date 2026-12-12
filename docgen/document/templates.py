@@ -59,6 +59,11 @@ class TemplateFragment:
         for element in self.elements:
             body.insert_element_before(element, "w:sectPr")
 
+    def advance_section(self, doc):
+        if self.section_break is not None:
+            body = doc._element.body
+            body.replace(body.sectPr, self.next_page)
+
 
 def _last_sections(config, names):
     """Resolve consecutive sections in their configured order, keeping numbering stable."""

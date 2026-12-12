@@ -83,6 +83,8 @@ class Desktop:
         structure = ttk.Button(tools, text="Структура", command=self.structure)
         structure.pack(side="right", padx=4)
         self.actions.append(structure)
+        root.bind("<F2>", lambda event: self.choose(True))
+        root.bind("<F3>", lambda event: self.new())
         root.bind("<F4>", lambda event: self.structure())
         self.log = _text(actions, height=8, width=35, state="disabled")
         self.log.pack(fill="both", expand=True)
@@ -90,6 +92,7 @@ class Desktop:
             root.bind(f"<{key}>", lambda event, name=task: self.perform(name))
         root.bind("<F8>", lambda event: self.export())
         self._toggle(False)
+        source = source.expanduser()
         if not source.is_dir() or any(
             (source / name).is_file() for name in ("project.json", "document.json", "presentation.json")
         ):
@@ -119,7 +122,7 @@ class Desktop:
             kind = self.tree.item(self.tree.selection()[0], "tags")[0]
             self.selector.set(self.state.targets[kind])
 
-    def open(self, source, template=None):
+    def open(self, source, template=None) -> bool:
         try:
             if template:
                 lines = self.state.create(source, template)
@@ -127,12 +130,13 @@ class Desktop:
                 lines = self.state.open(source)
         except ERRORS as error:
             self._message("Ошибка", str(error))
-            return
+            return False
         self._refresh_view()
         self._toggle(False)
         self._message(
             "Проект", *lines, "F5   Сборка   ·   F6   Проверка   ·   F7   Просмотр HTML   ·   F8   Экспорт"
         )
+        return True
 
     def _refresh_view(self):
         self.location.configure(text=str(self.state.source))
@@ -148,6 +152,8 @@ class Desktop:
             self.selector.current(0)
 
     def choose(self, folder):
+        if self.busy or self.root.grab_current():
+            return
         name = (
             filedialog.askdirectory(parent=self.root)
             if folder
@@ -157,6 +163,8 @@ class Desktop:
             self.open(Path(name))
 
     def new(self):
+        if self.busy or self.root.grab_current():
+            return
         window = tk.Toplevel(self.root)
         window.title("Создать проект")
         window.transient(self.root)
@@ -192,9 +200,9 @@ class Desktop:
     def structure(self):
         if self.busy or not self.state.projects or self.root.grab_current():
             return
-        from .desktop_editor import StructureWindow
-
         try:
+            from .desktop_editor import StructureWindow
+
             return StructureWindow(self, list(self.state.targets)[self.selector.current()])
         except ERRORS as error:
             self._message("Ошибка", str(error))
@@ -224,12 +232,13 @@ class Desktop:
                 status.configure(text=str(error).splitlines()[0][:400])
                 return
             window.destroy()
-            self.open(self.state.source)
-            self._message("Сохранено", str(proposal.path))
+            if self.open(self.state.source):
+                self._message("Сохранено", str(proposal.path))
 
         ttk.Button(window, text="Сохранить", command=save, name="save").pack(side="right", padx=12, pady=12)
         ttk.Button(window, text="Отменить", command=window.destroy).pack(side="right")
         window.bind("<Control-s>", lambda event: save())
+        window.bind("<Command-s>", lambda event: save())
         window.bind("<Escape>", lambda event: window.destroy())
 
     def export(self):

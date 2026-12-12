@@ -31,30 +31,42 @@ def atomic_save(save_callable: Callable[[str], None], target: Path) -> Path:
 @contextmanager
 def staged_outputs(targets: list[Path]):
     """Render everything first, then replace each file locally with rollback on error."""
-    if len(set(targets)) != len(targets):
+    resolved = [target.resolve(strict=False) for target in targets]
+    if len(set(resolved)) != len(resolved):
         raise ValueError("multiple outputs have the same path")
+    for target in targets:
+        if target.exists() and not target.is_file():
+            raise ValueError(f"not an output file: {target}")
     with ExitStack() as stack:
         paths = []
         for target in targets:
-            if target.exists() and not target.is_file():
-                raise ValueError(f"not an output file: {target}")
             target.parent.mkdir(parents=True, exist_ok=True)
             folder = stack.enter_context(TemporaryDirectory(prefix=".docgen-", dir=target.parent))
             paths.append(Path(folder) / target.name)
         yield paths
-        backups = {}
+        backups: dict[Path, tuple[str, Path | str | None]] = {}
         try:
             for path, target in zip(paths, targets):
-                backup = None
-                if target.exists():
-                    backup = path.with_name("backup-" + target.name)
-                    shutil.copy2(target, backup)
+                if target.is_symlink():
+                    backup: tuple[str, Path | str | None] = ("symlink", os.readlink(target))
+                elif target.exists():
+                    saved = path.with_name("backup-" + target.name)
+                    shutil.copy2(target, saved)
+                    backup = ("file", saved)
+                else:
+                    backup = ("missing", None)
                 os.replace(path, target)
                 backups[target] = backup
-        except OSError:
-            for target, backup in backups.items():
-                if backup is not None:
-                    os.replace(backup, target)
-                else:
-                    target.unlink(missing_ok=True)
+        except BaseException:
+            for target, (kind, saved) in backups.items():
+                try:
+                    if kind == "file" and isinstance(saved, Path):
+                        os.replace(saved, target)
+                    elif kind == "symlink" and isinstance(saved, str):
+                        target.unlink(missing_ok=True)
+                        os.symlink(saved, target)
+                    else:
+                        target.unlink(missing_ok=True)
+                except OSError:
+                    pass
             raise

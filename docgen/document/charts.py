@@ -22,13 +22,26 @@ _TYPES = {
 }
 
 
+def _number_format(options) -> str | None:
+    if options.value_decimals is None and not options.value_suffix:
+        return None
+    digits = options.value_decimals
+    base = "General" if digits is None else ("0." + "0" * digits if digits else "0")
+    suffix = options.value_suffix.replace('"', '""')
+    return base + (f'"{suffix}"' if suffix else "")
+
+
 def _series_options(resource, index):
     options = {}
     if isinstance(resource, PieFigure):
         if resource.options.show_percentages:
             options["data_labels"] = {"percentage": True}
     elif resource.options.show_values:
-        options["data_labels"] = {"value": True}
+        labels = {"value": True}
+        num_format = _number_format(resource.options)
+        if num_format is not None:
+            labels["num_format"] = num_format
+        options["data_labels"] = labels
     colors = [to_hex(color) for color in palette(resource) or []]
     if colors:
         color = colors[index % len(colors)]
@@ -81,12 +94,24 @@ def _workbook(resource) -> bytes:
         if not isinstance(resource, (MultiSeriesFigure, PieFigure)) or getattr(resource.options, "legend", "") == "off":
             chart.set_legend({"none": True})
         if not isinstance(resource, PieFigure):
-            for row, (setter, title) in enumerate((
-                (chart.set_x_axis, resource.options.xlabel), (chart.set_y_axis, resource.options.ylabel)
-            ), 1):
+            horizontal = resource.type == "horizontal_bar"
+            for row, (setter, title, limits, numeric) in enumerate(
+                (
+                    (
+                        chart.set_x_axis,
+                        resource.options.xlabel,
+                        resource.options.xlim,
+                        horizontal or isinstance(resource, ScatterFigure),
+                    ),
+                    (chart.set_y_axis, resource.options.ylabel, resource.options.ylim, not horizontal),
+                ),
+                1,
+            ):
                 options = {}
-                if row == (1 if resource.type == "horizontal_bar" else 2):
+                if row == (1 if horizontal else 2):
                     options["major_gridlines"] = {"visible": resource.options.grid}
+                if numeric and limits:
+                    options["min"], options["max"] = limits
                 if title:
                     sheet.write_string(row, metadata, title)
                     options["name"] = ["Data", row, metadata]

@@ -44,24 +44,28 @@ class RenderContext:
         self.footnotes = Footnotes(self.doc)
 
     def resolve(self, text: str) -> str:
-        return self.citations.replace(self.plan.resolve(text))
+        resolved = self.citations.replace(self.plan.resolve(text))
+        return resolved.replace("\r\n", "\n").replace("\r", "\n")
+
+    def render_span(self, paragraph: Paragraph, span, *, bold=None, italic=None):
+        for is_note, value in note_fragments(span.text, self.config.footnotes):
+            if is_note:
+                self.footnotes.insert(paragraph, self.resolve(value))
+            elif value:
+                style = INLINE_STYLES.get((span.code, bool(span.href)))
+                run = paragraph.add_run(self.resolve(value), style=style)
+                run.bold = span.strong or bold
+                run.italic = span.emphasis or italic
+                if span.href:
+                    relationship = paragraph.part.relate_to(span.href, RT.HYPERLINK, is_external=True)
+                    link = OxmlElement("w:hyperlink")
+                    link.set(qn("r:id"), relationship)
+                    link.append(run._r)
+                    paragraph._p.append(link)
 
     def inline(self, paragraph: Paragraph, text: str, *, markup=None, bold=None, italic=None):
         for span in inline_spans(text, markup):
-            for is_note, value in note_fragments(span.text, self.config.footnotes):
-                if is_note:
-                    self.footnotes.insert(paragraph, self.resolve(value))
-                elif value:
-                    style = INLINE_STYLES.get((span.code, bool(span.href)))
-                    run = paragraph.add_run(self.resolve(value), style=style)
-                    run.bold = span.strong or bold
-                    run.italic = span.emphasis or italic
-                    if span.href:
-                        relationship = paragraph.part.relate_to(span.href, RT.HYPERLINK, is_external=True)
-                        link = OxmlElement("w:hyperlink")
-                        link.set(qn("r:id"), relationship)
-                        link.append(run._r)
-                        paragraph._p.append(link)
+            self.render_span(paragraph, span, bold=bold, italic=italic)
 
 
 BlockRenderer = Callable[[ContentBlock, RenderContext], None]

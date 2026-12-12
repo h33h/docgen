@@ -131,7 +131,6 @@ class Workspace:
         self, action: str, target: str | None = None, extras: tuple[str, ...] = (), engine: str | None = None
     ) -> list[str]:
         only = self._only(target)
-        self.previews = []
         projects = load_targets(self.source, only)
         if only:
             self.projects = [projects[0] if p.config.kind == only else p for p in self.projects]
@@ -142,8 +141,10 @@ class Workspace:
             self.previews = [path for path in paths if path.suffix == ".html"]
             return [f"Собрано  {path}" for path in paths]
         if action == "validate":
+            self.previews = []
             return [f"Конфигурация корректна  {p.source.name}" for p in projects]
         if action == "check":
+            self.previews = []
             issues = [i for p in projects for i in check(p)]
             errors = sum(i.severity == "error" for i in issues)
             lines = [
@@ -152,9 +153,9 @@ class Workspace:
             ]
             return [*lines, f"Ошибок {errors}   Предупреждений {len(issues) - errors}"]
         if action == "preview":
-            from docgen.export import preview
+            from docgen.export import preview_targets
 
-            self.previews = [preview(p) for p in projects]
+            self.previews = preview_targets(projects)
             return [f"HTML  {path}" for path in self.previews]
         raise ValueError(f"Неизвестное действие  {action}")
 

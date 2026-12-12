@@ -108,7 +108,8 @@ class DocumentFormatter:
         if config.position == "off":
             return
         show = overrides.show_number if overrides else True
-        section.different_first_page_header_footer = first and not overrides and not config.show_on_first_page
+        explicit_show = overrides is not None and "show_number" in overrides.model_fields_set
+        section.different_first_page_header_footer = first and not explicit_show and not config.show_on_first_page
         start = overrides.start if overrides else None
         self._set_start(section, start or (config.start if first else None))
         container = section.header if config.position == "header" else section.footer
@@ -135,7 +136,7 @@ class DocumentFormatter:
         if start is not None:
             numbering = OxmlElement("w:pgNumType")
             numbering.set(qn("w:start"), str(start))
-            section._sectPr.insert_element_before(numbering, "w:cols", "w:titlePg", "w:docGrid")
+            section._sectPr.insert_element_before(numbering, "w:cols", "w:vAlign", "w:titlePg", "w:docGrid")
 
     @staticmethod
     def apply_text_style(doc, name: str, config: DocumentTextStyle):
@@ -148,6 +149,10 @@ class DocumentFormatter:
         fonts = properties.find(qn("w:rFonts"))
         if fonts is not None:
             properties.remove(fonts)
+        for cs_tag in ("w:bCs", "w:iCs", "w:szCs"):
+            stale = properties.find(qn(cs_tag))
+            if stale is not None:
+                properties.remove(stale)
         style.font.name = config.font_name
         if config.font_name is not None:
             properties.get_or_add_rFonts().set(qn("w:eastAsia"), config.font_name)
@@ -177,7 +182,11 @@ class DocumentFormatter:
 
     @staticmethod
     def _add_page_field(container) -> None:
-        paragraph = container.paragraphs[0]
+        first_para = container.paragraphs[0]
+        if first_para.text or first_para._p.xpath(".//w:fldChar | .//w:drawing"):
+            paragraph = container.add_paragraph()
+        else:
+            paragraph = first_para
         paragraph.style = STYLE_NAMES["page_number"]
         run = paragraph.add_run()
         begin = OxmlElement("w:fldChar")

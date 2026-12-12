@@ -1,5 +1,6 @@
 """Resolve a layout by name across the masters of an optional base slide deck."""
 
+from io import BytesIO
 from zipfile import BadZipFile
 
 from pptx import Presentation
@@ -119,7 +120,8 @@ def _bind(config, slide, layout, resources):
 def validate_template(config: PresentationConfig) -> PresentationConfig:
     path = config.base_template
     try:
-        prs = Presentation(str(path) if path else None)
+        # Passing bytes avoids python-pptx treating a directory as an unpacked OPC package.
+        prs = Presentation(BytesIO(path.read_bytes()) if path else None)
         select_layout(prs)
         profile = config.style_profile
         if path:

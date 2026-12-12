@@ -10,9 +10,16 @@ from docgen.config.document import DocumentConfig
 _COUNT = re.compile(r"\{\{count:([\w-]+)\}\}")
 
 
+def _caption_texts(config: DocumentConfig):
+    for item in (*config.resources.tables, *config.resources.figures):
+        if item.caption:
+            yield item.caption
+
+
 def expand_counts(config: DocumentConfig) -> DocumentConfig:
     texts = list(iter_citation_text(config))
-    if not any("{{count:" in text for text in texts):
+    candidates = [*texts, *config.footnotes.values(), *_caption_texts(config)]
+    if not any("{{count:" in text for text in candidates):
         return config
 
     counts = Counter(
@@ -39,12 +46,26 @@ def expand_counts(config: DocumentConfig) -> DocumentConfig:
             return result
         return node
 
+    def replace_captions(items):
+        result = []
+        for item in items:
+            dumped = item.model_dump(by_alias=True, exclude_unset=True)
+            if isinstance(dumped.get("caption"), str):
+                dumped["caption"] = replace(dumped["caption"])
+            result.append(dumped)
+        return result
+
     checked = DocumentConfig.model_validate(
         {
             **dict(config),
             "footnotes": replace(config.footnotes),
             "sections": [replace(s.model_dump()) for s in config.sections],
-            "resources": replace(config.resources.model_dump(exclude_unset=True)),
+            "resources": {
+                "tables": replace_captions(config.resources.tables),
+                "figures": replace_captions(config.resources.figures),
+            },
         }
     )
-    return config.model_copy(update={"footnotes":checked.footnotes,"sections": checked.sections, "resources": checked.resources})
+    return config.model_copy(
+        update={"footnotes": checked.footnotes, "sections": checked.sections, "resources": checked.resources}
+    )
