@@ -1,13 +1,30 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "docgen"
-version = "1.0.0rc1"
+version = "1.0.0"
 description = "Generate structured DOCX documents and PPTX presentations from validated JSON configurations."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Yauheni Fiadotau"}]
 requires-python = ">=3.10"
+keywords = ["docx", "pptx", "word", "powerpoint", "charts", "reports", "json", "pydantic"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Documentation",
+  "Topic :: Office/Business",
+]
 dependencies = [
   "matplotlib>=3.5.0",
   "numpy>=1.21.0",
@@ -25,7 +42,7 @@ presentation = ["python-pptx>=1.0", "XlsxWriter>=3.2.9"]
 math = ["latex2mathml>=3.81,<4", "mathml2omml==0.0.2"]
 mcp = ["mcp>=2.3,<3"]
 all = ["docgen[document,presentation,math,mcp]"]
-dev = ["docgen[all]", "pytest>=8.0", "setuptools>=68", "tomli>=2.0; python_version < '3.11'"]
+dev = ["docgen[all]", "pytest>=8.0", "setuptools>=77", "tomli>=2.0; python_version < '3.11'"]
 
 [project.urls]
 Repository = "https://github.com/h33h/docgen"

@@ -1,10 +1,16 @@
 # Changelog
 
-## Unreleased
+## [1.0.0](https://github.com/h33h/docgen/releases/tag/v1.0.0) · 2026-12-12
 
-- The built-in starters are `document`, `presentation` and `research`. Reuse an existing project with `docgen init ./new --from ./starter`.
-- Edit the files in `styles/` to customize the output. Slide text can follow a palette color through `color_role`.
-- New paired projects write `output/slides.pptx`. Existing projects keep their configured outputs.
+First stable release under the MIT license. Requires Python 3.10 or later.
+
+### Highlights since 1.0.0rc1
+
+- **Generic starters and editable style profiles** — Built-in starters are now `document`, `presentation`, and `research`, each with editable JSON profiles under `styles/` (including `styles/charts.json` for chart palettes and DPI). Reuse any local starter with `docgen init ./new --from ./starter`. Slide text roles can follow palette colors via `color_role`, and new paired projects write `output/slides.pptx`.
+- **Restructured English and Russian documentation** — Consistent guides across `README.md`, `README.ru.md`, and `docgen/*/*.md` (including a dedicated validation/rules guide and rendered visual examples in `assets/`).
+- **CLI and packaging improvements** — Fixed `docgen-charts --version` and `--help`, `docgen validate` on standalone `charts.json` directories, `docgen describe chart` / `docgen schema chart` for `mermaid` and `auto`, `docgen inspect` on symlinked or `..` dependency paths, `MANIFEST.in` source archive completeness (`assets/` and `LICENSE`), and clearer error messages when optional Office or Tk extras are missing.
+- **Validation, checks, and watcher hardening** — Enforced pre-render bounds on paragraph spacing, DOCX core metadata length, JSON `NaN`/`Infinity`, form cell padding, and extreme chart data/ranges; prevented `--typography --fix` quote corruption across placeholders/Markdown/multiline math; stopped `docgen watch` from looping on persistent errors; tightened `staged_outputs` duplicate detection and rollback; fixed macOS Automation `AECreateDesc` 16-bit return typing; and sanitized host paths in MCP `check_document`.
+- **Office generator fixes** — Loaded PPTX `base_template` via bytes only; fixed native PPTX scatter connecting lines and integer suffix formatting (`General"%"`); added DOCX native chart axis limits and number formats; handled DOCX templates without `Table Grid`/`Normal Table` styles and `exclude_roles` section breaks; fixed `show_on_first_page` with section overrides; prevented double variable interpolation on inherited linked resources; and closed password-only credential URL bypasses in Markdown links.
 
 ## [1.0.0rc1](https://github.com/h33h/docgen/releases/tag/v1.0.0-rc.1) · 2026-12-12
 

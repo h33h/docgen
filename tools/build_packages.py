@@ -68,7 +68,7 @@ def metadata(project, name):
     urls = "\n".join(f"{key} = {json.dumps(value)}" for key, value in project["urls"].items())
     return f"""
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -76,6 +76,8 @@ name = "{name}"
 version = "{version}"
 description = {json.dumps(DESCRIPTIONS[name])}
 readme = {{text = {json.dumps(readme)}, content-type = "text/markdown"}}
+license = {json.dumps(project["license"])}
+license-files = ["LICENSE"]
 requires-python = "{project["requires-python"]}"
 dependencies = {json.dumps(dependencies)}
 
@@ -107,6 +109,7 @@ def build(out: Path):
             for path in sources:
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / path, root / path)
+            shutil.copyfile(ROOT / "LICENSE", root / "LICENSE")
             (root / "pyproject.toml").write_text(metadata(project, name))
             subprocess.run(
                 ["uv", "build", "--no-sources", "--wheel", "--out-dir", str(root / "dist")],

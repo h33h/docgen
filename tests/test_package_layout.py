@@ -7,9 +7,9 @@ def test_source_archive_contains_component_builder_and_templates(tmp_path):
     import sys
     import tarfile
 
-    for name in ("pyproject.toml", "README.md", "README.ru.md", "MANIFEST.in", "CHANGELOG.md", "AGENTS.md"):
+    for name in ("pyproject.toml", "README.md", "README.ru.md", "MANIFEST.in", "CHANGELOG.md", "AGENTS.md", "LICENSE"):
         shutil.copyfile(name, tmp_path / name)
-    for name in ("docgen", "tools", "tests"):
+    for name in ("assets", "docgen", "tools", "tests"):
         shutil.copytree(name, tmp_path / name, ignore=shutil.ignore_patterns("__pycache__"))
     subprocess.run(
         [sys.executable, "-c", "from setuptools.build_meta import build_sdist; build_sdist('dist')"],
@@ -19,7 +19,8 @@ def test_source_archive_contains_component_builder_and_templates(tmp_path):
     with tarfile.open(next((tmp_path / "dist").glob("*.tar.gz"))) as archive:
         files = {item.name.partition("/")[2] for item in archive if item.isfile()}
     assert "tools/build_packages.py" in files
-    assert {"AGENTS.md", "README.md", "README.ru.md", "CHANGELOG.md"} <= files
+    assert {"LICENSE", "AGENTS.md", "README.md", "README.ru.md", "CHANGELOG.md"} <= files
+    assert {str(path) for path in Path("assets").glob("*.png")} <= files
     assert {str(path) for path in Path("docgen").glob("*/*.md")} <= files
     assert {"tests/test_package.py", "tests/conftest.py"} <= files
     assert "docgen/pdf/microsoft.py" in files
