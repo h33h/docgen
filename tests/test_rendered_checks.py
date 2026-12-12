@@ -111,7 +111,7 @@ def test_block_and_section_heading_breaks_and_missing_table_continuation(tmp_pat
     assert codes == {"table_continuation", "short_after_heading"}
 
 
-def test_safe_russian_typography_preserves_dates_links_and_identifiers(tmp_path):
+def test_safe_russian_typography_preserves_dates_links_and_identifiers():
     from docgen.checks.spacing import normalize
 
     value = "Масса 12500 кг и 3.14 м. ID A123456, 01.02.2024, 192.168.0.1, {{var:count}}, `12345`, https://example.com/12345"
@@ -120,9 +120,9 @@ def test_safe_russian_typography_preserves_dates_links_and_identifiers(tmp_path)
     assert normalize(expected, True) == expected
 
 
-def test_typography_in_academic_starter_is_consistent_after_metric_expansion(tmp_path):
+def test_typography_in_report_starter_is_consistent_after_metric_expansion(tmp_path):
     from docgen.project.starters import init_project
 
-    init_project(tmp_path, template="vsu/diploma-work@1")
+    init_project(tmp_path, template="research")
     project = load_project(tmp_path / "document.json")
     assert not [item.path for item in check(project, typography=True) if item.code == "spacing"]

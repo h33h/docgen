@@ -1,0 +1,15 @@
+{
+  "kind": "presentation",
+  "style_profile": "styles/presentation.json",
+  "title": "New presentation",
+  "slides": [
+    {
+      "type": "title"
+    },
+    {
+      "type": "text",
+      "title": "Overview",
+      "text": "Start writing here."
+    }
+  ]
+}

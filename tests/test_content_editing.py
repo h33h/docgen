@@ -15,7 +15,7 @@ def read(path):
 
 def test_block_edit_inherited_structure_preserves_external_refs_and_unexpanded_variables(tmp_path):
     state = Workspace()
-    state.create(tmp_path, "vsu/diploma-work@1")
+    state.create(tmp_path, "research")
     original = (tmp_path / "document.json").read_bytes()
     sections = state.collection("sections")
     intro = next(i for i, section in enumerate(sections.items) if section.get("role") == "intro")
@@ -27,8 +27,8 @@ def test_block_edit_inherited_structure_preserves_external_refs_and_unexpanded_v
     assert source[aim]["id"] == "aim"
     assert (tmp_path / "document.json").read_bytes() == original
     state.perform("build")
-    assert any(p.text.startswith("Updated ") for p in Document(tmp_path / "output/diploma.docx").paragraphs)
-    slides = Presentation(tmp_path / "output/defense.pptx").slides
+    assert any(p.text.startswith("Updated ") for p in Document(tmp_path / "output/report.docx").paragraphs)
+    slides = Presentation(tmp_path / "output/slides.pptx").slides
     assert any("Updated " in getattr(s, "text", "") for slide in slides for s in slide.shapes)
 
 
@@ -75,14 +75,14 @@ def test_resource_edits_preserve_bindings_and_reject_missing_ref(tmp_path):
 
 def test_inherited_section_order_updates_structure_source(tmp_path):
     state = Workspace()
-    state.create(tmp_path, "vsu/diploma-work@1")
+    state.create(tmp_path, "research")
     path = tmp_path / "structure.json"
     initial = read(path)
     section = {"type": "content", "title": "Glossary", "content": []}
-    state.collection("sections").apply("add", 4, section)
-    assert read(path)["sections"][4] == section
+    state.collection("sections").apply("add", 1, section)
+    assert read(path)["sections"][1] == section
     assert "sections" not in read(tmp_path / "document.json")
-    state.collection("sections").apply("remove", 4)
+    state.collection("sections").apply("remove", 1)
     assert read(path) == initial
 
 
@@ -121,12 +121,12 @@ def test_changed_symlink_cannot_redirect_edit_outside_root(tmp_path):
 
 def test_markdown_is_preserved_and_preflighted_in_memory(tmp_path):
     state = Workspace()
-    state.create(tmp_path, "vsu/diploma-work@1")
-    sections = state.collection("sections").items
-    chapter = next(i for i, s in enumerate(sections) if s.get("content_file") == "content/theory.md")
-    body = tmp_path / "content/theory.md"
+    state.create(tmp_path, "research")
+    body = tmp_path / "content/notes.md"
+    body.write_text("# Notes\n\nRead the report.\n")
+    state.collection("sections").apply("add", 1, {"type": "content", "content_file": "content/notes.md"})
     original = body.read_bytes()
-    blocks = state.collection("blocks", parent=chapter)
+    blocks = state.collection("blocks", parent=1)
     assert blocks.markdown and blocks.items[0]["text"] == original.decode()
     with pytest.raises(ValueError):
         blocks.apply("update", 0, {"text": "Invalid {{cite:missing}}."})
@@ -178,5 +178,5 @@ def test_single_target_starter_filters_the_workspace(tmp_path):
     state.create(tmp_path, "research")
     assert list(state.targets) == ["presentation"]
     state.perform("build")
-    assert (tmp_path / "output/defense.pptx").exists()
+    assert (tmp_path / "output/slides.pptx").exists()
     assert not (tmp_path / "output/report.docx").exists()

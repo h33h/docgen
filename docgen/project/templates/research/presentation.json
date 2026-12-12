@@ -1,0 +1,9 @@
+{
+  "kind": "presentation",
+  "source_document": "document.json",
+  "style_profile": "styles/presentation.json",
+  "output": "output/slides.pptx",
+  "title": "{{title}}",
+  "author": "{{author.name}}",
+  "slides": "content/slides.json"
+}

@@ -265,7 +265,6 @@ class SectionBase(DocumentNode):
 
 class ContentSection(SectionBase):
     type: Literal["content"]
-    title: str | None = None
     title_alignment: Alignment | None = None
     level: int = Field(default=1, ge=1, le=6)
     include_in_toc: bool = True
@@ -383,9 +382,7 @@ class DocumentConfig(ProjectBase):
         for section in self.sections:
             if section.template_slot and self.base_template is None:
                 raise ValueError("template_slot requires a base_template")
-            if not isinstance(section, ContentSection) or section.content is None:
-                continue
-            for block in section.content:
+            for block in section_blocks(section):
                 if isinstance(block, TableBlock):
                     if block.ref not in tables:
                         raise ValueError(f"unknown table resource: {block.ref}")

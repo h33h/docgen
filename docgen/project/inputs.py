@@ -14,8 +14,7 @@ from .variables import expand
 _BLOCKS = TypeAdapter(list[ContentBlock])
 
 
-def read_blocks(root: Path, name: str, variables: dict, metrics: dict, *, tables=None, section=1):
-    path = resolve_project_path(root, Path(name))
+def _read_blocks(path: Path, variables: dict, metrics: dict, *, tables, section):
     try:
         if path.suffix.lower() in {".md", ".markdown"}:
             from .markdown import markdown_blocks
@@ -117,12 +116,11 @@ def prepare(
                 and isinstance(section.get("content_file"), str)
                 and section.get("content") is None
             ):
+                path = resolve_project_path(root, Path(section.pop("content_file")))
                 if origins is not None:
-                    origins[i] = resolve_project_path(root, Path(section["content_file"]))
+                    origins[i] = path
                 tables = []
-                section["content"] = read_blocks(
-                    root, section.pop("content_file"), variables, metrics, tables=tables, section=i + 1
-                )
+                section["content"] = _read_blocks(path, variables, metrics, tables=tables, section=i + 1)
                 if tables:
                     target = data.setdefault("resources", {}).setdefault("tables", [])
                     target.extend(expand(tables, variables, metrics))

@@ -1,15 +1,11 @@
 [
   {
-    "type": "title",
-    "lines": [
-      "{{department}}",
-      "{{city}} · {{year}}"
-    ]
+    "type": "title"
   },
   {
     "type": "linked",
     "source": "aim",
-    "title": "Цель исследования"
+    "title": "Цель"
   },
   {
     "type": "bullets",

@@ -38,6 +38,7 @@ docgen-slides = "docgen.cli:presentation_entrypoint"
 docgen-charts = "docgen.cli:chart_entrypoint"
 
 [tool.setuptools.package-data]
+"docgen.config" = ["defaults/*.json"]
 "docgen.project" = ["templates/*.json", "templates/*/*.json", "templates/*/*/*.json", "templates/*/*/*.csv", "templates/*/*/*.md"]
 "docgen" = ["*/REFERENCE.md", "interfaces/*.md"]
 

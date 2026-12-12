@@ -136,6 +136,11 @@ def _desktop_editor(folder):
         from docgen.interfaces.desktop import Desktop
 
         source = init_project(folder, "project", "research")
+        profile = folder / "styles/document.json"
+        profile.write_text(json.dumps({
+            "kind": "document_style",
+            "styles": {"body": {"font_name": "Verdana", "color": "#2C5861", "italic": True}},
+        }))
         app = Desktop(root, source)
         panel = app.structure()
         panel.window.wm_transient("")
@@ -148,11 +153,13 @@ def _desktop_editor(folder):
         field.replace("1.0", "end", "Revised {{title}}")
         panel.preview()
         canvas = panel.canvas
-        assert any(
-            "Revised " in canvas.itemcget(item, "text")
-            for item in canvas.find_all()
-            if canvas.type(item) == "text"
+        text_item = next(
+            i for i in canvas.find_all()
+            if canvas.type(i) == "text" and "Revised " in canvas.itemcget(i, "text")
         )
+        assert canvas.itemcget(text_item, "fill") == "#2C5861"
+        font = canvas.itemcget(text_item, "font")
+        assert "Verdana" in font and "italic" in font
         assert "Revised" not in (folder / "content/intro.json").read_text()
         panel.save()
         assert json.loads((folder / "content/intro.json").read_text())[0]["text"] == "Revised {{title}}"

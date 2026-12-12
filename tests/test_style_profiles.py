@@ -30,6 +30,18 @@ def test_projects_have_neutral_style_profiles(kind, model):
         assert config.style_profile.slide_width_inches == 13.333
 
 
+@pytest.mark.parametrize("kind,model", [("document", DocumentConfig), ("presentation", PresentationConfig)])
+def test_starter_profile_matches_implicit_defaults_and_edits_are_local(tmp_path, kind, model):
+    from docgen.project.starters import init_project
+
+    source = init_project(tmp_path, kind)
+    explicit = load_project(source).config.style_profile
+    implicit = model.model_validate(project(kind)).style_profile
+    assert explicit == implicit
+    implicit.styles.body.font_size_pt = 48
+    assert model.model_validate(project(kind)).style_profile == explicit
+
+
 def test_partial_document_role_overrides_retain_other_role_defaults():
     config = DocumentConfig.model_validate(project("document", style_profile={
         "kind": "document_style",
@@ -73,6 +85,7 @@ def test_invalid_document_profiles_are_rejected(profile):
 @pytest.mark.parametrize("profile", [
     {"kind": "document_style"},
     {"kind": "presentation_style", "background_color": "blue"},
+    {"kind": "presentation_style", "styles": {"title": {"color_role": "missing"}}},
     {"kind": "presentation_style", "styles": {"body": {"font_size_pt": -1}}},
     {"kind": "presentation_style", "slide_width_inches": float("nan")},
     {"kind": "presentation_style", "layout": {"content": {"x": 0.9, "width": 0.5}}},

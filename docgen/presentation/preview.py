@@ -1,6 +1,5 @@
 """Escaped HTML preview of the generated slides, using the same profile geometry."""
 
-import re
 from collections.abc import Callable
 from html import escape
 
@@ -8,6 +7,7 @@ from docgen.chart_preview import CHART_STYLE, chart_details
 from docgen.config.loader import LoadedProject
 from docgen.config.presentation_layout import Region, slide_regions
 from docgen.config.presentation_style import PresentationStyleProfile
+from docgen.export import css_string
 from docgen.resources import ResourceRegistry
 
 _CSS = """<style>
@@ -28,13 +28,10 @@ _CSS = """<style>
 def _text_style(profile: PresentationStyleProfile, role: str) -> str:
     style = getattr(profile.styles, role)
     color = profile.color(role)
-    font = style.font_name or profile.font_name
-    # Font names may be supplied by an untrusted JSON document.
-    if not re.fullmatch(r"[\w .-]+", font):
-        font = "Arial"
+    font = css_string(style.font_name or profile.font_name)
     size = 100 * style.font_size_pt / (72 * profile.slide_width_inches)
     return (
-        f"font-family:'{font}',sans-serif;font-size:{size:g}cqw;"
+        f"font-family:{font},sans-serif;font-size:{size:g}cqw;"
         f"font-weight:{'bold' if style.bold else 'normal'};"
         f"font-style:{'italic' if style.italic else 'normal'};"
         f"line-height:{style.line_spacing:g};text-align:{style.alignment.value};"

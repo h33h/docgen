@@ -20,10 +20,13 @@ def test_source_archive_contains_component_builder_and_templates(tmp_path):
         files = {item.name.partition("/")[2] for item in archive if item.isfile()}
     assert "tools/build_packages.py" in files
     assert {"AGENTS.md", "README.md", "CHANGELOG.md"} <= files
-    assert "tests/test_package.py" in files
+    assert {"tests/test_package.py", "tests/conftest.py"} <= files
     assert "docgen/pdf/microsoft.py" in files
-    assert "docgen/project/templates/catalog.json" in files
-    assert "docgen/project/templates/vsu/content/theory.md" in files
+    assert "docgen/project/templates/research/content/slides.json" in files
+    assert "docgen/project/templates/research/resources/results.csv" in files
+    assert "docgen/project/templates/research/styles/charts.json" in files
+    assert "docgen/config/defaults/document.json" in files
+    assert "docgen/config/defaults/presentation.json" in files
 
 
 def test_linked_deck_can_build_without_docx_package_files(tmp_path):
@@ -50,7 +53,7 @@ def test_linked_deck_can_build_without_docx_package_files(tmp_path):
         capture_output=True,
     )
     assert result.returncode == 0, result.stderr
-    assert (tmp_path / "report/output/defense.pptx").is_file()
+    assert (tmp_path / "report/output/slides.pptx").is_file()
 
 
 def test_runtime_sources_belong_to_one_distribution():

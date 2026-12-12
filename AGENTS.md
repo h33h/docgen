@@ -22,7 +22,6 @@ python -m compileall -q docgen
 docgen init ./project
 docgen init ./slides --kind presentation
 docgen init ./report --template research
-docgen init ./diploma --template vsu/diploma-work@1
 docgen init ./new-work --from ./starter
 docgen templates list
 docgen plugins list
@@ -34,8 +33,8 @@ docgen validate ./report
 docgen check ./report --json
 docgen inspect ./report
 docgen build ./report --html --report --charts
-docgen build ./diploma --pdf --report --engine auto
-docgen check ./diploma --layout --engine libreoffice
+docgen build ./report --pdf --report --engine auto
+docgen check ./report --layout --engine libreoffice
 docgen watch ./report --html
 docgen-doc build ./report
 docgen-slides build ./report
@@ -140,6 +139,7 @@ docgen/
 │   ├── document_style.py  # DOCX: страницы и семантические стили
 │   ├── presentation_style.py # PPTX: типографика, палитра и геометрия
 │   ├── style_common.py    # типы значений и частичные overrides ролей
+│   ├── defaults/          # нейтральные JSON-профили DOCX и PPTX
 │   ├── citations.py       # общий синтаксис и обход цитат
 │   ├── images.py          # preflight изображений для выбранного формата
 │   └── loader.py          # JSON, внешнее содержимое, пути, graph validation
@@ -168,11 +168,13 @@ tests/                     # unit, integration, CLI и smoke tests
 
 `inspect --json` показывает `style_sources` и `metric_units`. Сохраняйте происхождение унаследованных свойств, проверяйте совместимость объявленных `units` до рендеринга. Правила `section_rules`, `headings`, `mentions_before`, `require_figure_captions` применяются в `check`. Для `pages` и `text_pages` нужна проверка PDF. Объём `text_pages` оценивается отдельной временной сборкой без рисунков, таблиц и исключённых ролей.
 
-Оформление обоих форматов задаёт `style_profile`: inline объект либо путь к JSON от project root. Маркер профиля обязателен: `kind="document_style"` или `kind="presentation_style"`. При отсутствии поля используются нейтральные defaults. `docgen init` создаёт внешний профиль в `styles/`.
+Оформление обоих форматов задаёт `style_profile`: inline объект либо путь к JSON от project root. Маркер профиля обязателен: `kind="document_style"` или `kind="presentation_style"`. Нейтральные значения берите из `config/defaults/document.json` и `config/defaults/presentation.json`. Эти же файлы `docgen init` копирует в `styles/`. В проекте `research` палитра и разрешение диаграмм вынесены в `styles/charts.json` через `chart_style`. Свойство `foreground_color` задаёт цвет текста, осей и соединительных линий Matplotlib. Режим `monochrome` имеет приоритет.
 
-Профиль описывает только оформление, без состава курсовой/дипломной, обязательных разделов или предметной логики. Поля `formatting`, `theme` и старые классы форматирования удалены; слой обратной совместимости не добавлять.
+Профиль описывает только оформление, без обязательных разделов или предметной логики. Поля `formatting`, `theme` и старые классы форматирования удалены; слой обратной совместимости не добавлять.
 
 DOCX использует Word paragraph styles для body, заголовков 1–6, списков, ячеек/подписей таблиц, подписей рисунков, библиографии и номеров страниц. Не подменяйте профиль прямым форматированием runs. `None` у вторичного свойства означает наследование body; явно заданные параметры блока имеют приоритет. Исключённый из TOC заголовок сохраняет оформление и получает outline level 9.
+
+Для PPTX свойство роли `color_role` выбирает цвет палитры (`text`, `title`, `accent`). Явный `color` имеет приоритет. Для HTML и Tk используйте те же профили и наследование, что и для вывода Office.
 
 PPTX использует типизированные текстовые роли и `SlideBox` с координатами/размерами в долях слайда. Не возвращайте фиксированные координаты и размеры шрифтов в `SlideFactory`. Геометрия, размер слайда, палитра, padding и стили должны проходить валидацию до рендеринга. Переполнение длинным текстом не решается автоматическим разбиением.
 
@@ -195,7 +197,7 @@ PPTX использует типизированные текстовые рол
 
 Для PPTX slide models являются discriminated union. Не возвращайтесь к одной модели со множеством необязательных полей: тип слайда должен требовать ровно свои данные.
 
-Области `metrics`, `steps`, `timeline`, `quote`, `gallery`, `charts` и привязки `template_bindings` должны совпадать в рендере, проверках и HTML. Переполнение оценивается с учётом шрифтов. Общие операции редактора структуры F4 и MCP должны проверять предлагаемое содержимое через загрузчик до атомарной записи и обнаруживать устаревшие правки.
+Области `composition`, `metrics`, `steps`, `timeline`, `quote`, `gallery`, `charts` и привязки `template_bindings` задаёт `slide_regions` для рендера, проверок и HTML. В PPTX каждый пункт списка остаётся одним абзацем, включая переносы строк внутри пункта. Переполнение оценивается с учётом шрифтов. Общие операции редактора структуры F4 и MCP должны проверять предлагаемое содержимое через загрузчик до атомарной записи и обнаруживать устаревшие правки.
 
 Все модели наследуются от `StrictModel` с `extra="forbid"`. Опечатка в JSON должна приводить к понятной ошибке, а не игнорироваться.
 
@@ -209,7 +211,7 @@ PPTX использует типизированные текстовые рол
 - Новый тип слайда требует отдельную модель, union, регистрацию в `presentation/renderers.py`, поддержку в `SlideFactory`, проверках макета и предпросмотре, тест.
 - Форматирование DOCX: `document/formatter.py`; проверяйте значения python-docx и нужный OOXML.
 - Профили оформления находятся в `config/document_style.py` и `config/presentation_style.py`. Файлы подключаются через `project/inputs.py`. Стартовые проекты создаёт `project/starters.py`.
-- Каталог `project/templates/catalog.json` задаёт слои и исключения шаблонов. При добавлении шаблона проверьте содержимое wheel и создание проекта из установленного пакета.
+- В `project/templates/` храните только универсальные примеры для `document`, `presentation` и `research`. Для своих проектов используйте `--from` или `docgen.templates`. Проверяйте шаблоны и профили в wheel и создание проекта из установленного пакета.
 - Для внешних блоков, разделов, слайдов и диаграмм используйте `Component` из `docgen.sdk` и группы `docgen.blocks`, `docgen.sections`, `docgen.slides`, `docgen.charts`. Доступны также `docgen.checks` и `docgen.templates`. Только явно разрешённые дистрибутивы из `DOCGEN_PLUGINS` могут загружать код. `plugins list` читает только метаданные. Проверяйте обнаружение и генерацию в новом процессе.
 - Общая запись файлов: `docgen/io.py`; не дублируйте atomic-save реализацию.
 
@@ -250,10 +252,10 @@ git diff --check
 - Относительные input paths разрешаются от директории корневого JSON.
 - `..` и симлинки не могут вывести input за project root.
 - Неизвестный resource ref или citation ID — ошибка, а не молчаливый пропуск.
-- Конфигурационный output не может выйти за project root; явный `-o` считается осознанным путём пользователя.
+- `LoadedProject.output_path` проверяет расширение до создания каталогов экспорта. Конфигурационный output ограничен корнем проекта, явный `-o` может указывать наружу.
 - Выход сначала сохраняется во временный файл рядом с target, затем заменяется через `os.replace`.
 - Временные диаграммы создаются в `TemporaryDirectory` и удаляются при успехе и исключении.
-- ID ресурсов не используются как пути или имена файлов диаграмм; внутренние имена PNG не являются публичным контрактом.
+- Имена файлов диаграмм не зависят от ID ресурсов. Для пакетного экспорта проверяйте пути выбранного формата через `chart_paths`. Внутренние имена временных PNG не являются публичным контрактом.
 - Ошибка не должна повреждать уже существующий target.
 - Несколько результатов записывайте через `staged_outputs`. Проверьте откат при сбое замены и коллизии путей.
 - Изображения в PPTX вписываются в отведённую область с сохранением пропорций и центрированием.

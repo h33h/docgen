@@ -27,29 +27,14 @@ from docgen.project.markdown import inline_spans, visible_text
 from docgen.resources import ResourceRegistry
 
 from .citations import CitationRegistry
+from .preview_styles import stylesheet, text_css
 from .tables import table_parts
-
-_STYLE = """<style>
-.docgen-doc {margin:auto;max-width:48rem;padding:2rem;color:#242b33;background:white;
-  font:1.04rem/1.55 Georgia,serif;overflow-wrap:anywhere}
-.docgen-doc p {white-space:pre-wrap}
-.docgen-doc :is(h1,h2,h3,h4,h5,h6){line-height:1.2}
-.docgen-doc :is(figure,figcaption,.formula){text-align:center}
-.docgen-doc img {max-width:100%;height:auto}
-.docgen-doc caption {text-align:left;margin-bottom:.3rem}
-.docgen-doc table {width:100%;border-collapse:collapse}
-.docgen-doc :is(th,td) {padding:.25rem .4rem;vertical-align:top}
-.docgen-doc .data :is(th,td) {border:1px solid #9aabba}
-.docgen-doc .data th {background:#f1f5f9}
-.docgen-doc nav a {display:block;color:#1a566c;text-decoration:none}
-.docgen-doc .formula span {float:right}
-.docgen-doc hr {border:none;border-top:1px dashed #9aabba;margin-block:2rem}
-</style>"""
 
 
 class _Preview:
     def __init__(self, config: DocumentConfig, image: Callable[[str], str]):
         self.config = config
+        self.profile = config.style_profile
         self.image = image
         self.plan = plan_document(config)
         self.citations = CitationRegistry.from_document(config)
@@ -132,13 +117,12 @@ class _Preview:
         for index, row in enumerate(block.rows):
             cells = []
             for cell in row:
-                align = cell.alignment.value if cell.alignment else "left"
                 text = self.text(cell.text)
                 if cell.bold:
                     text = f"<strong>{text}</strong>"
                 if cell.italic:
                     text = f"<em>{text}</em>"
-                style = [f"text-align:{align}"]
+                style = [text_css(cell)]
                 if cell.signature_line:
                     style.append("border-bottom:1px solid")
                 if cell.vertical_alignment:
@@ -159,7 +143,7 @@ class _Preview:
         for part in table_parts(node, resource, self.plan):
             if part.continued:
                 result.append("<hr>")
-            result.append(f'<table class="data"><caption>{self.text(part.caption)}</caption>')
+            result.append(f'<table class="resource"><caption>{self.text(part.caption)}</caption>')
             attributes = {}
             for merge in part.merges:
                 for r in range(merge.row, merge.row + merge.row_span):
@@ -193,25 +177,27 @@ class _Preview:
                 else:
                     fragments.append(self.inline(value, node.markup))
             text = "".join(fragments)
-            if node.bold:
-                text = f"<strong>{text}</strong>"
-            if node.italic:
-                text = f"<em>{text}</em>"
-            align = f' style="text-align:{node.alignment.value}"' if node.alignment else ""
-            return f"<p{align}>{text}</p>"
+            css = text_css(node)
+            style = f' style="{css}"' if css else ""
+            return f"<p{style}>{text}</p>"
         if isinstance(node, HeadingBlock):
             return self.heading(node, node.text, node.level, node.include_in_toc)
         if isinstance(node, (BulletListBlock, NumberedListBlock)):
             items = "".join(f"<li>{self.inline(item, node.markup)}</li>" for item in node.items)
-            indent = f' style="margin-left:{node.level * 1.5:g}em"' if node.level else ""
+            indent = (
+                f' style="margin-left:{node.level * self.profile.lists.level_indent_cm:g}cm"'
+                if node.level
+                else ""
+            )
             if isinstance(node, NumberedListBlock):
                 return f'<ol start="{node.start}"{indent}>{items}</ol>'
             return f"<ul{indent}>{items}</ul>"
         if isinstance(node, FigureBlock):
             resource = self.resources.figure(node.ref)
             caption = self.text(self.plan.caption(node, resource.caption))
+            width = node.width_inches or resource.width_inches or self.profile.figures.width_inches
             return (
-                f'<figure><img src="{escape(self.image(node.ref))}" alt="{caption}">'
+                f'<figure><img src="{escape(self.image(node.ref))}" alt="{caption}" style="width:{width:g}in">'
                 f"<figcaption>{caption}</figcaption></figure>{chart_details(resource)}"
             )
         if isinstance(node, TableBlock):
@@ -230,7 +216,11 @@ class _Preview:
         return f"<p>{escape(preview_text('block', node) or '')}</p>"
 
     def render(self) -> str:
-        parts: list[str | TocSection] = [_STYLE, CHART_STYLE, '<article class="docgen-doc">']
+        parts: list[str | TocSection] = [
+            stylesheet(self.profile),
+            CHART_STYLE,
+            '<article class="docgen-doc">',
+        ]
         for index, section in enumerate(self.config.sections):
             if index and (section.page_break_before or section.page is not None):
                 parts.append("<hr>")
@@ -247,7 +237,7 @@ class _Preview:
                 for number, item in self.citations.used_entries():
                     prefix = section.prefix.format(number=number)
                     entry = self.config.bibliography_style.format_entry(item)
-                    parts.append(f"<p>{escape(prefix + entry)}</p>")
+                    parts.append(f'<p class="bibliography">{escape(prefix + entry)}</p>')
             elif isinstance(section, ContentSection):
                 parts.extend(self.block(node) for node in section.content or [])
             else:

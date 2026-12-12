@@ -79,14 +79,15 @@ def _overflow(region: Region, profile: PresentationStyleProfile, resources: Reso
     height = region.box.height * profile.slide_height_inches * 72
     padding = 2 * profile.text_margin_inches * 72
 
-    def extent(text: str, role: str, available: float) -> float:
+    def extent(content: str | tuple[str, ...], role: str, available: float) -> float:
         style = getattr(profile.styles, role)
         font = _font(style.font_name or profile.font_name, style.bold, style.italic)
         scale = style.font_size_pt / 100
-        lines = _line_count(text, font, (available - padding) / scale)
+        paragraphs = content.split("\n") if isinstance(content, str) else content
+        lines = sum(_line_count(text, font, (available - padding) / scale) for text in paragraphs)
         return (
             lines * sum(font.getmetrics()) * scale * style.line_spacing
-            + text.count("\n") * style.space_after_pt
+            + (len(paragraphs) - 1) * style.space_after_pt
             + padding
         )
 
@@ -96,7 +97,7 @@ def _overflow(region: Region, profile: PresentationStyleProfile, resources: Reso
         return f"possible overflow: estimated height {needed:.1f} pt, available {available:.1f} pt"
 
     if region.role != "table":
-        needed = extent(region.value, region.role, width)
+        needed = extent(region.content, region.role, width)
         return diagnostic(needed, height) if needed > height else None
 
     table = resources.table(region.value)

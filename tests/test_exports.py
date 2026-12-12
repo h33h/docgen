@@ -16,7 +16,7 @@ def test_standalone_html_and_report_escape_markup(tmp_path):
     assert main(["preview", str(tmp_path)]) == 0
     output = tmp_path / "output"
     assert not list(output.glob("*.docx"))
-    for stem in ("report", "defense"):
+    for stem in ("report", "slides"):
         markup = (output / (stem + ".html")).read_text()
         assert "data:image/png;base64," in markup
         assert "&lt;script&gt;" in markup and "<script>" not in markup
@@ -48,16 +48,15 @@ def test_charts_commands_and_derived_schema(tmp_path, capsys):
 
 
 @pytest.mark.skipif(not (os.getenv("DOCGEN_SOFFICE") or shutil.which("soffice")), reason="needs LibreOffice")
-def test_pdf_build_has_both_formats_and_calculated_toc(tmp_path):
+def test_pdf_build_has_both_formats_and_calculated_toc(report_with_toc):
     from pypdf import PdfReader
 
-    assert main(["init", str(tmp_path), "--template", "vsu/diploma-work@1"]) == 0
+    tmp_path = report_with_toc
     assert main(["build", str(tmp_path), "--pdf", "--report", "--engine", "libreoffice"]) == 0
-    pages = PdfReader(tmp_path / "output/diploma.pdf").pages
-    assert "Реферат" in pages[2].extract_text()
-    toc = pages[3].extract_text()
-    assert "Введение" in toc and "Update this field" not in toc and "5" in toc
-    assert len(PdfReader(tmp_path / "output/defense.pdf").pages) == 5
+    pages = PdfReader(tmp_path / "output/report.pdf").pages
+    toc = pages[0].extract_text()
+    assert "Введение" in toc and "Update this field" not in toc and "2" in toc
+    assert len(PdfReader(tmp_path / "output/slides.pdf").pages) == 5
 
 
 def test_layout_check_uses_real_office_without_touching_outputs(tmp_path, monkeypatch, capsys):

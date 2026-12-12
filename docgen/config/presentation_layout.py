@@ -1,4 +1,4 @@
-"""Profile-relative regions used by the HTML preview and layout checks."""
+"""Profile-relative regions shared by slide rendering, previews and layout checks."""
 
 from dataclasses import dataclass, replace
 
@@ -13,10 +13,19 @@ class Region:
     name: str
     box: SlideBox
     role: str
-    value: str
+    content: str | tuple[str, ...]
     anchor: str = "top"
     native: bool = False
     placeholder: int | None = None
+
+    @property
+    def value(self) -> str:
+        """Flatten list paragraphs for previews and text measurements."""
+        return self.content if isinstance(self.content, str) else "\n".join(self.content)
+
+
+def bullet_paragraphs(profile, items) -> tuple[str, ...]:
+    return tuple(f"{profile.bullet} {item}" for item in items)
 
 
 def validate_regions(config, slide, index):
@@ -104,9 +113,6 @@ def _profile_regions(config, slide, resources):
         yield Region("custom", layout.content, "body", custom)
         return
 
-    def bullets(items):
-        return "\n".join(f"{style.bullet} {item}" for item in items)
-
     if isinstance(slide, models.TitleSlide):
         yield Region("title", layout.cover_title, "cover_title", slide.title or config.title)
         subtitle = slide.subtitle if slide.subtitle is not None else config.subtitle
@@ -150,7 +156,7 @@ def _profile_regions(config, slide, resources):
             if isinstance(component, models.TextComponent):
                 yield Region(key, box, component.role, component.text)
             elif isinstance(component, models.BulletsComponent):
-                yield Region(key, box, "bullets", bullets(component.items))
+                yield Region(key, box, "bullets", bullet_paragraphs(style, component.items))
             elif isinstance(component, (models.Quote, models.Metric, models.Step)):
                 yield from panel_regions(component, box, style, key + ".")
             else:
@@ -167,7 +173,7 @@ def _profile_regions(config, slide, resources):
                     x=box.x, y=layout.content.y, width=box.width, height=layout.column_title_height
                 )
                 yield Region(f"{name}_title", header, "column_title", heading)
-            yield Region(name, box, "bullets", bullets(getattr(slide, name)))
+            yield Region(name, box, "bullets", bullet_paragraphs(style, getattr(slide, name)))
     else:
         subtitle = getattr(slide, "subtitle", None)
         content = layout.content_with_subtitle if subtitle else layout.content
@@ -176,4 +182,4 @@ def _profile_regions(config, slide, resources):
         if isinstance(slide, models.TextSlide):
             yield Region("text", content, "body", slide.text)
         else:
-            yield Region("items", content, "bullets", bullets(slide.items))
+            yield Region("items", content, "bullets", bullet_paragraphs(style, slide.items))

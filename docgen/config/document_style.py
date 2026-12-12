@@ -1,17 +1,22 @@
 """Reusable DOCX appearance, independent of document composition."""
 
+import json
 from typing import Literal
 
 from pydantic import Field, FiniteFloat, PositiveInt, model_validator
 
 from .common import Alignment, StrictModel
 from .style_common import (
+    PROFILE_DIR,
     FontName,
     HexColor,
     NonNegativeNumber,
     PositiveNumber,
     RoleDefaultsModel,
 )
+
+_DEFAULT = json.loads((PROFILE_DIR / "document.json").read_text(encoding="utf-8"))
+_STYLES = _DEFAULT["styles"]
 
 
 class DocumentTextStyle(StrictModel):
@@ -33,134 +38,38 @@ class DocumentTextStyle(StrictModel):
     page_break_before: bool | None = None
 
 
-def _body_style() -> DocumentTextStyle:
-    return DocumentTextStyle(
-        font_name="Arial",
-        font_size_pt=11,
-        color="#000000",
-        bold=False,
-        italic=False,
-        alignment=Alignment.LEFT,
-        line_spacing=1.15,
-        first_line_indent_cm=0,
-        space_before_pt=0,
-        space_after_pt=0,
-        keep_with_next=False,
-        keep_together=False,
-        widow_control=True,
-        page_break_before=False,
-    )
-
-
-def _heading_style(size: float) -> DocumentTextStyle:
-    return DocumentTextStyle(
-        font_size_pt=size,
-        bold=True,
-        first_line_indent_cm=0,
-        space_before_pt=12,
-        space_after_pt=6,
-        keep_with_next=True,
-        suppress_hyphenation=True,
-    )
-
-
 class DocumentTextStyles(RoleDefaultsModel):
-    body: DocumentTextStyle = Field(default_factory=_body_style)
-    heading_1: DocumentTextStyle = Field(default_factory=lambda: _heading_style(18))
-    heading_2: DocumentTextStyle = Field(default_factory=lambda: _heading_style(16))
-    heading_3: DocumentTextStyle = Field(default_factory=lambda: _heading_style(14))
-    heading_4: DocumentTextStyle = Field(default_factory=lambda: _heading_style(12))
-    heading_5: DocumentTextStyle = Field(default_factory=lambda: _heading_style(11))
-    heading_6: DocumentTextStyle = Field(default_factory=lambda: _heading_style(11))
-    list: DocumentTextStyle = Field(default_factory=lambda: DocumentTextStyle(alignment=Alignment.LEFT))
-    table_cell: DocumentTextStyle = Field(
-        default_factory=lambda: DocumentTextStyle(
-            alignment=Alignment.LEFT,
-            first_line_indent_cm=0,
-            line_spacing=1,
-            space_before_pt=0,
-            space_after_pt=0,
-        )
-    )
-    table_header: DocumentTextStyle = Field(
-        default_factory=lambda: DocumentTextStyle(
-            bold=True,
-            alignment=Alignment.LEFT,
-            first_line_indent_cm=0,
-            line_spacing=1,
-            space_before_pt=0,
-            space_after_pt=0,
-        )
-    )
-    table_caption: DocumentTextStyle = Field(
-        default_factory=lambda: DocumentTextStyle(
-            alignment=Alignment.CENTER,
-            first_line_indent_cm=0,
-            keep_with_next=True,
-        )
-    )
-    figure_caption: DocumentTextStyle = Field(
-        default_factory=lambda: DocumentTextStyle(
-            alignment=Alignment.CENTER,
-            first_line_indent_cm=0,
-        )
-    )
-    form: DocumentTextStyle = Field(
-        default_factory=lambda: DocumentTextStyle(
-            alignment=Alignment.LEFT,
-            first_line_indent_cm=0,
-            line_spacing=1,
-            space_before_pt=0,
-            space_after_pt=0,
-        )
-    )
-    formula: DocumentTextStyle = Field(
-        default_factory=lambda: DocumentTextStyle(
-            alignment=Alignment.LEFT,
-            first_line_indent_cm=0,
-            space_before_pt=12,
-            space_after_pt=12,
-        )
-    )
-    toc_entry: DocumentTextStyle = Field(
-        default_factory=lambda: DocumentTextStyle(
-            alignment=Alignment.LEFT,
-            first_line_indent_cm=0,
-            keep_together=True,
-        )
-    )
-    appendix_label: DocumentTextStyle = Field(
-        default_factory=lambda: DocumentTextStyle(
-            alignment=Alignment.RIGHT,
-            first_line_indent_cm=0,
-            keep_with_next=True,
-        )
-    )
-    bibliography: DocumentTextStyle = Field(default_factory=DocumentTextStyle)
-    footnote: DocumentTextStyle = Field(
-        default_factory=lambda: DocumentTextStyle(
-            alignment=Alignment.LEFT,
-            first_line_indent_cm=0,
-            line_spacing=1,
-            space_before_pt=0,
-            space_after_pt=0,
-        )
-    )
-    page_number: DocumentTextStyle = Field(
-        default_factory=lambda: DocumentTextStyle(
-            alignment=Alignment.CENTER,
-            first_line_indent_cm=0,
-            space_before_pt=0,
-            space_after_pt=0,
-        )
-    )
+    body: DocumentTextStyle = DocumentTextStyle(**_STYLES["body"])
+    heading_1: DocumentTextStyle = DocumentTextStyle(**_STYLES["heading_1"])
+    heading_2: DocumentTextStyle = DocumentTextStyle(**_STYLES["heading_2"])
+    heading_3: DocumentTextStyle = DocumentTextStyle(**_STYLES["heading_3"])
+    heading_4: DocumentTextStyle = DocumentTextStyle(**_STYLES["heading_4"])
+    heading_5: DocumentTextStyle = DocumentTextStyle(**_STYLES["heading_5"])
+    heading_6: DocumentTextStyle = DocumentTextStyle(**_STYLES["heading_6"])
+    list: DocumentTextStyle = DocumentTextStyle(**_STYLES["list"])
+    table_cell: DocumentTextStyle = DocumentTextStyle(**_STYLES["table_cell"])
+    table_header: DocumentTextStyle = DocumentTextStyle(**_STYLES["table_header"])
+    table_caption: DocumentTextStyle = DocumentTextStyle(**_STYLES["table_caption"])
+    figure_caption: DocumentTextStyle = DocumentTextStyle(**_STYLES["figure_caption"])
+    form: DocumentTextStyle = DocumentTextStyle(**_STYLES["form"])
+    formula: DocumentTextStyle = DocumentTextStyle(**_STYLES["formula"])
+    toc_entry: DocumentTextStyle = DocumentTextStyle(**_STYLES["toc_entry"])
+    appendix_label: DocumentTextStyle = DocumentTextStyle(**_STYLES["appendix_label"])
+    bibliography: DocumentTextStyle = DocumentTextStyle(**_STYLES["bibliography"])
+    footnote: DocumentTextStyle = DocumentTextStyle(**_STYLES["footnote"])
+    page_number: DocumentTextStyle = DocumentTextStyle(**_STYLES["page_number"])
+
+    def resolved(self, role: str) -> DocumentTextStyle:
+        """Resolve Word's Normal style inheritance for non-Word previews."""
+        style = getattr(self, role)
+        return self.body.model_copy(update=style.model_dump(exclude_none=True))
 
 
 class PageMargins(StrictModel):
-    left_cm: PositiveNumber = 2
-    right_cm: PositiveNumber = 2
-    top_cm: PositiveNumber = 2
-    bottom_cm: PositiveNumber = 2
+    left_cm: PositiveNumber = _DEFAULT["page"]["margins"]["left_cm"]
+    right_cm: PositiveNumber = _DEFAULT["page"]["margins"]["right_cm"]
+    top_cm: PositiveNumber = _DEFAULT["page"]["margins"]["top_cm"]
+    bottom_cm: PositiveNumber = _DEFAULT["page"]["margins"]["bottom_cm"]
 
 
 PageSize = Literal["A3", "A4", "LETTER"]
@@ -168,11 +77,11 @@ _PAGE_SIZE_CM = {"A3": (29.7, 42), "A4": (21, 29.7), "LETTER": (21.59, 27.94)}
 
 
 class DocumentPageStyle(StrictModel):
-    size: PageSize = "A4"
-    orientation: Literal["portrait", "landscape"] = "portrait"
+    size: PageSize = _DEFAULT["page"]["size"]
+    orientation: Literal["portrait", "landscape"] = _DEFAULT["page"]["orientation"]
     margins: PageMargins = Field(default_factory=PageMargins)
-    header_distance_cm: NonNegativeNumber = 0.5
-    footer_distance_cm: NonNegativeNumber = 0.5
+    header_distance_cm: NonNegativeNumber = _DEFAULT["page"]["header_distance_cm"]
+    footer_distance_cm: NonNegativeNumber = _DEFAULT["page"]["footer_distance_cm"]
 
     @property
     def dimensions_cm(self) -> tuple[float, float]:
@@ -190,17 +99,17 @@ class DocumentPageStyle(StrictModel):
 
 
 class DocumentPageNumbers(StrictModel):
-    position: Literal["off", "header", "footer"] = "off"
-    show_on_first_page: bool = True
-    start: PositiveInt = 1
+    position: Literal["off", "header", "footer"] = _DEFAULT["page_number"]["position"]
+    show_on_first_page: bool = _DEFAULT["page_number"]["show_on_first_page"]
+    start: PositiveInt = _DEFAULT["page_number"]["start"]
 
 
 class DocumentListStyle(StrictModel):
-    indent_cm: NonNegativeNumber = 1.27
-    level_indent_cm: PositiveNumber = 1.27
-    hanging_cm: NonNegativeNumber = 0.635
-    bullet: str = Field(default="•", min_length=1, max_length=1)
-    number_suffix: str = "."
+    indent_cm: NonNegativeNumber = _DEFAULT["lists"]["indent_cm"]
+    level_indent_cm: PositiveNumber = _DEFAULT["lists"]["level_indent_cm"]
+    hanging_cm: NonNegativeNumber = _DEFAULT["lists"]["hanging_cm"]
+    bullet: str = Field(default=_DEFAULT["lists"]["bullet"], min_length=1, max_length=1)
+    number_suffix: str = _DEFAULT["lists"]["number_suffix"]
 
     @model_validator(mode="after")
     def hanging_stays_inside_margin(self):
@@ -210,19 +119,19 @@ class DocumentListStyle(StrictModel):
 
 
 class DocumentTableStyle(StrictModel):
-    borders: Literal["grid", "none"] = "grid"
+    borders: Literal["grid", "none"] = _DEFAULT["tables"]["borders"]
     header_fill_color: HexColor | None = None
 
 
 class DocumentFigureStyle(StrictModel):
-    width_inches: PositiveNumber = 6
-    alignment: Alignment = Alignment.CENTER
+    width_inches: PositiveNumber = _DEFAULT["figures"]["width_inches"]
+    alignment: Alignment = Alignment(_DEFAULT["figures"]["alignment"])
 
 
 class DocumentInlineStyle(StrictModel):
-    code_font_name: FontName = "Consolas"
-    link_color: HexColor = "#195789"
-    link_underline: bool = True
+    code_font_name: FontName = _DEFAULT["inline"]["code_font_name"]
+    link_color: HexColor = _DEFAULT["inline"]["link_color"]
+    link_underline: bool = _DEFAULT["inline"]["link_underline"]
 
 
 class DocumentStyleProfile(StrictModel):

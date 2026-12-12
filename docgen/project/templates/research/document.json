@@ -14,12 +14,10 @@
   },
   "metrics": "resources/metrics.json",
   "resources": "resources/objects.json",
-  "chart_style": {
-    "palette": [
-      "#28566A",
-      "#27A586"
-    ],
-    "dpi": 180
-  },
-  "output": "output/report.docx"
+  "chart_style": "styles/charts.json",
+  "output": "output/report.docx",
+  "units": {
+    "times.before": "мс",
+    "times.after": "мс"
+  }
 }

@@ -12,6 +12,7 @@ from pptx.parts.image import Image
 from pptx.util import Inches, Pt
 
 from docgen.config.common import Alignment
+from docgen.config.presentation_layout import Region, bullet_paragraphs
 from docgen.config.presentation_style import PresentationStyleProfile, SlideBox
 from docgen.config.resources import TableResource
 
@@ -96,18 +97,25 @@ class SlideFactory:
                         return shape
         return slide.shapes.add_textbox(*self._box(box))
 
-    def _textbox(self, slide, text: str, box: SlideBox, role: str, *, slot=False):
-        shape = slide.shapes.add_textbox(*self._box(box)) if slot else self._frame(slide, box, role)
-        self._format_frame(shape.text_frame)
-        shape.text_frame.text = text
-        for paragraph in shape.text_frame.paragraphs:
+    def _write_text(self, frame, content: str | tuple[str, ...], role: str):
+        self._format_frame(frame)
+        if isinstance(content, str):
+            frame.text = content
+        else:
+            # PowerPoint uses soft breaks inside a paragraph and newlines between paragraphs.
+            frame.text = "\n".join(item.replace("\n", "\v") for item in content)
+        for paragraph in frame.paragraphs:
             self._format_paragraph(paragraph, role)
+
+    def _textbox(self, slide, text: str, box: SlideBox, role: str):
+        shape = self._frame(slide, box, role)
+        self._write_text(shape.text_frame, text, role)
         return shape
 
     def _title(self, slide, title: str):
         return self._textbox(slide, title, self.profile.layout.title, "title")
 
-    def label(self, slide, region):
+    def label(self, slide, region: Region):
         if region.role == "rule":
             shape = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, *self._box(region.box))
             shape.fill.solid()
@@ -123,21 +131,14 @@ class SlideFactory:
             geometry = self._box(region.box)
             if (shape.left, shape.top, shape.width, shape.height) != geometry:
                 shape.left, shape.top, shape.width, shape.height = geometry
-            self._format_frame(shape.text_frame)
-            shape.text_frame.text = region.value
-            for paragraph in shape.text_frame.paragraphs:
-                self._format_paragraph(paragraph, region.role)
         else:
-            shape = self._textbox(slide, region.value, region.box, region.role, slot=True)
+            shape = slide.shapes.add_textbox(*self._box(region.box))
+        self._write_text(shape.text_frame, region.content, region.role)
         shape.text_frame.vertical_anchor = _ANCHORS[region.anchor]
 
     def _items(self, slide, items: Iterable[str], box: SlideBox, *, slot=False):
         shape = slide.shapes.add_textbox(*self._box(box)) if slot else self._frame(slide, box, "body")
-        self._format_frame(shape.text_frame)
-        for index, item in enumerate(items):
-            paragraph = shape.text_frame.paragraphs[0] if index == 0 else shape.text_frame.add_paragraph()
-            paragraph.text = f"{self.profile.bullet} {item}"
-            self._format_paragraph(paragraph, "bullets")
+        self._write_text(shape.text_frame, bullet_paragraphs(self.profile, items), "bullets")
         return shape
 
     def add_title_slide(self, title, subtitle=None, author=None, lines=()):

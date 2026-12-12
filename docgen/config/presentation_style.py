@@ -1,17 +1,24 @@
 """Reusable PPTX typography, palette and relative slide geometry."""
 
+import json
 from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
 from .common import Alignment, StrictModel
 from .style_common import (
+    PROFILE_DIR,
     FontName,
     HexColor,
     NonNegativeNumber,
     PositiveNumber,
     RoleDefaultsModel,
 )
+
+_DEFAULT = json.loads((PROFILE_DIR / "presentation.json").read_text(encoding="utf-8"))
+_STYLES = _DEFAULT["styles"]
+_LAYOUT = _DEFAULT["layout"]
+_PRESETS = _LAYOUT["presets"]
 
 Fraction = Annotated[NonNegativeNumber, Field(le=1)]
 PositiveFraction = Annotated[PositiveNumber, Field(le=1)]
@@ -41,111 +48,57 @@ class SlideBox(StrictModel):
 
 class PresentationTextStyle(StrictModel):
     font_name: FontName | None = None
-    font_size_pt: Annotated[PositiveNumber, Field(ge=1, le=4000)] = 22
+    font_size_pt: Annotated[PositiveNumber, Field(ge=1, le=4000)] = _STYLES["body"]["font_size_pt"]
     color: HexColor | None = None
-    bold: bool = False
-    italic: bool = False
-    alignment: Alignment = Alignment.LEFT
-    line_spacing: Annotated[PositiveNumber, Field(le=132)] = 1
-    space_after_pt: Annotated[NonNegativeNumber, Field(le=1584)] = 0
+    color_role: Literal["text", "title", "accent"] = _STYLES["body"]["color_role"]
+    bold: bool = _STYLES["body"]["bold"]
+    italic: bool = _STYLES["body"]["italic"]
+    alignment: Alignment = Alignment(_STYLES["body"]["alignment"])
+    line_spacing: Annotated[PositiveNumber, Field(le=132)] = _STYLES["body"]["line_spacing"]
+    space_after_pt: Annotated[NonNegativeNumber, Field(le=1584)] = _STYLES["body"]["space_after_pt"]
 
 
 class PresentationTextStyles(RoleDefaultsModel):
-    title: PresentationTextStyle = Field(
-        default_factory=lambda: PresentationTextStyle(
-            font_size_pt=30,
-            bold=True,
-            alignment=Alignment.CENTER,
-        )
-    )
-    body: PresentationTextStyle = Field(default_factory=PresentationTextStyle)
-    subtitle: PresentationTextStyle = Field(
-        default_factory=lambda: PresentationTextStyle(font_size_pt=18, alignment=Alignment.CENTER)
-    )
-    bullets: PresentationTextStyle = Field(default_factory=lambda: PresentationTextStyle(space_after_pt=10))
-    column_title: PresentationTextStyle = Field(
-        default_factory=lambda: PresentationTextStyle(font_size_pt=20, bold=True, alignment=Alignment.CENTER)
-    )
-    table_header: PresentationTextStyle = Field(
-        default_factory=lambda: PresentationTextStyle(font_size_pt=16, bold=True)
-    )
-    table_cell: PresentationTextStyle = Field(default_factory=lambda: PresentationTextStyle(font_size_pt=16))
-    caption: PresentationTextStyle = Field(
-        default_factory=lambda: PresentationTextStyle(font_size_pt=15, alignment=Alignment.CENTER)
-    )
-    cover_title: PresentationTextStyle = Field(
-        default_factory=lambda: PresentationTextStyle(font_size_pt=38, bold=True, alignment=Alignment.CENTER)
-    )
-    cover_details: PresentationTextStyle = Field(
-        default_factory=lambda: PresentationTextStyle(font_size_pt=21, alignment=Alignment.CENTER)
-    )
-    closing_title: PresentationTextStyle = Field(
-        default_factory=lambda: PresentationTextStyle(font_size_pt=40, bold=True, alignment=Alignment.CENTER)
-    )
-    closing_subtitle: PresentationTextStyle = Field(
-        default_factory=lambda: PresentationTextStyle(alignment=Alignment.CENTER)
-    )
-    metric_value: PresentationTextStyle = Field(
-        default_factory=lambda: PresentationTextStyle(
-            font_size_pt=38,
-            bold=True,
-            alignment=Alignment.CENTER,
-        )
-    )
-    metric_label: PresentationTextStyle = Field(
-        default_factory=lambda: PresentationTextStyle(
-            font_size_pt=18,
-            bold=True,
-            alignment=Alignment.CENTER,
-        )
-    )
-    metric_detail: PresentationTextStyle = Field(
-        default_factory=lambda: PresentationTextStyle(
-            font_size_pt=15,
-            alignment=Alignment.CENTER,
-        )
-    )
-    step_label: PresentationTextStyle = Field(
-        default_factory=lambda: PresentationTextStyle(font_size_pt=24, bold=True)
-    )
-    step_title: PresentationTextStyle = Field(
-        default_factory=lambda: PresentationTextStyle(font_size_pt=19, bold=True)
-    )
-    step_detail: PresentationTextStyle = Field(default_factory=lambda: PresentationTextStyle(font_size_pt=16))
-    quote: PresentationTextStyle = Field(
-        default_factory=lambda: PresentationTextStyle(
-            font_size_pt=29,
-            italic=True,
-            alignment=Alignment.CENTER,
-        )
-    )
-    attribution: PresentationTextStyle = Field(
-        default_factory=lambda: PresentationTextStyle(
-            font_size_pt=17,
-            bold=True,
-            alignment=Alignment.CENTER,
-        )
-    )
+    title: PresentationTextStyle = PresentationTextStyle(**_STYLES["title"])
+    body: PresentationTextStyle = PresentationTextStyle(**_STYLES["body"])
+    subtitle: PresentationTextStyle = PresentationTextStyle(**_STYLES["subtitle"])
+    bullets: PresentationTextStyle = PresentationTextStyle(**_STYLES["bullets"])
+    column_title: PresentationTextStyle = PresentationTextStyle(**_STYLES["column_title"])
+    table_header: PresentationTextStyle = PresentationTextStyle(**_STYLES["table_header"])
+    table_cell: PresentationTextStyle = PresentationTextStyle(**_STYLES["table_cell"])
+    caption: PresentationTextStyle = PresentationTextStyle(**_STYLES["caption"])
+    cover_title: PresentationTextStyle = PresentationTextStyle(**_STYLES["cover_title"])
+    cover_details: PresentationTextStyle = PresentationTextStyle(**_STYLES["cover_details"])
+    closing_title: PresentationTextStyle = PresentationTextStyle(**_STYLES["closing_title"])
+    closing_subtitle: PresentationTextStyle = PresentationTextStyle(**_STYLES["closing_subtitle"])
+    metric_value: PresentationTextStyle = PresentationTextStyle(**_STYLES["metric_value"])
+    metric_label: PresentationTextStyle = PresentationTextStyle(**_STYLES["metric_label"])
+    metric_detail: PresentationTextStyle = PresentationTextStyle(**_STYLES["metric_detail"])
+    step_label: PresentationTextStyle = PresentationTextStyle(**_STYLES["step_label"])
+    step_title: PresentationTextStyle = PresentationTextStyle(**_STYLES["step_title"])
+    step_detail: PresentationTextStyle = PresentationTextStyle(**_STYLES["step_detail"])
+    quote: PresentationTextStyle = PresentationTextStyle(**_STYLES["quote"])
+    attribution: PresentationTextStyle = PresentationTextStyle(**_STYLES["attribution"])
 
 
 class PresetLayout(RoleDefaultsModel):
     """Gaps in slide fractions, local boxes in fractions of a grid cell."""
 
-    gap_x: Fraction = 0.035
-    gap_y: Fraction = 0.035
-    metrics_columns: int = Field(default=3, ge=1, strict=True)
-    steps_columns: int = Field(default=4, ge=1, strict=True)
-    media_columns: int = Field(default=2, ge=1, strict=True)
-    caption_height: PositiveFraction = 0.07
-    metric_value: SlideBox = Field(default_factory=lambda: SlideBox(x=0, y=0, width=1, height=0.46))
-    metric_label: SlideBox = Field(default_factory=lambda: SlideBox(x=0, y=0.47, width=1, height=0.18))
-    metric_detail: SlideBox = Field(default_factory=lambda: SlideBox(x=0, y=0.65, width=1, height=0.35))
-    step_label: SlideBox = Field(default_factory=lambda: SlideBox(x=0, y=0, width=1, height=0.32))
-    step_rule: SlideBox = Field(default_factory=lambda: SlideBox(x=0, y=0.35, width=1, height=0.012))
-    step_title: SlideBox = Field(default_factory=lambda: SlideBox(x=0, y=0.39, width=1, height=0.19))
-    step_detail: SlideBox = Field(default_factory=lambda: SlideBox(x=0, y=0.58, width=1, height=0.42))
-    quote: SlideBox = Field(default_factory=lambda: SlideBox(x=0.055, y=0.05, width=0.89, height=0.55))
-    attribution: SlideBox = Field(default_factory=lambda: SlideBox(x=0.055, y=0.66, width=0.89, height=0.28))
+    gap_x: Fraction = _PRESETS["gap_x"]
+    gap_y: Fraction = _PRESETS["gap_y"]
+    metrics_columns: int = Field(default=_PRESETS["metrics_columns"], ge=1, strict=True)
+    steps_columns: int = Field(default=_PRESETS["steps_columns"], ge=1, strict=True)
+    media_columns: int = Field(default=_PRESETS["media_columns"], ge=1, strict=True)
+    caption_height: PositiveFraction = _PRESETS["caption_height"]
+    metric_value: SlideBox = SlideBox(**_PRESETS["metric_value"])
+    metric_label: SlideBox = SlideBox(**_PRESETS["metric_label"])
+    metric_detail: SlideBox = SlideBox(**_PRESETS["metric_detail"])
+    step_label: SlideBox = SlideBox(**_PRESETS["step_label"])
+    step_rule: SlideBox = SlideBox(**_PRESETS["step_rule"])
+    step_title: SlideBox = SlideBox(**_PRESETS["step_title"])
+    step_detail: SlideBox = SlideBox(**_PRESETS["step_detail"])
+    quote: SlideBox = SlideBox(**_PRESETS["quote"])
+    attribution: SlideBox = SlideBox(**_PRESETS["attribution"])
 
     def cells(self, box: SlideBox, count: int, columns: int):
         columns = min(columns, count)
@@ -165,26 +118,18 @@ class PresetLayout(RoleDefaultsModel):
 
 class PresentationLayout(RoleDefaultsModel):
     presets: PresetLayout = Field(default_factory=PresetLayout)
-    title: SlideBox = Field(default_factory=lambda: SlideBox(x=0.06, y=0.047, width=0.88, height=0.107))
-    subtitle: SlideBox = Field(default_factory=lambda: SlideBox(x=0.075, y=0.18, width=0.85, height=0.067))
-    content: SlideBox = Field(default_factory=lambda: SlideBox(x=0.075, y=0.20, width=0.85, height=0.64))
-    content_with_subtitle: SlideBox = Field(
-        default_factory=lambda: SlideBox(x=0.075, y=0.28, width=0.85, height=0.56)
-    )
-    caption: SlideBox = Field(default_factory=lambda: SlideBox(x=0.075, y=0.86, width=0.85, height=0.06))
-    cover_title: SlideBox = Field(default_factory=lambda: SlideBox(x=0.075, y=0.20, width=0.85, height=0.20))
-    cover_details: SlideBox = Field(
-        default_factory=lambda: SlideBox(x=0.1125, y=0.453, width=0.775, height=0.267)
-    )
-    closing_title: SlideBox = Field(
-        default_factory=lambda: SlideBox(x=0.075, y=0.32, width=0.85, height=0.16)
-    )
-    closing_subtitle: SlideBox = Field(
-        default_factory=lambda: SlideBox(x=0.075, y=0.533, width=0.85, height=0.107)
-    )
-    column_gap: Fraction = 0.04
-    column_title_height: PositiveFraction = 0.067
-    column_title_gap: Fraction = 0.02
+    title: SlideBox = SlideBox(**_LAYOUT["title"])
+    subtitle: SlideBox = SlideBox(**_LAYOUT["subtitle"])
+    content: SlideBox = SlideBox(**_LAYOUT["content"])
+    content_with_subtitle: SlideBox = SlideBox(**_LAYOUT["content_with_subtitle"])
+    caption: SlideBox = SlideBox(**_LAYOUT["caption"])
+    cover_title: SlideBox = SlideBox(**_LAYOUT["cover_title"])
+    cover_details: SlideBox = SlideBox(**_LAYOUT["cover_details"])
+    closing_title: SlideBox = SlideBox(**_LAYOUT["closing_title"])
+    closing_subtitle: SlideBox = SlideBox(**_LAYOUT["closing_subtitle"])
+    column_gap: Fraction = _LAYOUT["column_gap"]
+    column_title_height: PositiveFraction = _LAYOUT["column_title_height"]
+    column_title_gap: Fraction = _LAYOUT["column_title_gap"]
     compositions: dict[str, Annotated[dict[str, SlideBox], Field(min_length=1)]] = Field(default_factory=dict)
 
     def slots(self, name: str) -> dict[str, SlideBox]:
@@ -220,29 +165,23 @@ class PresentationLayout(RoleDefaultsModel):
 
 class PresentationStyleProfile(StrictModel):
     kind: Literal["presentation_style"]
-    slide_width_inches: Annotated[PositiveNumber, Field(ge=1, le=56)] = 13.333
-    slide_height_inches: Annotated[PositiveNumber, Field(ge=1, le=56)] = 7.5
-    font_name: FontName = "Arial"
-    background_color: HexColor = "#FFFFFF"
-    text_color: HexColor = "#374151"
-    title_color: HexColor = "#1F2937"
-    accent_color: HexColor = "#096E70"
-    table_header_fill_color: HexColor = "#E5E7EB"
-    table_cell_fill_color: HexColor = "#FFFFFF"
-    text_margin_inches: NonNegativeNumber = 0.05
-    bullet: str = Field(default="•", min_length=1, max_length=1)
+    slide_width_inches: Annotated[PositiveNumber, Field(ge=1, le=56)] = _DEFAULT["slide_width_inches"]
+    slide_height_inches: Annotated[PositiveNumber, Field(ge=1, le=56)] = _DEFAULT["slide_height_inches"]
+    font_name: FontName = _DEFAULT["font_name"]
+    background_color: HexColor = _DEFAULT["background_color"]
+    text_color: HexColor = _DEFAULT["text_color"]
+    title_color: HexColor = _DEFAULT["title_color"]
+    accent_color: HexColor = _DEFAULT["accent_color"]
+    table_header_fill_color: HexColor = _DEFAULT["table_header_fill_color"]
+    table_cell_fill_color: HexColor = _DEFAULT["table_cell_fill_color"]
+    text_margin_inches: NonNegativeNumber = _DEFAULT["text_margin_inches"]
+    bullet: str = Field(default=_DEFAULT["bullet"], min_length=1, max_length=1)
     styles: PresentationTextStyles = Field(default_factory=PresentationTextStyles)
     layout: PresentationLayout = Field(default_factory=PresentationLayout)
 
     def color(self, role: str) -> str:
-        override = getattr(self.styles, role).color
-        if override:
-            return override
-        if role in {"metric_value", "step_label", "attribution"}:
-            return self.accent_color
-        if role in {"title", "column_title", "cover_title", "closing_title", "step_title", "metric_label"}:
-            return self.title_color
-        return self.text_color
+        style = getattr(self.styles, role)
+        return style.color or getattr(self, f"{style.color_role}_color")
 
     @model_validator(mode="after")
     def text_margins_leave_content_area(self):

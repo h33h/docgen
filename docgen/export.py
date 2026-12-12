@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from base64 import b64encode
 from functools import lru_cache
 from html import escape
@@ -15,6 +16,12 @@ from docgen.config.paths import resolve_project_output
 from docgen.config.resources import ImageFigure
 from docgen.io import atomic_save
 from docgen.resources import ResourceRegistry
+
+
+def css_string(value: str) -> str:
+    """Quote a user string safely in both a style attribute and a style element."""
+    escaped = re.sub(r"[^\w .-]", lambda m: f"\\{ord(m[0]):x} ", value)
+    return f"'{escaped}'"
 
 
 def _html(title: str, fragment: str) -> str:

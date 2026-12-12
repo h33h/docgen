@@ -102,7 +102,7 @@ def office(monkeypatch, office_cache):
 
     calls = []
 
-    def export(command, **kwargs):
+    def export(command, **_kwargs):
         src, dest = map(Path, command[-2:])
         assert dest.parent == office_cache / ("word-pdf" if src.suffix == ".docx" else "powerpoint-pdf")
         assert src.stem == dest.stem
@@ -122,14 +122,14 @@ def office(monkeypatch, office_cache):
 
 
 def test_paired_build_and_layout_reuse_selected_engine_for_text_only_proof(
-    tmp_path, monkeypatch, office, capsys, office_cache
+    report_with_toc, monkeypatch, office, capsys, office_cache
 ):
-    assert main(["init", str(tmp_path), "--template", "vsu/diploma-work@1"]) == 0
+    tmp_path = report_with_toc
     monkeypatch.setenv("DOCGEN_PDF_ENGINE", "libreoffice")
     assert main(["build", str(tmp_path), "--pdf", "--report", "--engine", "microsoft"]) == 0
     assert [path.suffix for path in office] == [".docx", ".docx", ".pptx"]
     assert all(not file.exists() for file in office)
-    assert len(PdfReader(tmp_path / "output/defense.pdf").pages) == 1
+    assert len(PdfReader(tmp_path / "output/slides.pdf").pages) == 1
     assert "Microsoft" in (tmp_path / "output/validation-report.html").read_text()
     capsys.readouterr()
     assert (
@@ -187,14 +187,13 @@ def test_terminal_pdf_selection_overrides_environment_for_one_build(tmp_path, of
     sys.platform != "darwin" or not os.getenv("DOCGEN_TEST_MICROSOFT"),
     reason="opens real Word and PowerPoint with macOS Automation permission",
 )
-def test_microsoft_exports_diploma_with_toc_and_deck(tmp_path):
-    folder = tmp_path / "Диплом '2026'"
-    assert main(["init", str(folder), "--template", "vsu/diploma-work@1"]) == 0
+def test_microsoft_exports_report_with_toc_and_deck(report_with_toc):
+    folder = report_with_toc
     assert main(["build", str(folder), "--pdf", "--engine", "microsoft"]) == 0
-    pages = PdfReader(folder / "output/diploma.pdf", strict=True).pages
-    toc = pages[3].extract_text()
-    assert "Введение" in toc and "4" in toc and "Error!" not in toc
-    slides = PdfReader(folder / "output/defense.pdf", strict=True).pages
+    pages = PdfReader(folder / "output/report.pdf", strict=True).pages
+    toc = pages[0].extract_text()
+    assert "Введение" in toc and "2" in toc and "Error!" not in toc
+    slides = PdfReader(folder / "output/slides.pdf", strict=True).pages
     assert len(slides) == 5 and "37,8%" in slides[3].extract_text().replace(" ", "")
 
 
@@ -228,7 +227,7 @@ def test_failed_native_conversion_never_publishes_or_switches_engines(
 
     from docgen.pdf import microsoft
 
-    def fail(command, **kwargs):
+    def fail(command, **_kwargs):
         if reason == "denied":
             return CompletedProcess(command, 1, "", "Not authorized (-1743)")
         if reason == "folder":

@@ -17,7 +17,7 @@
   },
   {
     "type": "paragraph",
-    "text": "Изменение среднего времени обработки составило {{metric:change}}%.",
+    "text": "Изменение среднего времени обработки составило {{metric:change|comma}}%.",
     "id": "finding",
     "role": "finding"
   }

@@ -10,6 +10,7 @@ from PIL import Image, ImageTk
 
 from docgen.components import preview_text
 from docgen.config.citations import note_fragments
+from docgen.config.document_style import DocumentStyleProfile
 from docgen.config.numbering import plan_document
 from docgen.project.citations import CitationRegistry
 from docgen.resources import ResourceRegistry
@@ -34,6 +35,8 @@ class Preview(tk.Canvas):
         self.height = max(220, self.winfo_height() - 24)
         subject = collection.subject
         config = project.config
+        self.profile = config.style_profile
+        self.scale = 96 / 72
         if subject in {"slides", "components"}:
             self._slide(config, config.slides[index], subject == "components")
         else:
@@ -49,7 +52,11 @@ class Preview(tk.Canvas):
                 bottom = self._table(config.resources.tables[index].id, 28, 28, width)
             elif subject == "references":
                 bottom = self._text(
-                    config.bibliography_style.format_entry(config.references[index]), 28, 28, width
+                    config.bibliography_style.format_entry(config.references[index]),
+                    28,
+                    28,
+                    width,
+                    "bibliography",
                 )
             else:
                 number = index if subject == "sections" else collection.parent
@@ -62,17 +69,18 @@ class Preview(tk.Canvas):
                     title = self._resolve(section.title)
                     if prefix := self.plan.number(section):
                         title = f"{prefix} {title}"
-                    bottom = self._text(title, 28, bottom, width, heading=True)
+                    level = getattr(section, "level", 1)
+                    bottom = self._text(title, 28, bottom, width, f"heading_{level}")
                 if section.type == "bibliography":
                     for n, reference in self.citations.used_entries():
                         value = section.prefix.format(number=n) + config.bibliography_style.format_entry(
                             reference
                         )
-                        bottom = self._text(value, 28, bottom, width)
+                        bottom = self._text(value, 28, bottom, width, "bibliography")
                 elif section.type == "toc":
                     for item in config.sections:
                         if item.type == "content" and item.title and item.include_in_toc:
-                            bottom = self._text(self._resolve(item.title), 28, bottom, width)
+                            bottom = self._text(self._resolve(item.title), 28, bottom, width, "toc_entry")
                 elif (custom := preview_text("section", section)) is not None:
                     bottom = self._text(custom, 28, bottom, width)
                 blocks = section.content if section.type == "content" else ()
@@ -90,6 +98,7 @@ class Preview(tk.Canvas):
 
         profile = config.style_profile
         scale = min(self.width / profile.slide_width_inches, self.height / profile.slide_height_inches)
+        self.scale = scale / 72
         width = scale * profile.slide_width_inches
         height = scale * profile.slide_height_inches
         x0 = (self.width - width) / 2 + 12
@@ -108,7 +117,6 @@ class Preview(tk.Canvas):
                 self.create_rectangle(x, y, x + w, y + h, fill=region.value, outline="")
             else:
                 style = getattr(profile.styles, region.role)
-                size = max(6, round(style.font_size_pt * scale / 72))
                 align = style.alignment.value
                 align = align if align in ("center", "right") else "left"
                 dx, horizontal = {"center": (0.5, ""), "left": (0, "w"), "right": (1, "e")}[align]
@@ -120,8 +128,7 @@ class Preview(tk.Canvas):
                     anchor=vertical + horizontal or "center",
                     justify=align,
                     text=region.value,
-                    fill=profile.color(region.role),
-                    font=(style.font_name or profile.font_name, -size, "bold" if style.bold else "normal"),
+                    **self._appearance(region.role),
                 )
         if show_slots:
             for slot, box in profile.layout.slots(slide.layout).items():
@@ -150,6 +157,22 @@ class Preview(tk.Canvas):
         self.images.append(picture)
         self.create_image(x + width / 2, y + height / 2, image=picture)
 
+    def _appearance(self, role, max_size=None):
+        if isinstance(self.profile, DocumentStyleProfile):
+            style = self.profile.styles.resolved(role)
+            family, color = style.font_name, style.color
+        else:
+            style = getattr(self.profile.styles, role)
+            family = style.font_name or self.profile.font_name
+            color = self.profile.color(role)
+        options = {"fill": color}
+        if family and style.font_size_pt:
+            size = max(5, round(style.font_size_pt * self.scale))
+            weight = "bold" if style.bold else "normal"
+            slant = "italic" if style.italic else "roman"
+            options["font"] = (family, -min(size, max_size or size), weight, slant)
+        return options
+
     def _table(self, ref, x, y, width, height=None):
         data = self.resources.table(ref)
         rows = ([data.headers] if data.headers else []) + data.rows
@@ -157,6 +180,15 @@ class Preview(tk.Canvas):
         row_height = height / len(rows) if height else 24
         for ri, row in enumerate(rows):
             top = y + row_height * ri
+            header = ri == 0 and bool(data.headers)
+            if isinstance(self.profile, DocumentStyleProfile):
+                fill = self.profile.tables.header_fill_color if header else None
+                outline = "#adbec3" if self.profile.tables.borders == "grid" else ""
+            else:
+                fill = self.profile.table_header_fill_color if header else self.profile.table_cell_fill_color
+                outline = "#adbec3"
+            role = "table_header" if header else "table_cell"
+            appearance = self._appearance(role, max(5, int(row_height * 0.7)))
             for ci, value in enumerate(row):
                 left = x + ci * column_width
                 self.create_rectangle(
@@ -164,28 +196,26 @@ class Preview(tk.Canvas):
                     top,
                     left + column_width,
                     top + row_height,
-                    fill="#d9eae9" if not ri and data.headers else "#ffffff",
-                    outline="#adbec3",
+                    fill=fill or "",
+                    outline=outline,
                 )
                 self.create_text(
                     left + 3,
                     top + row_height / 2,
                     anchor="w",
-                    fill="#18374a",
                     text=str(value)[: max(1, int(column_width / 7))],
-                    font=("Arial", -max(5, min(11, int(row_height * 0.7)))),
+                    **appearance,
                 )
         return y + len(rows) * row_height + 12
 
-    def _text(self, value, x, y, width, heading=False):
+    def _text(self, value, x, y, width, role="body"):
         item = self.create_text(
             x,
             y,
             text=str(value),
             width=max(1, width),
             anchor="nw",
-            fill="#163340",
-            font=("Arial", -16 if heading else -14, "bold" if heading else "normal"),
+            **self._appearance(role),
         )
         return self.bbox(item)[3] + 12
 
@@ -204,23 +234,33 @@ class Preview(tk.Canvas):
             self._image(block.ref, 28, y, width, width * 0.6)
             y += width * 0.6 + 12
             caption = self.plan.caption(block, self.resources.figure(block.ref).caption)
-            return self._text(self._resolve(caption), 28, y, width) if caption else y
+            return self._text(self._resolve(caption), 28, y, width, "figure_caption") if caption else y
         if block.type == "table":
             caption = self.plan.caption(block, self.resources.table(block.ref).caption)
             if caption:
-                y = self._text(self._resolve(caption), 28, y, width)
+                y = self._text(self._resolve(caption), 28, y, width, "table_caption")
             return self._table(block.ref, 28, y, width)
+        role = "body"
         if block.type in ("bullet_list", "numbered_list"):
+            role = "list"
+            lists = self.profile.lists
             value = "\n".join(
-                f"{i}. {item}" if block.type == "numbered_list" else f"• {item}"
+                f"{i}{lists.number_suffix} {item}"
+                if block.type == "numbered_list"
+                else f"{lists.bullet} {item}"
                 for i, item in enumerate(block.items, getattr(block, "start", 1))
             )
         elif block.type == "form":
+            role = "form"
             value = "\n".join("    ".join(cell.text for cell in row) for row in block.rows)
         elif block.type == "page_break":
             value = "— Разрыв страницы —"
         else:
             value = getattr(block, "text", None) or getattr(block, "expression", None) or block.type
-        if block.type == "heading" and (number := self.plan.number(block)):
-            value = f"{number} {value}"
-        return self._text(self._resolve(value), 28, y, width, heading=block.type == "heading")
+        if block.type == "heading":
+            role = f"heading_{block.level}"
+            if number := self.plan.number(block):
+                value = f"{number} {value}"
+        elif block.type == "formula":
+            role = "formula"
+        return self._text(self._resolve(value), 28, y, width, role)

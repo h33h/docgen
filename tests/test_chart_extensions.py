@@ -57,6 +57,7 @@ def test_chart_creates_real_png_and_svg(tmp_path, kind):
         ("gantt", {"durations": [-1, 1]}),
         ("donut", {"values": [0, 0]}),
         ("line", {"options": {"palette": ["invalid-color"]}}),
+        ("line", {"options": {"foreground_color": "invalid-color"}}),
         ("line", {"options": {"figsize": [float("inf"), 1]}}),
     ],
 )
@@ -69,7 +70,14 @@ def test_color_profile_override_and_monochrome_change_real_pixels(tmp_path):
     from docgen.config.data import DataConfig
     from docgen.data import resolve_data
 
-    profile = DataConfig(chart_style={"palette": ["#008800"], "dpi": 72, "figsize": [3, 2]})
+    profile = DataConfig(
+        chart_style={
+            "palette": ["#008800"],
+            "foreground_color": "#a2136e",
+            "dpi": 72,
+            "figsize": [3, 2],
+        }
+    )
     resources, _ = resolve_data(
         profile,
         {
@@ -90,6 +98,7 @@ def test_color_profile_override_and_monochrome_change_real_pixels(tmp_path):
             colors = {value: count for count, value in pixels.getcolors(pixels.width * pixels.height)}
             if color:
                 assert colors[color] > 100
+                assert (162, 19, 110) in colors
             else:
                 assert all(r == g == b for r, g, b in colors)
 
@@ -260,3 +269,20 @@ def test_structure_limits_reject_nonfinite_geometry(prop):
                 "options": {prop: float("inf")},
             }
         )
+
+
+def test_pareto_curve_and_labels_use_chart_style(tmp_path):
+    resource = TypeAdapter(FigureResource).validate_python(
+        {
+            "id": "p",
+            "type": "pareto",
+            **SAMPLES["line"],
+            "options": {
+                "palette": ["#675FB2", "#EB8D73"],
+                "foreground_color": "#DDEEFF",
+                "background_color": "#19242D",
+            },
+        }
+    )
+    svg = DiagramRegistry.export(resource, tmp_path / "pareto.svg").read_text().lower()
+    assert all(color in svg for color in ("#675fb2", "#eb8d73", "#ddeeff", "#19242d"))

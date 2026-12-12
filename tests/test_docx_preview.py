@@ -58,3 +58,20 @@ def test_html_preview_represents_dynamic_fields_math_and_form_geometry(tmp_path)
     assert '<table class="data">' in output
     assert "width:25%" in output and "width:75%" in output
     assert "<strong>Date</strong>" in output
+
+
+def test_preview_does_not_inject_css_from_font_names(tmp_path):
+    from docgen.document.preview import render
+
+    source = tmp_path / "document.json"
+    source.write_text(json.dumps({
+        "kind": "document",
+        "style_profile": {
+            "kind": "document_style",
+            "styles": {"body": {"font_name": "';</style><script>alert(1)</script>"}},
+            "inline": {"code_font_name": "';background:url(https://example.com)"},
+        },
+        "sections": [{"type": "content", "content": []}],
+    }))
+    output = render(load_project(source), lambda ref: "")
+    assert "<script>" not in output and "url(" not in output

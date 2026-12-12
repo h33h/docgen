@@ -11,7 +11,7 @@ from docgen.config.resources import (
     ScatterFigure,
 )
 
-from .base import label, label_bars, palette
+from .base import foreground, label, label_bars, palette
 from .registry import DiagramRegistry
 
 
@@ -51,7 +51,9 @@ def render_histogram(resource: HistogramFigure, axes) -> None:
 
 @DiagramRegistry.register("boxplot")
 def render_boxplot(resource: BoxPlotFigure, axes) -> None:
-    boxes = axes.boxplot(list(resource.series.values()), patch_artist=True, medianprops={"color": "black"})
+    boxes = axes.boxplot(
+        list(resource.series.values()), patch_artist=True, medianprops={"color": foreground(resource.options)}
+    )
     colors = palette(resource) or ["C0"]
     for index, box in enumerate(boxes["boxes"]):
         box.set_facecolor(colors[index % len(colors)])

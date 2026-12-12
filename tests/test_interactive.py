@@ -178,7 +178,7 @@ def test_open_invalid_project_keeps_previous_selection(tmp_path):
     asyncio.run(journey())
 
 
-def test_terminal_vsu_template_has_two_targets_and_html(tmp_path):
+def test_terminal_paired_template_has_two_targets_and_html(tmp_path):
     from textual.widgets import Input, Log, Select
 
     from docgen.interfaces.interactive import DocgenApp
@@ -187,16 +187,16 @@ def test_terminal_vsu_template_has_two_targets_and_html(tmp_path):
         app = DocgenApp(tmp_path)
         async with app.run_test(size=(72, 26)) as pilot:
             await pilot.press("f3")
-            app.screen.query_one("#template", Select).value = "vsu/diploma-work@1"
-            app.screen.query_one("#path", Input).value = str(tmp_path / "thesis")
+            app.screen.query_one("#template", Select).value = "research"
+            app.screen.query_one("#path", Input).value = str(tmp_path / "pair")
             await pilot.press("enter")
             await app.workers.wait_for_complete()
             await pilot.pause()
             assert app.query_one("#target", Select).value == "all"
             await pilot.press("f7")
             await app.workers.wait_for_complete()
-            assert (tmp_path / "thesis/output/defense.html").is_file()
-            assert (tmp_path / "thesis/output/diploma.html").is_file()
+            assert (tmp_path / "pair/output/slides.html").is_file()
+            assert (tmp_path / "pair/output/report.html").is_file()
             assert all("F3" not in line for line in app.query_one(Log).lines)
 
     asyncio.run(journey())
@@ -252,7 +252,7 @@ def _desktop_demo(tmp_path):
             time.sleep(.02)
         assert (tmp_path / "output/report.docx").is_file()
         assert (tmp_path / "output/validation-report.html").is_file()
-        assert not (tmp_path / "output/defense.pptx").exists()
+        assert not (tmp_path / "output/slides.pptx").exists()
         interface.perform("variables")
         editor = root.nametowidget(".editor")
         editor.withdraw()
@@ -283,8 +283,8 @@ def test_terminal_exports_extra_files_for_selected_target(tmp_path):
             await pilot.click("#export-files")
             await app.workers.wait_for_complete()
             folder = tmp_path / "output"
-            assert (folder / "defense.pptx").is_file()
-            assert (folder / "defense.html").is_file()
+            assert (folder / "slides.pptx").is_file()
+            assert (folder / "slides.html").is_file()
             assert (folder / "charts/chart-001.png").is_file()
             assert (folder / "validation-report.html").is_file()
             assert not (folder / "report.docx").exists()

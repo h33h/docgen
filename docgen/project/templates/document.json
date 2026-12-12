@@ -1,0 +1,18 @@
+{
+  "kind": "document",
+  "style_profile": "styles/document.json",
+  "metadata": {
+    "title": "New document"
+  },
+  "sections": [
+    {
+      "type": "content",
+      "content": [
+        {
+          "type": "paragraph",
+          "text": "Start writing here."
+        }
+      ]
+    }
+  ]
+}

@@ -1,10 +1,13 @@
 """Strict scalar types and partial role overrides for style profiles."""
 
+from pathlib import Path
 from typing import Annotated
 
 from pydantic import BaseModel, Field, FiniteFloat, model_validator
 
 from .common import StrictModel
+
+PROFILE_DIR = Path(__file__).with_name("defaults")
 
 PositiveNumber = Annotated[FiniteFloat, Field(gt=0)]
 NonNegativeNumber = Annotated[FiniteFloat, Field(ge=0)]
@@ -23,8 +26,6 @@ class RoleDefaultsModel(StrictModel):
         result = dict(data)
         for name, value in data.items():
             field = cls.model_fields.get(name)
-            if field is not None and isinstance(value, dict):
-                default = field.get_default(call_default_factory=True)
-                if isinstance(default, BaseModel):
-                    result[name] = default.model_dump() | value
+            if field and isinstance(field.default, BaseModel) and isinstance(value, dict):
+                result[name] = field.default.model_dump() | value
         return result

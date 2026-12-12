@@ -115,6 +115,7 @@ class ChartStyle(StrictModel):
     font_size_pt: PositiveNumber | None = None
     palette: list[Color] | None = Field(default=None, min_length=1)
     background_color: Color = "white"
+    foreground_color: Color | None = None
     transparent: bool = False
     monochrome: bool = False
 

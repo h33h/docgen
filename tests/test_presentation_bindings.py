@@ -24,6 +24,31 @@ def build(project):
     return Presentation(PresentationGenerator(project).generate())
 
 
+def test_composition_keeps_one_paragraph_per_bullet_with_or_without_a_placeholder(tmp_path):
+    slide = {
+        "type": "composition",
+        "layout": "single",
+        "components": [{"type": "bullets", "slot": "content", "items": ["First\ncontinued", "Second"]}],
+    }
+    bound = {**slide, "template_layout": "Title and Content", "template_bindings": {"content": 1}}
+    project = load(tmp_path, slide, bound, style_profile={"kind": "presentation_style", "bullet": "–"})
+    plain, template = build(project).slides
+    for shape in (plain.shapes[0], template.placeholders[1]):
+        assert [p.text for p in shape.text_frame.paragraphs] == ["– First\vcontinued", "– Second"]
+    assert render_html(project).count("– First\ncontinued\n– Second") == 2
+
+
+def test_layout_counts_paragraph_spacing_between_bullets_only(tmp_path):
+    project = load(
+        tmp_path,
+        {"type": "bullets", "title": "One item", "items": ["A\nB\nC"]},
+        {"type": "bullets", "title": "Three items", "items": ["A", "B", "C"]},
+        style_profile={"kind": "presentation_style", "styles": {"bullets": {"space_after_pt": 180}}},
+    )
+    warnings = presentation_warnings(project.config)
+    assert [path for path, _ in warnings] == ["slides.1.items"]
+
+
 def test_slot_bindings_use_real_layout_geometry_by_name_and_index_in_both_outputs(tmp_path):
     base = Presentation()
     layout = base.slide_layouts[3]

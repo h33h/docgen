@@ -1,11 +1,11 @@
-"""Typed slide and component handlers, registered at package import time."""
+"""Typed slide handlers, registered at package import time."""
 
 from dataclasses import dataclass
 from functools import singledispatch
 from pathlib import Path
 
 from docgen.config import presentation as models
-from docgen.config.presentation_layout import panel_regions, slide_regions
+from docgen.config.presentation_layout import slide_regions
 from docgen.config.resources import ImageFigure
 from docgen.resources import ResourceRegistry
 
@@ -46,7 +46,7 @@ class RenderContext:
     def compose(self, model):
         self.factory.template_layout = model.template_layout
         if model._bindings:
-            return preset(model, self)
+            return render_regions(model, self)
         return render_slide(model, self)
 
 
@@ -127,57 +127,11 @@ def thanks(model: models.ThanksSlide, ctx: RenderContext):
     return ctx.factory.add_thanks_slide(model.title, model.subtitle)
 
 
+@render_slide.register(models.CompositionSlide)
 @render_slide.register(models.GridSlide)
 @render_slide.register(models.QuoteSlide)
-def preset(model, ctx: RenderContext):
+def render_regions(model, ctx: RenderContext):
     slide = ctx.factory.add_composition_slide(None)
     for region in slide_regions(ctx.config, model, ctx.resources):
         ctx.region(slide, region)
     return slide
-
-
-@render_slide.register
-def composition(model: models.CompositionSlide, ctx: RenderContext):
-    slide = ctx.factory.add_composition_slide(model.title)
-    slots = ctx.factory.profile.layout.slots(model.layout)
-    for component in model.components:
-        render_component(component, ctx, slide, slots[component.slot])
-    return slide
-
-
-@singledispatch
-def render_component(model: models.Component, ctx: RenderContext, slide, box):
-    raise ValueError(f"unsupported component type: {model.type}")
-
-
-@render_component.register
-def component_text(model: models.TextComponent, ctx: RenderContext, slide, box):
-    ctx.factory._textbox(slide, model.text, box, model.role, slot=True)
-
-
-@render_component.register
-def component_bullets(model: models.BulletsComponent, ctx: RenderContext, slide, box):
-    ctx.factory._items(slide, model.items, box, slot=True)
-
-
-@render_component.register
-def component_table(model: models.TableComponent, ctx: RenderContext, slide, box):
-    ctx.factory.table(slide, ctx.resources.table(model.ref), box)
-
-
-@render_component.register
-def component_figure(model: models.FigureComponent, ctx: RenderContext, slide, box):
-    ctx.factory.picture(slide, ctx.image(model.ref), box)
-
-
-@render_component.register
-def component_chart(model: models.ChartComponent, ctx: RenderContext, slide, box):
-    ctx.factory.chart(slide, ctx.resources.figure(model.ref), box)
-
-
-@render_component.register(models.MetricComponent)
-@render_component.register(models.StepComponent)
-@render_component.register(models.QuoteComponent)
-def component_panel(model, ctx: RenderContext, slide, box):
-    for region in panel_regions(model, box, ctx.config.style_profile):
-        ctx.region(slide, region)

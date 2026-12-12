@@ -1,12 +1,16 @@
 """Rendering utilities shared by all chart types."""
 
-from matplotlib import cycler
+from matplotlib import cycler, rcParams
 from matplotlib.colors import to_rgba
 
 from docgen.config.data import ChartStyle
 from docgen.config.resources import ChartOptions
 
 _GRAY = ["#444444", "#aaaaaa", "#696969", "#cdcdcd", "#888888", "#222222"]
+
+
+def foreground(options: ChartStyle) -> str:
+    return "black" if options.monochrome else options.foreground_color or rcParams["text.color"]
 
 
 def theme(options: ChartStyle) -> dict:
@@ -17,6 +21,17 @@ def theme(options: ChartStyle) -> dict:
         "axes.facecolor": "white" if options.monochrome else options.background_color,
         "text.usetex": False,
     }
+    if options.foreground_color or options.monochrome:
+        color = foreground(options)
+        for key in (
+            "text.color",
+            "axes.labelcolor",
+            "axes.edgecolor",
+            "xtick.color",
+            "ytick.color",
+            "grid.color",
+        ):
+            settings[key] = color
     if options.font_name:
         settings["font.family"] = [options.font_name]
     if options.font_size_pt:

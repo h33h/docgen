@@ -8,7 +8,7 @@ from docgen.cli import main
 from docgen.config.loader import load_project
 
 
-def test_installed_tools_and_standard_help(tmp_path):
+def test_installed_tools_and_standard_help():
     scripts = {e.name for e in distribution("docgen").entry_points}
     assert {"docgen-doc", "docgen-slides", "docgen-charts"} <= scripts
     for cmd in ("docgen-doc", "docgen-slides", "docgen-charts"):
@@ -19,11 +19,15 @@ def test_installed_tools_and_standard_help(tmp_path):
         assert "usage:" in result.stdout
 
 
-def test_cover_uppercase_and_average_are_derived_from_source(tmp_path):
-    assert main(["init", str(tmp_path), "--template", "vsu/diploma-work@1"]) == 0
-    loaded = load_project(tmp_path / "document.json")
+def test_title_uppercase_and_average_are_derived_from_source(tmp_path):
+    assert main(["init", str(tmp_path), "--template", "research"]) == 0
+    source = tmp_path / "document.json"
+    config = json.loads(source.read_text())
+    config["metadata"]["title"] = "{{upper:title}}"
+    source.write_text(json.dumps(config))
+    loaded = load_project(source)
     assert loaded.metrics["after"] == 93.3
-    assert loaded.config.variables["title"].upper() in str(loaded.config.sections[0].content)
+    assert loaded.config.variables["title"].upper() == loaded.config.metadata.title
 
 
 def test_refuse_arbitrary_shape_in_variables_and_missing_kind(tmp_path):

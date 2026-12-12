@@ -6,15 +6,15 @@ from matplotlib import patches
 
 from docgen.config.resources import StructureFigure
 
-from .base import palette
+from .base import foreground, palette
 from .layout import apply_layout
 from .registry import DiagramRegistry
 from .validation import adjust_overlaps
 
 
-def _shape(node, color):
+def _shape(node, color, edge):
     x, y = node["x"], node["y"]
-    style = {"facecolor": color, "edgecolor": "black", "alpha": 0.8, "zorder": 2}
+    style = {"facecolor": color, "edgecolor": edge, "alpha": 0.8, "zorder": 2}
     if node["shape"] == "circle":
         return patches.Circle((x, y), node.get("size") or 0.10, **style)
     if node["shape"] == "diamond":
@@ -41,7 +41,7 @@ def render_structure(resource: StructureFigure, axes) -> None:
         color = node["color"]
         if colors and (options.monochrome or "color" not in explicit):
             color = colors[index % len(colors)]
-        shape = _shape(node, color)
+        shape = _shape(node, color, foreground(options))
         shapes[node["id"]] = shape
         axes.add_patch(shape)
         size = node["font_size"] if "font_size" in explicit else options.font_size_pt or node["font_size"]
@@ -79,7 +79,7 @@ def render_structure(resource: StructureFigure, axes) -> None:
             arrowstyle="-|>",
             mutation_scale=14,
             linewidth=1.4,
-            color="black" if options.monochrome else "#34495e",
+            color=foreground(options),
             zorder=1,
         )
         axes.add_patch(arrow)
