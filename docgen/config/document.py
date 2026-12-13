@@ -179,10 +179,17 @@ class TableBlock(DocumentNode):
 class FigureBlock(DocumentNode):
     type: Literal["figure"]
     native: bool = False
+    vector: bool = False
     ref: str
     caption: str | None = None
     note: str | None = None
     width_inches: PositiveNumber | None = None
+
+    @model_validator(mode="after")
+    def valid_figure_mode(self):
+        if self.native and self.vector:
+            raise ValueError("figure block cannot combine native and vector")
+        return self
 
 
 class Subfigure(StrictModel):
@@ -190,7 +197,14 @@ class Subfigure(StrictModel):
     ref: str
     caption: str | None = None
     native: bool = False
+    vector: bool = False
     width_inches: PositiveNumber | None = None
+
+    @model_validator(mode="after")
+    def valid_subfigure_mode(self):
+        if self.native and self.vector:
+            raise ValueError("subfigure cannot combine native and vector")
+        return self
 
 
 class FigureGroupBlock(DocumentNode):

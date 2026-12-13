@@ -1,5 +1,8 @@
-"""Draw Cartesian, distribution and matrix charts."""
+"""Draw Cartesian, polar, distribution and matrix charts."""
 
+import math
+
+import numpy as np
 from matplotlib.colors import LinearSegmentedColormap
 
 from docgen.config.resources import (
@@ -8,7 +11,9 @@ from docgen.config.resources import (
     HeatmapFigure,
     HistogramFigure,
     LineFigure,
+    MultiScatterFigure,
     MultiSeriesFigure,
+    RadarFigure,
     ScatterFigure,
 )
 
@@ -18,7 +23,7 @@ from .registry import DiagramRegistry
 
 @DiagramRegistry.register("line")
 def render_line(resource: LineFigure, axes) -> None:
-    x = range(len(resource.values))
+    x = list(range(len(resource.values)))
     (line,) = axes.plot(x, resource.values)
     colors = resource.colors if not resource.options.monochrome else None
     axes.scatter(x, resource.values, color=colors or line.get_color(), zorder=3)
@@ -32,6 +37,21 @@ def render_line(resource: LineFigure, axes) -> None:
             capsize=4,
             zorder=2.5,
         )
+    has_band_label = False
+    if isinstance(resource.options.bands, list):
+        for band in resource.options.bands:
+            band_color = "#888888" if resource.options.monochrome else (band.color or line.get_color())
+            axes.fill_between(
+                x,
+                band.lower,
+                band.upper,
+                color=band_color,
+                alpha=band.alpha,
+                label=band.label,
+                zorder=1.5,
+            )
+            if band.label:
+                has_band_label = True
     axes.set_xticks(x, resource.labels)
     if resource.options.show_values:
         for index, value in enumerate(resource.values):
@@ -42,6 +62,8 @@ def render_line(resource: LineFigure, axes) -> None:
                 textcoords="offset points",
                 ha="center",
             )
+    if has_band_label:
+        axes.legend(loc="best")
 
 
 @DiagramRegistry.register("multi_line")
@@ -51,11 +73,13 @@ def render_multi_line(resource: MultiSeriesFigure, axes) -> None:
     markers = ("o", "s", "^", "D", "v", "P")
     linestyles = ("-", "--", "-.", ":")
     errors = resource.options.error_bars if isinstance(resource.options.error_bars, dict) else {}
+    series_colors: dict[str, str] = {}
     for index, (name, values) in enumerate(resource.series.items()):
         color = colors[index % len(colors)] if colors else None
         linestyle = linestyles[index % len(linestyles)] if resource.options.monochrome else "-"
         marker = markers[index % len(markers)]
         (line,) = axes.plot(x, values, color=color, marker=marker, linestyle=linestyle, label=name, zorder=3)
+        series_colors[name] = line.get_color()
         if name in errors:
             axes.errorbar(
                 x,
@@ -75,6 +99,24 @@ def render_multi_line(resource: MultiSeriesFigure, axes) -> None:
                     textcoords="offset points",
                     ha="center",
                 )
+    raw_bands = resource.options.bands
+    band_items = (
+        list(raw_bands.items())
+        if isinstance(raw_bands, dict)
+        else [(band.series, band) for band in raw_bands]
+    )
+    for series_key, band in band_items:
+        fallback_color = series_colors.get(series_key) if series_key else None
+        band_color = "#888888" if resource.options.monochrome else (band.color or fallback_color or "C0")
+        axes.fill_between(
+            x,
+            band.lower,
+            band.upper,
+            color=band_color,
+            alpha=band.alpha,
+            label=band.label,
+            zorder=1.5,
+        )
     axes.set_xticks(x, resource.labels)
     if resource.options.legend != "off":
         axes.legend(loc=resource.options.legend)
@@ -88,6 +130,91 @@ def render_scatter(resource: ScatterFigure, axes) -> None:
             axes.annotate(
                 label(y, resource.options), (x, y), xytext=(0, 6), textcoords="offset points", ha="center"
             )
+
+
+@DiagramRegistry.register("multi_scatter")
+def render_multi_scatter(resource: MultiScatterFigure, axes) -> None:
+    colors = palette(resource)
+    markers = ("o", "s", "^", "D", "v", "P")
+    for index, (name, series) in enumerate(resource.series.items()):
+        color = colors[index % len(colors)] if colors else None
+        marker = markers[index % len(markers)]
+        pts = axes.scatter(series.x, series.y, color=color, marker=marker, label=name, zorder=3)
+        resolved_color = pts.get_facecolor()[0] if len(pts.get_facecolor()) else color
+        if resource.trendline:
+            xs = np.array(series.x, dtype=float)
+            ys = np.array(series.y, dtype=float)
+            slope, intercept = np.polyfit(xs, ys, 1)
+            x_line = np.linspace(float(xs.min()), float(xs.max()), 50)
+            y_line = slope * x_line + intercept
+            axes.plot(
+                x_line,
+                y_line,
+                color=resolved_color,
+                linestyle="--",
+                linewidth=1.5,
+                alpha=0.85,
+                zorder=2.5,
+            )
+        if resource.options.show_values:
+            for x_val, y_val in zip(series.x, series.y):
+                axes.annotate(
+                    label(y_val, resource.options),
+                    (x_val, y_val),
+                    xytext=(0, 6),
+                    textcoords="offset points",
+                    ha="center",
+                )
+    if resource.options.legend != "off":
+        axes.legend(loc=resource.options.legend)
+
+
+@DiagramRegistry.register("radar")
+def render_radar(resource: RadarFigure, axes) -> None:
+    labels = resource.labels
+    count = len(labels)
+    angles = np.linspace(0, 2 * math.pi, count, endpoint=False).tolist()
+    closed_angles = [*angles, angles[0]]
+    axes.set_theta_offset(math.pi / 2)
+    axes.set_theta_direction(-1)
+    axes.set_thetagrids(np.degrees(angles), labels)
+
+    series_map = resource.resolved_series()
+    colors = palette(resource)
+    linestyles = ("-", "--", "-.", ":")
+    for index, (name, values) in enumerate(series_map.items()):
+        color = colors[index % len(colors)] if colors else None
+        linestyle = linestyles[index % len(linestyles)] if resource.options.monochrome else "-"
+        closed_vals = [*values, values[0]]
+        (line,) = axes.plot(
+            closed_angles,
+            closed_vals,
+            color=color,
+            linestyle=linestyle,
+            linewidth=2.0,
+            marker="o",
+            label=name,
+            zorder=3,
+        )
+        axes.fill(
+            closed_angles,
+            closed_vals,
+            color=line.get_color(),
+            alpha=resource.options.fill_alpha,
+            zorder=2,
+        )
+        if resource.options.show_values:
+            for angle, val in zip(angles, values):
+                axes.annotate(
+                    label(val, resource.options),
+                    (angle, val),
+                    xytext=(0, 6),
+                    textcoords="offset points",
+                    ha="center",
+                    fontsize=max(7, (resource.options.font_size_pt or 10) - 2),
+                )
+    if len(series_map) > 1 and resource.options.legend != "off":
+        axes.legend(loc=resource.options.legend, bbox_to_anchor=(1.15, 1.05))
 
 
 @DiagramRegistry.register("histogram")

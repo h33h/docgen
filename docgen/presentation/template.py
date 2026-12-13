@@ -39,9 +39,9 @@ def _compatible(region: Region, kind):
         return kind in (PH.OBJECT, PH.PICTURE, PH.BITMAP)
     if region.role == "table":
         return kind in (PH.OBJECT, PH.TABLE)
-    if region.role == "formula":
+    if region.role in {"formula", "code"}:
         return kind in _BODY
-    return region.role not in {"rule", "logo"} and kind in _TITLES + _BODY
+    return region.role not in {"rule", "logo", "card", "progress_bar", "progress_track"} and kind in _TITLES + _BODY
 
 
 def _index(layout):

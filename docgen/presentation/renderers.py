@@ -19,22 +19,33 @@ class RenderContext:
     resources: ResourceRegistry
     temporary: Path
 
-    def image(self, ref: str) -> Path:
+    def image(self, ref: str, *, vector: bool = False) -> tuple[Path, bytes | None]:
         figure = self.resources.figure(ref)
         if isinstance(figure, ImageFigure):
-            return figure.path
+            return figure.path, None
+        from docgen.config.svg import validate_svg
         from docgen.diagrams import DiagramRegistry
 
-        return DiagramRegistry.render(figure, self.temporary)
+        png_path = DiagramRegistry.render(figure, self.temporary)
+        if vector or getattr(figure.options, "vector", False):
+            svg_path = DiagramRegistry.render_svg(figure, self.temporary)
+            return png_path, validate_svg(svg_path)
+        return png_path, None
 
     def region(self, slide, region):
         if region.role == "figure":
             if region.native:
                 shape = self.factory.chart(slide, self.resources.figure(region.value), region.box)
             else:
-                shape = self.factory.picture(slide, self.image(region.value), region.box)
+                img_path, svg_bytes = self.image(region.value, vector=region.vector)
+                shape = self.factory.picture(slide, img_path, region.box, svg_bytes=svg_bytes)
         elif region.role == "table":
-            shape = self.factory.table(slide, self.resources.table(region.value), region.box)
+            shape = self.factory.table(
+                slide,
+                self.resources.table(region.value),
+                region.box,
+                options=region.table_options,
+            )
         else:
             self.factory.label(slide, region)
             return
@@ -45,6 +56,7 @@ class RenderContext:
 
     def compose(self, model):
         self.factory.template_layout = model.template_layout
+        self.factory.active_profile = self.config.style_profile.for_variant(getattr(model, "variant", None))
         if model._bindings:
             return render_regions(model, self)
         return render_slide(model, self)
@@ -86,7 +98,9 @@ def text(model: models.TextSlide, ctx: RenderContext):
 
 @render_slide.register
 def bullets(model: models.BulletsSlide, ctx: RenderContext):
-    return ctx.factory.add_bullets_slide(model.title, model.items, model.subtitle, markup=model.markup)
+    return ctx.factory.add_bullets_slide(
+        model.title, model.items, model.subtitle, markup=model.markup, list_style=model.list_style
+    )
 
 
 @render_slide.register
@@ -98,13 +112,14 @@ def columns(model: models.TwoColumnSlide, ctx: RenderContext):
         model.left_title,
         model.right_title,
         markup=model.markup,
+        list_style=model.list_style,
     )
 
 
 @render_slide.register
 def table(model: models.TableSlide, ctx: RenderContext):
     resource = ctx.resources.table(model.ref)
-    return ctx.factory.add_table_slide(model.title or resource.caption or "", resource)
+    return ctx.factory.add_table_slide(model.title or resource.caption or "", resource, options=model)
 
 
 @render_slide.register(models.FigureSlide)
@@ -115,7 +130,8 @@ def figure(model: models.FigureSlide | models.ChartSlide, ctx: RenderContext):
     caption = model.caption if model.caption is not None else resource.caption
     if isinstance(model, models.ChartSlide):
         return ctx.factory.add_chart_slide(title, resource, caption)
-    return ctx.factory.add_figure_slide(title, ctx.image(model.ref), caption)
+    img_path, svg_bytes = ctx.image(model.ref, vector=model.vector)
+    return ctx.factory.add_figure_slide(title, img_path, caption, svg_bytes=svg_bytes)
 
 
 @render_slide.register
@@ -133,6 +149,7 @@ def thanks(model: models.ThanksSlide, ctx: RenderContext):
 @render_slide.register(models.QuoteSlide)
 @render_slide.register(models.SectionDividerSlide)
 @render_slide.register(models.FormulaSlide)
+@render_slide.register(models.CodeSlide)
 def render_regions(model, ctx: RenderContext):
     slide = ctx.factory.add_composition_slide(None)
     for region in slide_regions(ctx.config, model, ctx.resources):

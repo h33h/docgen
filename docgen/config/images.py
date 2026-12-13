@@ -7,6 +7,14 @@ from PIL import Image
 
 
 def validate_image(path: Path, kind: str) -> None:
+    if path.suffix.lower() == ".svg":
+        from .svg import validate_svg
+
+        try:
+            validate_svg(path)
+        except ValueError as error:
+            raise ValueError(f"invalid SVG image for {kind}: {path}: {error}") from error
+        return
     exceptions = (OSError, ValueError, SyntaxError, StructError, ArithmeticError, Image.DecompressionBombError)
     if kind == "document":
         from docx.image import exceptions as errors

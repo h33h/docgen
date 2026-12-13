@@ -56,6 +56,16 @@ def apply_axes_options(axes, resource) -> None:
         axes.set_title(resource.title)
     options = resource.options
     if isinstance(options, ChartOptions):
+        if axes.name == "polar":
+            if options.ylim:
+                axes.set_ylim(*options.ylim)
+            if options.grid:
+                axes.grid(True, alpha=0.35)
+            return
+        if options.xscale != "linear":
+            axes.set_xscale(options.xscale)
+        if options.yscale != "linear":
+            axes.set_yscale(options.yscale)
         if options.xlabel:
             axes.set_xlabel(options.xlabel)
         if options.ylabel:
@@ -64,8 +74,14 @@ def apply_axes_options(axes, resource) -> None:
             axes.set_xlim(*options.xlim)
         if options.ylim:
             axes.set_ylim(*options.ylim)
+        if options.xtick_rotation:
+            rot = options.xtick_rotation
+            ha = "right" if 0 < rot < 90 else ("left" if -90 < rot < 0 else "center")
+            for tick in axes.get_xticklabels():
+                tick.set_rotation(rot)
+                tick.set_horizontalalignment(ha)
         if options.grid:
-            axis = "x" if resource.type in ("horizontal_bar", "gantt") else "y"
+            axis = "x" if resource.type in ("horizontal_bar", "stacked_horizontal_bar", "gantt") else "y"
             axes.grid(axis=axis, alpha=0.3)
         for ref_line in options.reference_lines:
             color = "black" if options.monochrome else (ref_line.color or foreground(options))
@@ -111,6 +127,22 @@ def apply_axes_options(axes, resource) -> None:
                         fontsize=max(7, (options.font_size_pt or 10) - 1),
                         zorder=5,
                     )
+        labels = getattr(resource, "labels", None)
+        for ann in options.annotations:
+            x_val = labels.index(ann.x) if isinstance(ann.x, str) and labels is not None else ann.x
+            color = "black" if options.monochrome else (ann.color or foreground(options))
+            arrowprops = {"arrowstyle": "->", "color": color, "lw": 1.0} if ann.arrow else None
+            axes.annotate(
+                ann.text,
+                xy=(x_val, ann.y),
+                xytext=(ann.dx, ann.dy),
+                textcoords="offset points",
+                color=color,
+                fontsize=max(7, (options.font_size_pt or 10) - 1),
+                ha="center",
+                arrowprops=arrowprops,
+                zorder=6,
+            )
 
 
 def label(value: float, options: ChartOptions) -> str:

@@ -15,7 +15,7 @@ from docgen.config.resources import ImageFigure
 from docgen.document.formatter import STYLE_NAMES, DocumentFormatter
 
 from .base import BlockRendererRegistry, RenderContext
-from .figure import add_figure_media
+from .figure import add_figure_media, add_picture_maybe_svg
 from .table import _prevent_row_split, apply_table_borders
 
 
@@ -70,7 +70,7 @@ def _add_cell_image(paragraph, value: FormCell, span_width_emu: int, context: Re
         kwargs["height"] = Cm(value.image_height_cm)
     if not kwargs:
         kwargs["width"] = Emu(max(1, span_width_emu))
-    paragraph.add_run().add_picture(str(image_path), **kwargs)
+    add_picture_maybe_svg(paragraph, image_path, temp_dir=context.temp_dir, **kwargs)
 
 
 @BlockRendererRegistry.register("form")

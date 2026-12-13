@@ -32,6 +32,18 @@ def _data(figure):
     """Use resolved resource values so previews follow filtering and computations."""
     if isinstance(figure, models.MultiSeriesFigure):
         return ["Категория", *figure.series], zip(figure.labels, *figure.series.values())
+    if isinstance(figure, models.RadarFigure):
+        series_map = figure.resolved_series()
+        return ["Критерий", *series_map], zip(figure.labels, *series_map.values())
+    if isinstance(figure, models.MultiScatterFigure):
+        x_label = figure.options.xlabel or "X"
+        y_label = figure.options.ylabel or "Y"
+        rows = [
+            (name, x, y)
+            for name, series in figure.series.items()
+            for x, y in zip(series.x, series.y)
+        ]
+        return ["Серия", x_label, y_label], rows
     if isinstance(figure, models.ComboFigure):
         all_series = dict(figure.bar_series())
         for name, values in figure.line_series().items():
@@ -41,13 +53,35 @@ def _data(figure):
     if isinstance(figure, models.SequenceFigure):
         labels = {p.id: p.label for p in figure.participants}
         rows = []
-        for event in figure.events:
-            if isinstance(event, models.SequenceMessage):
-                rows.append((labels[event.from_id], labels[event.to_id], event.text))
-            else:
-                target = ", ".join(labels[p] for p in event.participants)
-                rows.append((f"Заметка ({event.position})", target, event.text))
+
+        def collect_seq(events):
+            for event in events:
+                if isinstance(event, models.SequenceMessage):
+                    rows.append((labels[event.from_id], labels[event.to_id], event.text))
+                elif isinstance(event, models.SequenceNote):
+                    target = ", ".join(labels[p] for p in event.participants)
+                    rows.append((f"Заметка ({event.position})", target, event.text))
+                elif isinstance(event, models.SequenceBlock):
+                    collect_seq(event.events)
+                    for branch in event.branches:
+                        collect_seq(branch.events)
+
+        collect_seq(figure.events)
         return ["Источник", "Получатель", "Событие"], rows
+    if isinstance(figure, models.ClassFigure):
+        rows = [(rel.source, rel.kind, rel.target, rel.label) for rel in figure.relations]
+        if not rows:
+            rows = [
+                (cls.name, cls.stereotype or "", "", ", ".join(m.name for m in (*cls.fields, *cls.methods)))
+                for cls in figure.classes
+            ]
+        return ["Класс", "Отношение", "Цель", "Описание"], rows
+    if isinstance(figure, models.StateFigure):
+        labels = {s.id: (s.label or s.id) for s in figure.states}
+        rows = [(labels[tr.source], labels[tr.target], tr.label) for tr in figure.transitions]
+        if not rows:
+            rows = [(labels[s.id], s.kind, s.parent or "") for s in figure.states]
+        return ["Состояние", "Переход к", "Событие"], rows
     if isinstance(figure, models.ErFigure):
         rows = [
             (rel.left, f"{rel.left_cardinality}..{rel.right_cardinality}", rel.right, rel.label)

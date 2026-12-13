@@ -22,7 +22,7 @@ from .paths import (
     resolve_project_path,
     track_inputs,
 )
-from .presentation import PresentationConfig
+from .presentation import CodeComponent, CodeSlide, CompositionSlide, PresentationConfig
 from .presentation_style import PresentationStyleProfile
 from .resources import ImageFigure
 
@@ -231,6 +231,106 @@ def _resolve_code_blocks(config: DocumentConfig, root: Path) -> DocumentConfig:
         else:
             sections.append(section)
     return config.model_copy(update={"sections": sections}) if changed else config
+
+
+def _load_code_file(content_file: Path, root: Path) -> str:
+    path = resolve_project_path(root, content_file)
+    if not path.is_file():
+        raise ConfigLoadError(f"code file not found: {path}")
+    try:
+        return read_text(path)
+    except UnicodeDecodeError as error:
+        raise ConfigLoadError(f"code file is not UTF-8: {path}") from error
+
+
+def _resolve_slide_code(config: PresentationConfig, root: Path) -> PresentationConfig:
+    slides = []
+    changed = False
+    for slide in config.slides:
+        if isinstance(slide, CodeSlide) and slide.content_file is not None:
+            text = _load_code_file(slide.content_file, root)
+            slide = CodeSlide.model_validate({**slide.model_dump(exclude={"content_file", "code"}), "code": text})
+            changed = True
+        elif isinstance(slide, CompositionSlide):
+            components = []
+            comp_changed = False
+            for comp in slide.components:
+                if isinstance(comp, CodeComponent) and comp.content_file is not None:
+                    text = _load_code_file(comp.content_file, root)
+                    comp = CodeComponent.model_validate(
+                        {**comp.model_dump(exclude={"content_file", "code"}), "code": text}
+                    )
+                    comp_changed = True
+                components.append(comp)
+            if comp_changed:
+                slide = slide.model_copy(update={"components": components})
+                changed = True
+        slides.append(slide)
+    return config.model_copy(update={"slides": slides}) if changed else config
+
+
+def _walk_slide_strings(value, out: list[str]) -> None:
+    if isinstance(value, str):
+        if "{{cite:" in value:
+            out.append(value)
+    elif isinstance(value, list):
+        for item in value:
+            _walk_slide_strings(item, out)
+    elif isinstance(value, dict):
+        is_code = value.get("type") == "code"
+        for key, item in value.items():
+            if is_code and key == "code":
+                continue
+            _walk_slide_strings(item, out)
+
+
+def _replace_slide_strings(value, replacer):
+    if isinstance(value, str):
+        return replacer(value) if "{{cite:" in value else value
+    if isinstance(value, list):
+        return [_replace_slide_strings(item, replacer) for item in value]
+    if isinstance(value, dict):
+        is_code = value.get("type") == "code"
+        return {
+            key: (item if (is_code and key == "code") else _replace_slide_strings(item, replacer))
+            for key, item in value.items()
+        }
+    return value
+
+
+def _resolve_presentation_citations(
+    config: PresentationConfig, parent_doc: DocumentConfig | None
+) -> tuple[PresentationConfig, list[str] | None]:
+    raw_slides = [slide.model_dump(mode="python", by_alias=True, exclude_unset=True) for slide in config.slides]
+    raw_tables = [table.model_dump(mode="python", by_alias=True, exclude_unset=True) for table in config.resources.tables]
+    raw_figures = [fig.model_dump(mode="python", by_alias=True, exclude_unset=True) for fig in config.resources.figures]
+    found: list[str] = []
+    _walk_slide_strings(raw_slides, found)
+    _walk_slide_strings(raw_tables, found)
+    _walk_slide_strings(raw_figures, found)
+
+    if parent_doc is None:
+        return config, None
+
+    from docgen.project.citations import CitationRegistry
+
+    # Validate citation syntax and sync numbering with source_document.
+    for text in found:
+        list(iter_citation_ids(text))
+    registry = CitationRegistry.from_document_and_texts(parent_doc, found)
+    sources_list = [registry.format_entry(entry) for _, entry in registry.used_entries()]
+    if not found:
+        return config, sources_list
+
+    new_slides = _replace_slide_strings(raw_slides, registry.replace)
+    new_tables = _replace_slide_strings(raw_tables, registry.replace)
+    new_figures = _replace_slide_strings(raw_figures, registry.replace)
+    updated_data = {
+        **dict(config),
+        "slides": new_slides,
+        "resources": {"tables": new_tables, "figures": new_figures},
+    }
+    return PresentationConfig.model_validate(updated_data), sources_list
 
 
 def _validate_document(config: DocumentConfig, linked: bool, metrics: dict):
@@ -465,12 +565,16 @@ def _load(
         else:
             from .presentation import resolve_slides
 
+            config = _resolve_slide_code(config, root)
+            config, synced_sources = _resolve_presentation_citations(
+                config, raw_parent.config if raw_parent else None
+            )
             config = resolve_slides(
                 config,
                 _slide_sources(raw_parent.config) if raw_parent else [],
                 charts_only=charts_only,
                 document_contents=_document_contents(raw_parent.config) if raw_parent else None,
-                document_sources=_document_sources(raw_parent.config) if raw_parent else None,
+                document_sources=synced_sources,
             )
         validate_components(config)
         return LoadedProject(

@@ -25,17 +25,18 @@ docgen build ./slides
 | Задача | Типы слайдов |
 |---|---|
 | Открыть, разбить на разделы, структурировать или завершить выступление | `title`, `section_divider`, `contents`, `sources`, `thanks` |
-| Показать текст, список, две колонки, формулу или цитату | `text`, `bullets`, `two_column`, `formula`, `quote` |
+| Показать текст, список, две колонки, код, формулу или цитату | `text`, `bullets`, `two_column`, `code`, `formula`, `quote` |
 | Вставить [таблицу, изображение или диаграмму](../data/REFERENCE.ru.md#таблицы-и-рисунки) | `table`, `figure`, `chart`, `gallery`, `charts` |
 | Показать [KPI-показатели, этапы или сроки](#числа-этапы-и-даты) | `metrics`, `steps`, `timeline` |
 | [Скомбинировать несколько элементов](#диаграмма-и-текст-на-одном-слайде) | `composition` |
 | [Взять содержимое напрямую из документа](#слайды-из-документа) | `linked`, `outline` |
 
 > [!NOTE]
-> - Каждый пункт списка остаётся **одним абзацем**; для переноса строки внутри пункта используйте `\n`.
-> - Задайте `"markup": "markdown"` в `text`, `bullets`, `two_column`, `quote` и компонентах `text` / `bullets` / `quote` внутри `composition` для нативных run'ов PowerPoint (**жирный**, *курсив*, `код`, безопасные HTTP(S)-ссылки), корректного учёта переполнения и HTML-превью.
-> - Используйте `section_divider` (`title`, опционально `subtitle` и `number`) для разделителей глав и `formula` (`expression`, `format: "unicode" | "latex"`, опционально `caption` / `explanations`) как отдельный слайд или компонент композиции для нативных формул OMML в PowerPoint.
-> - Любому слайду можно добавить заметки докладчика `notes` и целое положительное число секунд `duration_seconds` (для автоперехода, проверки длительности и экспорта речи доклада через `docgen build --speech`).
+> - **Вложенные и нумерованные списки:** `bullets`, `two_column` и компонент `bullets` поддерживают `"list_style": "bullet" | "numbered"` и элементы либо как строки, либо как объекты `{"text": "...", "level": 0..3}` / вложенные `"children": [...]`. Каждый пункт остаётся **одним абзацем**; для переноса строки внутри пункта используйте `\n`.
+> - **Слайды и компоненты с кодом:** `{"type": "code", "title": "...", "code": "...", "language": "python", "line_numbers": true, "caption": "..."}` (либо `"content_file": "snippets/app.py"` в пределах project root) подсвечивает синтаксис через ленивый `Pygments` (с детерминированным моноширинным fallback) и использует настройки `styles.code` и `code` (`background_color`, `border_color`, `border_width_pt`, `syntax_highlight`, `syntax_theme`).
+> - **Таблицы 2.0:** слайды и компоненты `table` поддерживают `"markup": "markdown"`, `"math": "unicode" | "latex"` (встроенные `\(...\)`), `"column_alignments"` (`"left" | "center" | "right"`), `"zebra_fill_color"`, `"highlight_rows"` и `"highlight_columns"` (индексы проверяются до рендеринга).
+> - **Markdown и OMML:** задайте `"markup": "markdown"` в `text`, `bullets`, `two_column`, `quote`, `table` и соответствующих компонентах `composition` для нативных run'ов PowerPoint (**жирный**, *курсив*, `код`, безопасные HTTP(S)-ссылки) и HTML-превью. Используйте `section_divider` (`title`, опционально `subtitle` и `number`) для разделителей глав и `formula` (`expression`, `format: "unicode" | "latex"`, опционально `caption` / `explanations`) для нативных формул OMML в PowerPoint.
+> - **Цитаты на слайдах и тайминг:** при подключённом `"source_document"` слайды поддерживают `{{cite:...}}`, синхронизированные с библиографией документа и `{"type": "sources", "from_document": true}`. Любой слайд также принимает `"variant"` (имя варианта из `style_profile.variants`), заметки `notes` и `duration_seconds` (для правил длительности и экспорта речи `docgen build --speech`).
 > - Длинный текст **не разбивается автоматически** на дополнительные слайды — отслеживайте переполнение с помощью `docgen check`.
 
 ---
@@ -64,11 +65,14 @@ docgen build ./slides
 |---|---|
 | `color_role` и `color` | `color_role` (`"text"`, `"title"` или `"accent"`) берёт цвет из палитры профиля. Явный hex-цвет `color` (например `"#324152"`) имеет приоритет; `"color": null` возвращает цвет палитры |
 | Роли заголовков | `cover_title` оформляет титульный слайд, `title` — обычные слайды, `divider_number` / `divider_title` / `divider_subtitle` — слайд `section_divider`, а `closing_title` — заключительный слайд `thanks` |
-| Сквозные элементы (`slide_number`, `footer`, `logo`) | Настройте `slide_number` (`enabled`, `format: "{number} / {total}"`, `box`, `show_on_first`, `show_on_last`), `footer` (`text`, `box`, `show_on_first`, `show_on_last`) и `logo` (`path`, `box`, `show_on_first`, `show_on_last` с проверкой project root и preflight изображения). Оформление текста задаётся в `styles.slide_number` и `styles.footer` |
+| Варианты слайдов (`variants`) | Задайте именованные палитры в `style_profile.variants` (частичное переопределение `background_color`, `text_color`, `title_color`, `accent_color`, `card_fill_color`, `card_border_color`) и выбирайте их на слайде через `"variant": "dark"` (проверяется до рендеринга) |
+| Карточки | Параметры `card_fill_color`, `card_border_color`, `card_border_width_pt` и `card_accent_bar` (по умолчанию выключены) оформляют карточки в `metrics`, `steps`, `timeline`, `quote` и слотах `composition` в PPTX, HTML и Tk |
+| Сквозные элементы (`slide_number`, `footer`, `logo`, `progress_bar`, `section_header`) | Настройте `slide_number` (`enabled`, `format: "{number} / {total}"`, `box`, `show_on_first`, `show_on_last`), `footer` (`text`, `box`, ...), `logo` (`path`, `box`, ...), `progress_bar` (`enabled`, `position: "top" \| "bottom"`, `height`, `color`, `track_color`, `show_on_first`, `show_on_last`) и `section_header` (`enabled`, `box`, `show_on_first`, `show_on_last` — автоматически подхватывает заголовок последнего `section_divider`). Оформление текста задаётся в `styles.slide_number`, `styles.footer` и `styles.section_header` |
+| Стиль кода (`styles.code`, `code`) | Моноширинный шрифт и кегль задаются в `styles.code`, а фон, рамка и подсветка — в `code` (`background_color`, `border_color`, `border_width_pt`, `syntax_highlight`, `syntax_theme`) |
 | Относительные координаты (`layout`) | `x`, `y`, `width`, `height` задаются в долях (`0.0`–`1.0`) ширины и высоты слайда и должны помещаться на нём. Для слайдов с подзаголовком используется `content_with_subtitle`, для зазора между колонками — `column_gap` |
 | Частичное переопределение | Изменение одного свойства роли или области сохраняет остальные значения этой роли по умолчанию |
 | Размеры и отступы | `slide_width_inches` / `slide_height_inches` (`1`–`56` дюймов), шрифты (`1`–`4000` пт), `text_margin_inches`, `bullet`, `table_header_fill_color`, `table_cell_fill_color` |
-| Изображения и таблицы | Картинки центрируются с сохранением пропорций; столбцы таблиц масштабируются под область; [объединение ячеек](../document/REFERENCE.ru.md#таблицы) сохраняется в PPTX и HTML |
+| Изображения и таблицы | Картинки центрируются с сохранением пропорций (поддерживаются PNG, JPEG и проверенные `.svg` с `<asvg:svgBlip>` и PNG-fallback); столбцы таблиц масштабируются под область; [объединение ячеек](../document/REFERENCE.ru.md#таблицы), `column_alignments`, `zebra_fill_color` и подсветка строк/столбцов сохраняются в PPTX и HTML |
 
 ---
 
@@ -112,13 +116,13 @@ docgen build ./slides
 
 | Слайд / компонент | Что создаётся в PPTX | Когда выбирать |
 |---|---|---|
-| `{"type": "chart", "ref": "time"}` | Нативная диаграмма PowerPoint со встроенной таблицей | `bar`, `horizontal_bar`, `grouped_bar`, `stacked_bar`, `line`, `multi_line`, `scatter`, `pie`, `donut` — редактируется в PowerPoint, поддерживает `xlim`/`ylim`, подписи осей, сетку, `value_decimals`, `value_suffix` и `legend: "off"` |
-| `{"type": "figure", "ref": "time"}` | Изображение PNG высокой чёткости из Matplotlib | Полное визуальное совпадение с Word, специфические опции Matplotlib (`reference_lines`, `error_bars`) и остальные типы (`combo`, `heatmap`, `waterfall`, `pareto`, `gantt`, `sequence`, `er`, `mermaid` и др.) |
+| `{"type": "chart", "ref": "time"}` | Нативная диаграмма PowerPoint со встроенной таблицей | `bar`, `horizontal_bar`, `grouped_bar`, `stacked_bar`, `line`, `multi_line`, `area`, `combo` (со второй осью), `scatter`, `pie`, `donut` — редактируется в PowerPoint, поддерживает `xlim`/`ylim`, подписи осей, сетку, `value_decimals`, `value_suffix` и `legend: "off"` |
+| `{"type": "figure", "ref": "time", "vector": true}` | PNG высокой чёткости из Matplotlib (или векторный `<asvg:svgBlip>` + PNG-fallback при `"vector": true` или `chart_style.vector: true`) | Полное визуальное совпадение с Word, опции Matplotlib (`reference_lines`, `error_bars`, `bands`, `annotations`, `xscale`/`yscale`) и все типы диаграмм и Mermaid 2.0 (`radar`, `stacked_horizontal_bar`, `stacked_bar_100`, `multi_scatter`, `heatmap`, `waterfall`, `pareto`, `gantt`, `sequence`, `er`, `class`, `state`, `mermaid` и др.) |
 
 ### Встроенные и пользовательские макеты `composition`
 
 - **Встроенные макеты:** `"single"` (слот `content`) и `"two-columns"` (слоты `left`, `right`). Каждый слот используется не более одного раза.
-- **Доступные компоненты:** `text` (опциональные `role`: `body`, `column_title`, `subtitle` или `caption` и `markup: "markdown"`), `bullets` (опционально `markup: "markdown"`), `formula` (`expression`, `format`, опционально `caption`), `figure`, `chart`, `table`, `metric`, `step` и `quote` (опционально `markup: "markdown"`).
+- **Доступные компоненты:** `text` (опциональные `role`: `body`, `column_title`, `subtitle` или `caption` и `markup: "markdown"`), `bullets` (`list_style`, вложенные пункты, `markup: "markdown"`), `code` (`code` или `content_file`, `language`, `line_numbers`, `caption`), `formula` (`expression`, `format`, опционально `caption`), `figure` (опционально `vector: true`), `chart`, `table` (`markup`, `math`, `column_alignments`, `zebra_fill_color`, `highlight_rows`/`highlight_columns`), `metric`, `step` и `quote` (опционально `markup: "markdown"`).
 - **Собственные макеты:** Опишите именованные области в долях слайда в `style_profile.layout.compositions` и укажите `"layout": "wide-plot"` на слайде:
 
 ```json
@@ -259,11 +263,11 @@ flowchart LR
 
 | Синтаксис | Что происходит |
 |---|---|
-| `{"type": "linked", "source": "<id>"}` | Абзац становится текстовым слайдом, список — пунктами, заголовок — названием, формула — слайдом `formula`, рисунок/таблица сохраняют ссылку на ресурс, а раздел собирается в список пунктов. Явный `title` заменяет вычисленный заголовок |
+| `{"type": "linked", "source": "<id>"}` | Абзац становится текстовым слайдом, список — пунктами (маркированным или нумерованным), блок кода — слайдом `code`, заголовок — названием, формула — слайдом `formula`, рисунок/таблица сохраняют ссылку на ресурс, а раздел собирается в список пунктов. Явный `title` заменяет вычисленный заголовок |
 | `{"type": "bullets", "source": "document.<id>"}` (или `text`) | Привязывает конкретный тип слайда к совместимому блоку документа без дублирования текста |
 | `{"type": "outline", "roles": ["result"]}` | Разворачивает все элементы с указанными ролями в порядке документа (без `roles` включаются все поддерживаемые элементы с ID или ролью — не помечайте одновременно раздел и его дочерние блоки, чтобы избежать повторов) |
 | `{"type": "contents", "from_document": true}` | Автоматически собирает план выступления из заголовков уровня 1 документа `source_document` |
-| `{"type": "sources", "from_document": true}` | Автоматически подставляет использованную библиографию из `source_document` |
+| `{"type": "sources", "from_document": true}` | Автоматически подставляет использованную библиографию из `source_document` и цитаты `{{cite:...}}` со слайдов |
 
 > [!TIP]
 > Если в `presentation.json` не указан свой блок `resources`, презентация автоматически использует каталог ресурсов исходного документа.

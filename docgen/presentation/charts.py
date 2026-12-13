@@ -2,19 +2,25 @@
 
 from io import BytesIO
 
+from lxml import etree
 from matplotlib.colors import to_hex
 from pptx.chart.data import CategoryChartData, XyChartData
 from pptx.dml.color import RGBColor
 from pptx.enum.chart import XL_CHART_TYPE, XL_DATA_LABEL_POSITION
 from xlsxwriter import Workbook
 
-from docgen.config.resources import MultiSeriesFigure, ScatterFigure
+from docgen.config.resources import ComboFigure, MultiSeriesFigure, ScatterFigure
+
+_C_NS = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+_A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 
 _CHART_TYPES = {
     "bar": XL_CHART_TYPE.COLUMN_CLUSTERED,
     "horizontal_bar": XL_CHART_TYPE.BAR_CLUSTERED,
     "line": XL_CHART_TYPE.LINE,
     "multi_line": XL_CHART_TYPE.LINE,
+    "area": XL_CHART_TYPE.AREA,
+    "combo": XL_CHART_TYPE.COLUMN_CLUSTERED,
     "grouped_bar": XL_CHART_TYPE.COLUMN_CLUSTERED,
     "stacked_bar": XL_CHART_TYPE.COLUMN_STACKED,
     "pie": XL_CHART_TYPE.PIE,
@@ -49,6 +55,14 @@ class _XyData(_LiteralWorkbook, XyChartData):
     pass
 
 
+def _c(tag: str) -> str:
+    return f"{{{_C_NS}}}{tag}"
+
+
+def _a(tag: str) -> str:
+    return f"{{{_A_NS}}}{tag}"
+
+
 def _data(resource):
     if isinstance(resource, ScatterFigure):
         data = _XyData()
@@ -58,7 +72,12 @@ def _data(resource):
         return data
     data = _CategoryData()
     data.categories = resource.labels
-    if isinstance(resource, MultiSeriesFigure):
+    if isinstance(resource, ComboFigure):
+        for name, values in resource.bar_series().items():
+            data.add_series(name, values)
+        for name, values in resource.line_series().items():
+            data.add_series(name, values)
+    elif isinstance(resource, MultiSeriesFigure):
         for name, values in resource.series.items():
             data.add_series(name, values)
     else:
@@ -66,11 +85,126 @@ def _data(resource):
     return data
 
 
+def _apply_combo_xml(chart, resource: ComboFigure) -> None:
+    from docgen.diagrams.base import palette
+
+    plot_area = chart._chartSpace.chart.plotArea
+    bar_chart = plot_area.find(_c("barChart"))
+    if bar_chart is None:
+        return
+    bar_count = len(resource.bar_series())
+    all_sers = bar_chart.findall(_c("ser"))
+    bar_sers = all_sers[:bar_count]
+    line_sers = all_sers[bar_count:]
+
+    colors = palette(resource) or []
+    hex_colors = [to_hex(color)[1:].upper() for color in colors]
+    for idx, ser in enumerate(bar_sers):
+        if hex_colors:
+            sp_pr = ser.find(_c("spPr"))
+            if sp_pr is None:
+                sp_pr = etree.Element(_c("spPr"))
+                ser.append(sp_pr)
+            for old in list(sp_pr):
+                sp_pr.remove(old)
+            fill = etree.SubElement(sp_pr, _a("solidFill"))
+            etree.SubElement(fill, _a("srgbClr"), val=hex_colors[idx % len(hex_colors)])
+
+    opts = resource.options
+    use_secondary = bool(
+        opts.secondary_axis or opts.secondary_ylabel is not None or opts.secondary_ylim is not None
+    )
+    bar_ax_ids = [ax.get("val") for ax in bar_chart.findall(_c("axId"))]
+    if use_secondary:
+        existing_ids = {
+            int(node.get("val"))
+            for node in plot_area.findall(f".//{_c('axId')}")
+            if node.get("val") and node.get("val").isdigit()
+        }
+        cat2_id = str(max(existing_ids, default=60000000) + 1)
+        val2_id = str(int(cat2_id) + 1)
+        line_ax_ids = [cat2_id, val2_id]
+    else:
+        line_ax_ids = bar_ax_ids
+
+    line_chart = etree.Element(_c("lineChart"))
+    etree.SubElement(line_chart, _c("grouping"), val="standard")
+    for l_idx, ser in enumerate(line_sers):
+        bar_chart.remove(ser)
+        if hex_colors:
+            color_hex = hex_colors[(bar_count + l_idx) % len(hex_colors)]
+            sp_pr = ser.find(_c("spPr"))
+            if sp_pr is None:
+                sp_pr = etree.Element(_c("spPr"))
+                ser.insert(min(3, len(ser)), sp_pr)
+            for old in list(sp_pr):
+                sp_pr.remove(old)
+            ln = etree.SubElement(sp_pr, _a("ln"), w="25400")
+            fill = etree.SubElement(ln, _a("solidFill"))
+            etree.SubElement(fill, _a("srgbClr"), val=color_hex)
+        line_chart.append(ser)
+    if opts.show_values:
+        dlbls = etree.SubElement(line_chart, _c("dLbls"))
+        etree.SubElement(dlbls, _c("dLblPos"), val="t")
+        etree.SubElement(dlbls, _c("showLegendKey"), val="0")
+        etree.SubElement(dlbls, _c("showVal"), val="1")
+        etree.SubElement(dlbls, _c("showCatName"), val="0")
+        etree.SubElement(dlbls, _c("showSerName"), val="0")
+        etree.SubElement(dlbls, _c("showPercent"), val="0")
+    etree.SubElement(line_chart, _c("marker"), val="1")
+    for ax_id in line_ax_ids:
+        etree.SubElement(line_chart, _c("axId"), val=ax_id)
+
+    bar_index = list(plot_area).index(bar_chart)
+    plot_area.insert(bar_index + 1, line_chart)
+
+    if use_secondary:
+        val2 = etree.SubElement(plot_area, _c("valAx"))
+        etree.SubElement(val2, _c("axId"), val=val2_id)
+        scaling = etree.SubElement(val2, _c("scaling"))
+        etree.SubElement(scaling, _c("orientation"), val="minMax")
+        if opts.secondary_ylim:
+            etree.SubElement(scaling, _c("max"), val=str(opts.secondary_ylim[1]))
+            etree.SubElement(scaling, _c("min"), val=str(opts.secondary_ylim[0]))
+        etree.SubElement(val2, _c("delete"), val="0")
+        etree.SubElement(val2, _c("axPos"), val="r")
+        if opts.secondary_ylabel:
+            title_el = etree.SubElement(val2, _c("title"))
+            tx = etree.SubElement(title_el, _c("tx"))
+            rich = etree.SubElement(tx, _c("rich"))
+            etree.SubElement(rich, _a("bodyPr"), rot="-5400000", vert="horz")
+            etree.SubElement(rich, _a("lstStyle"))
+            p = etree.SubElement(rich, _a("p"))
+            r = etree.SubElement(p, _a("r"))
+            t = etree.SubElement(r, _a("t"))
+            t.text = opts.secondary_ylabel
+            etree.SubElement(title_el, _c("layout"))
+            etree.SubElement(title_el, _c("overlay"), val="0")
+        etree.SubElement(val2, _c("numFmt"), formatCode="General", sourceLinked="1")
+        etree.SubElement(val2, _c("tickLblPos"), val="nextTo")
+        etree.SubElement(val2, _c("crossAx"), val=cat2_id)
+        etree.SubElement(val2, _c("crosses"), val="max")
+        etree.SubElement(val2, _c("crossBetween"), val="between")
+
+        cat2 = etree.SubElement(plot_area, _c("catAx"))
+        etree.SubElement(cat2, _c("axId"), val=cat2_id)
+        cat_scaling = etree.SubElement(cat2, _c("scaling"))
+        etree.SubElement(cat_scaling, _c("orientation"), val="minMax")
+        etree.SubElement(cat2, _c("delete"), val="1")
+        etree.SubElement(cat2, _c("axPos"), val="b")
+        etree.SubElement(cat2, _c("tickLblPos"), val="none")
+        etree.SubElement(cat2, _c("crossAx"), val=val2_id)
+        etree.SubElement(cat2, _c("crosses"), val="autoZero")
+        etree.SubElement(cat2, _c("auto"), val="1")
+        etree.SubElement(cat2, _c("lblAlgn"), val="ctr")
+        etree.SubElement(cat2, _c("lblOffset"), val="100")
+
+
 def add_chart(slide, geometry, resource):
     shape = slide.shapes.add_chart(_CHART_TYPES[resource.type], *geometry, _data(resource))
     chart = shape.chart
     chart.has_title = False
-    multi = isinstance(resource, MultiSeriesFigure)
+    multi = isinstance(resource, (MultiSeriesFigure, ComboFigure))
     circular = resource.type in ("pie", "donut")
     chart.has_legend = circular or (multi and resource.options.legend != "off")
     if chart.has_legend:
@@ -85,7 +219,10 @@ def add_chart(slide, geometry, resource):
             plot.data_labels.show_percentage = True
     else:
         _axes(chart, resource)
-    _colors(chart, resource)
+    if isinstance(resource, ComboFigure):
+        _apply_combo_xml(chart, resource)
+    else:
+        _colors(chart, resource)
     return shape
 
 
@@ -137,6 +274,11 @@ def _colors(chart, resource):
         series.marker.format.fill.solid()
         series.marker.format.fill.fore_color.rgb = palette_rgb[0]
         series.marker.format.line.color.rgb = palette_rgb[0]
+        return
+    if resource.type == "area":
+        fill = chart.series[0].format.fill
+        fill.solid()
+        fill.fore_color.rgb = palette_rgb[0]
         return
     targets = chart.series if isinstance(resource, MultiSeriesFigure) else chart.series[0].points
     for index, target in enumerate(targets):

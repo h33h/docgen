@@ -39,7 +39,7 @@ class Preview(tk.Canvas):
         self.profile = config.style_profile
         self.scale = 96 / 72
         if subject in {"slides", "components"}:
-            self._slide(config, config.slides[index], subject == "components")
+            self._slide(config, index, subject == "components")
         else:
             width = self.width - 32
             paper = self.create_rectangle(
@@ -130,10 +130,12 @@ class Preview(tk.Canvas):
         if bounds:
             self.configure(scrollregion=(0, 0, self.width + 24, bounds[3] + 12))
 
-    def _slide(self, config, slide, show_slots):
-        from docgen.config.presentation_layout import slide_regions
+    def _slide(self, config, slide_index: int, show_slots):
+        from docgen.config.presentation_layout import chrome_regions, section_titles, slide_regions
 
-        profile = config.style_profile
+        slide = config.slides[slide_index]
+        profile = config.style_profile.for_variant(slide.variant)
+        self.profile = profile
         scale = min(self.width / profile.slide_width_inches, self.height / profile.slide_height_inches)
         self.scale = scale / 72
         width = scale * profile.slide_width_inches
@@ -144,14 +146,60 @@ class Preview(tk.Canvas):
         def coords(box):
             return x0 + box.x * width, 12 + box.y * height, box.width * width, box.height * height
 
-        for region in slide_regions(config, slide, self.resources):
+        sec_titles = section_titles(config.slides)
+        regions = list(slide_regions(config, slide, self.resources))
+        chrome = list(
+            chrome_regions(profile, slide_index + 1, len(config.slides), section_title=sec_titles[slide_index])
+        )
+        for region in (*regions, *chrome):
             x, y, w, h = coords(region.box)
-            if region.role == "figure":
+            if region.role == "card":
+                self.create_rectangle(
+                    x,
+                    y,
+                    x + w,
+                    y + h,
+                    fill=profile.card_fill_color or "",
+                    outline=profile.card_border_color or "",
+                    width=max(1, round(profile.card_border_width_pt)) if profile.card_border_color else 0,
+                )
+                if profile.card_accent_bar:
+                    bar_h = max(2, min(6, h * 0.08))
+                    self.create_rectangle(x, y, x + w, y + bar_h, fill=profile.accent_color, outline="")
+            elif region.role == "figure":
                 self._image(region.value, x, y, w, h)
+            elif region.role == "logo" and region.image_path is not None and region.image_path.is_file():
+                self._image_file(region.image_path, x, y, w, h)
             elif region.role == "table":
-                self._table(region.value, x, y, w, h)
-            elif region.role == "rule":
+                self._table(region.value, x, y, w, h, table_options=region.table_options)
+            elif region.role in {"rule", "progress_bar", "progress_track"}:
                 self.create_rectangle(x, y, x + w, y + h, fill=region.value, outline="")
+            elif region.role == "code":
+                code_cfg = profile.code
+                self.create_rectangle(
+                    x,
+                    y,
+                    x + w,
+                    y + h,
+                    fill=code_cfg.background_color or "",
+                    outline=code_cfg.border_color or "",
+                    width=max(1, round(code_cfg.border_width_pt)) if code_cfg.border_color else 0,
+                )
+                raw_lines = region.value.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+                if region.line_numbers and raw_lines:
+                    pad = len(str(len(raw_lines)))
+                    text = "\n".join(f"{n:>{pad}}  {line}" for n, line in enumerate(raw_lines, 1))
+                else:
+                    text = region.value
+                self.create_text(
+                    x + 4,
+                    y + 4,
+                    width=max(1, w - 8),
+                    anchor="nw",
+                    justify="left",
+                    text=text,
+                    **self._appearance("code"),
+                )
             else:
                 style = getattr(profile.styles, region.role)
                 align = style.alignment.value
@@ -175,6 +223,19 @@ class Preview(tk.Canvas):
                     *self.slots[slot], dash=(3, 3), outline="#007975", tags=("slot:" + slot,)
                 )
 
+    def _image_file(self, path: Path, x, y, width, height):
+        with TemporaryDirectory(prefix="docgen-preview-") as directory:
+            target = path
+            if path.suffix.lower() == ".svg":
+                from docgen.config.svg import rasterize_svg_to_png, validate_svg
+
+                target = rasterize_svg_to_png(validate_svg(path), Path(directory) / "svg.png")
+            with Image.open(target) as source:
+                source.thumbnail((max(1, int(width)), max(1, int(height))))
+                picture = ImageTk.PhotoImage(source, master=self)
+        self.images.append(picture)
+        self.create_image(x + width / 2, y + height / 2, image=picture)
+
     def slot_at(self, event):
         x, y = self.canvasx(event.x), self.canvasy(event.y)
         return next((name for name, (l, t, r, b) in self.slots.items() if l <= x <= r and t <= y <= b), None)
@@ -183,7 +244,12 @@ class Preview(tk.Canvas):
         figure = self.resources.figure(ref)
         with TemporaryDirectory(prefix="docgen-preview-") as directory:
             if figure.type == "image":
-                path = figure.path
+                if figure.path.suffix.lower() == ".svg":
+                    from docgen.config.svg import rasterize_svg_to_png, validate_svg
+
+                    path = rasterize_svg_to_png(validate_svg(figure.path), Path(directory) / "svg.png")
+                else:
+                    path = figure.path
             else:
                 from docgen.diagrams import DiagramRegistry
 
@@ -210,10 +276,14 @@ class Preview(tk.Canvas):
             options["font"] = (family, -min(size, max_size or size), weight, slant)
         return options
 
-    def _table(self, ref, x, y, width, height=None, *, block=None):
+    def _table(self, ref, x, y, width, height=None, *, block=None, table_options=None):
         data = self.resources.table(ref)
-        markup = block.effective_markup(data) if block is not None else data.markup
-        math = block.effective_math(data) if block is not None else data.math
+        opt = block if block is not None else table_options
+        markup = opt.effective_markup(data) if opt is not None else data.markup
+        math = opt.effective_math(data) if opt is not None else data.math
+        zebra = getattr(table_options, "zebra_fill_color", None) if table_options is not None else None
+        hl_rows = set(getattr(table_options, "highlight_rows", ())) if table_options is not None else set()
+        hl_cols = set(getattr(table_options, "highlight_columns", ())) if table_options is not None else set()
         rows = ([data.headers] if data.headers else []) + data.rows
         column_width = width / len(rows[0])
         row_height = height / len(rows) if height else 24
@@ -223,19 +293,31 @@ class Preview(tk.Canvas):
             body_idx = ri - int(bool(data.headers))
             if isinstance(self.profile, DocumentStyleProfile):
                 tbl_style = self.profile.tables
-                fill = (
+                base_fill = (
                     tbl_style.header_fill_color
                     if header
                     else (tbl_style.zebra_fill_color if body_idx % 2 == 1 else None)
                 )
                 outline = (tbl_style.border_color or "#adbec3") if tbl_style.borders == "grid" else ""
             else:
-                fill = self.profile.table_header_fill_color if header else self.profile.table_cell_fill_color
+                if header:
+                    base_fill = self.profile.table_header_fill_color
+                elif body_idx in hl_rows:
+                    base_fill = self.profile.highlight_fill_color()
+                elif zebra and body_idx % 2 == 1:
+                    base_fill = zebra
+                else:
+                    base_fill = self.profile.table_cell_fill_color
                 outline = "#adbec3"
             role = "table_header" if header else "table_cell"
             appearance = self._appearance(role, max(5, int(row_height * 0.7)))
             for ci, value in enumerate(row):
                 left = x + ci * column_width
+                fill = (
+                    self.profile.highlight_fill_color()
+                    if (not header and not isinstance(self.profile, DocumentStyleProfile) and ci in hl_cols)
+                    else base_fill
+                )
                 self.create_rectangle(
                     left,
                     top,

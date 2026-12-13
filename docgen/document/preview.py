@@ -50,6 +50,10 @@ _PAGEREF_ONLY = re.compile(r"(\{\{pageref:([\w.-]+)\}\})")
 
 
 def _file_data_uri(path: Path) -> str:
+    if path.suffix.lower() == ".svg":
+        from docgen.config.svg import validate_svg
+
+        return "data:image/svg+xml;base64," + b64encode(validate_svg(path)).decode("ascii")
     with Image.open(path) as pic:
         mime = pic.get_format_mimetype() or "application/octet-stream"
     return f"data:{mime};base64," + b64encode(path.read_bytes()).decode("ascii")

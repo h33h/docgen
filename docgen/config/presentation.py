@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -9,15 +10,18 @@ from pydantic import Field, FiniteFloat, PrivateAttr, StrictInt, model_validator
 
 from docgen.components import extend
 
-from .common import StrictModel
-from .math import MathFormat, latex_xml
+from .common import Alignment, StrictModel
+from .math import MathFormat, latex_xml, validate_inline_syntax
 from .native_charts import NATIVE_CHARTS
 from .presentation_style import PresentationStyleProfile, SlideBox
 from .project import ProjectBase
-from .resources import ResourcesConfig
+from .resources import ResourcesConfig, TableResource
+from .style_common import HexColor
 
 Name = Annotated[str, Field(min_length=1)]
 Placeholder = Annotated[int, Field(ge=0, strict=True)] | Name
+ListStyle = Literal["bullet", "numbered"]
+NonNegativeInt = Annotated[StrictInt, Field(ge=0)]
 
 
 def _validate_markdown(markup: Literal["markdown"] | None, *values: str | None) -> None:
@@ -30,10 +34,58 @@ def _validate_markdown(markup: Literal["markdown"] | None, *values: str | None) 
             inline_spans(value, markup)
 
 
+class SlideListItem(StrictModel):
+    text: str = Field(min_length=1)
+    level: int = Field(default=0, ge=0, le=3, strict=True)
+    children: list["ListItemInput"] = Field(default_factory=list)
+
+
+ListItemInput = str | SlideListItem
+SlideListItem.model_rebuild()
+
+
+def flatten_list_items(items: Sequence[ListItemInput], base_level: int = 0) -> tuple[tuple[str, int], ...]:
+    """Flatten nested or level-annotated list items into (text, level) pairs (levels 0..3)."""
+    out: list[tuple[str, int]] = []
+    for item in items:
+        if isinstance(item, str):
+            if base_level > 3:
+                raise ValueError("list nesting level cannot exceed 3")
+            out.append((item, base_level))
+        else:
+            if "level" in item.model_fields_set:
+                eff_level = item.level
+                if base_level > 0 and eff_level < base_level:
+                    raise ValueError("nested list item level cannot be shallower than its parent")
+            else:
+                eff_level = base_level
+            if eff_level > 3:
+                raise ValueError("list nesting level cannot exceed 3")
+            out.append((item.text, eff_level))
+            if item.children:
+                out.extend(flatten_list_items(item.children, eff_level + 1))
+    return tuple(out)
+
+
+def list_item_prefixes(levels: Sequence[int], list_style: ListStyle | None, bullet: str) -> tuple[str, ...]:
+    """Compute exact prefix per flattened list item (bullet or per-level counter)."""
+    if list_style == "numbered":
+        counters = [0, 0, 0, 0]
+        prefixes: list[str] = []
+        for lvl in levels:
+            counters[lvl] += 1
+            for deeper in range(lvl + 1, 4):
+                counters[deeper] = 0
+            prefixes.append(f"{counters[lvl]}. ")
+        return tuple(prefixes)
+    return tuple(f"{bullet} " for _ in levels)
+
+
 class Slide(StrictModel):
     notes: str | None = None
     # PowerPoint's advTm is an unsigned 32-bit count of milliseconds.
     duration_seconds: int | None = Field(default=None, gt=0, le=4_294_967, strict=True)
+    variant: Name | None = None
     template_layout: Name | None = None
     template_bindings: dict[Name, Placeholder] = Field(default_factory=dict)
     _bindings: dict[str, tuple[int, SlideBox]] = PrivateAttr(default_factory=dict)
@@ -71,17 +123,19 @@ class TextSlide(Slide):
 class BulletsSlide(Slide):
     type: Literal["bullets"]
     title: str
-    items: list[str] | None = Field(default=None, min_length=1)
+    items: list[ListItemInput] | None = Field(default=None, min_length=1)
     source: Name | None = None
     subtitle: str | None = None
     markup: Literal["markdown"] | None = None
+    list_style: ListStyle = "bullet"
 
     @model_validator(mode="after")
     def check_content(self):
         if (self.items is None) == (self.source is None):
             raise ValueError("bullets slide requires exactly one of items or source")
         if self.items is not None:
-            _validate_markdown(self.markup, *self.items)
+            flat = flatten_list_items(self.items)
+            _validate_markdown(self.markup, *(text for text, _ in flat))
         return self
 
 
@@ -103,19 +157,53 @@ class ContentsSlide(Slide):
 class TwoColumnSlide(Slide):
     type: Literal["two_column"]
     title: str
-    left: list[str] = Field(min_length=1)
-    right: list[str] = Field(min_length=1)
+    left: list[ListItemInput] = Field(min_length=1)
+    right: list[ListItemInput] = Field(min_length=1)
     left_title: str | None = None
     right_title: str | None = None
     markup: Literal["markdown"] | None = None
+    list_style: ListStyle = "bullet"
 
     @model_validator(mode="after")
     def check_markup(self):
-        _validate_markdown(self.markup, *self.left, *self.right)
+        flat = (*flatten_list_items(self.left), *flatten_list_items(self.right))
+        _validate_markdown(self.markup, *(text for text, _ in flat))
         return self
 
 
-class TableSlide(Slide):
+class _TableFormattingMixin(StrictModel):
+    markup: Literal["markdown"] | None = None
+    math: MathFormat | None = None
+    column_alignments: list[Alignment] | None = None
+    zebra_fill_color: HexColor | None = None
+    highlight_rows: list[NonNegativeInt] = Field(default_factory=list)
+    highlight_columns: list[NonNegativeInt] = Field(default_factory=list)
+
+    def effective_markup(self, table: TableResource) -> Literal["markdown"] | None:
+        return self.markup if self.markup is not None else table.markup
+
+    def effective_math(self, table: TableResource) -> MathFormat | None:
+        return self.math if self.math is not None else table.math
+
+    def validate_for_table(self, table: TableResource, prefix: str) -> None:
+        width = len(table.rows[0])
+        row_count = len(table.rows)
+        if self.column_alignments is not None and len(self.column_alignments) != width:
+            raise ValueError(f"{prefix}: column_alignments must match table width ({width})")
+        for r in self.highlight_rows:
+            if r >= row_count:
+                raise ValueError(f"{prefix}: highlight_rows index {r} out of range (0..{row_count - 1})")
+        for c in self.highlight_columns:
+            if c >= width:
+                raise ValueError(f"{prefix}: highlight_columns index {c} out of range (0..{width - 1})")
+        markup = self.effective_markup(table)
+        math = self.effective_math(table)
+        if markup or math:
+            for cell in (*(table.headers or []), *(val for row in table.rows for val in row)):
+                validate_inline_syntax(cell, markup, math)
+
+
+class TableSlide(Slide, _TableFormattingMixin):
     type: Literal["table"]
     title: str | None = None
     ref: str
@@ -126,6 +214,7 @@ class FigureSlide(Slide):
     title: str | None = None
     ref: str
     caption: str | None = None
+    vector: bool = False
 
 
 class ChartSlide(Slide):
@@ -178,6 +267,27 @@ class FormulaSlide(Slide):
         return self
 
 
+class CodeSlide(Slide):
+    type: Literal["code"]
+    title: str | None = None
+    code: str | None = None
+    content_file: Path | None = None
+    language: str | None = None
+    caption: str | None = None
+    line_numbers: bool = False
+
+    def lines(self) -> list[str]:
+        if self.code is None:
+            return []
+        return self.code.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+
+    @model_validator(mode="after")
+    def check_code(self):
+        if (self.code is None) == (self.content_file is None):
+            raise ValueError("code slide requires exactly one of code or content_file")
+        return self
+
+
 class LinkedSlide(Slide):
     type: Literal["linked"]
     source: Name
@@ -207,16 +317,18 @@ class TextComponent(Component):
 
 class BulletsComponent(Component):
     type: Literal["bullets"]
-    items: list[str] = Field(min_length=1)
+    items: list[ListItemInput] = Field(min_length=1)
     markup: Literal["markdown"] | None = None
+    list_style: ListStyle = "bullet"
 
     @model_validator(mode="after")
     def check_markup(self):
-        _validate_markdown(self.markup, *self.items)
+        flat = flatten_list_items(self.items)
+        _validate_markdown(self.markup, *(text for text, _ in flat))
         return self
 
 
-class TableComponent(Component):
+class TableComponent(Component, _TableFormattingMixin):
     type: Literal["table"]
     ref: str
 
@@ -224,6 +336,7 @@ class TableComponent(Component):
 class FigureComponent(Component):
     type: Literal["figure"]
     ref: str
+    vector: bool = False
 
 
 class ChartComponent(Component):
@@ -241,6 +354,26 @@ class FormulaComponent(Component):
     def check_math(self):
         if self.format == "latex":
             latex_xml(self.expression)
+        return self
+
+
+class CodeComponent(Component):
+    type: Literal["code"]
+    code: str | None = None
+    content_file: Path | None = None
+    language: str | None = None
+    caption: str | None = None
+    line_numbers: bool = False
+
+    def lines(self) -> list[str]:
+        if self.code is None:
+            return []
+        return self.code.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+
+    @model_validator(mode="after")
+    def check_code(self):
+        if (self.code is None) == (self.content_file is None):
+            raise ValueError("code component requires exactly one of code or content_file")
         return self
 
 
@@ -273,10 +406,17 @@ class Quote(StrictModel):
 class Panel(StrictModel):
     ref: Name
     caption: str | None = None
+    vector: bool = False
 
 
 class ChartPanel(Panel):
     native: bool = True
+
+    @model_validator(mode="after")
+    def valid_chart_panel_mode(self):
+        if self.native and self.vector:
+            raise ValueError("chart panel cannot combine native and vector")
+        return self
 
 
 class GridSlide(Slide):
@@ -333,6 +473,7 @@ SlideComponent = Annotated[
     | FigureComponent
     | ChartComponent
     | FormulaComponent
+    | CodeComponent
     | MetricComponent
     | StepComponent
     | QuoteComponent,
@@ -366,6 +507,7 @@ PresentationSlide = Annotated[
     | ThanksSlide
     | SectionDividerSlide
     | FormulaSlide
+    | CodeSlide
     | CompositionSlide
     | MetricsSlide
     | StepsSlide
@@ -397,13 +539,17 @@ class PresentationConfig(ProjectBase):
     def presentation_graph_is_consistent(self):
         if self.output.suffix.lower() != ".pptx":
             raise ValueError("presentation output must use .pptx extension")
-        table_ids = {table.id for table in self.resources.tables}
+        tables_by_id = {table.id: table for table in self.resources.tables}
         figures = {figure.id: figure for figure in self.resources.figures}
+        resolved_profile = (
+            self.style_profile if isinstance(self.style_profile, PresentationStyleProfile) else None
+        )
         for index, slide in enumerate(self.slides):
-            if isinstance(slide, CompositionSlide) and isinstance(
-                self.style_profile, PresentationStyleProfile
-            ):
-                slots = self.style_profile.layout.slots(slide.layout)
+            if slide.variant is not None and resolved_profile is not None:
+                if slide.variant not in resolved_profile.variants:
+                    raise ValueError(f"slides.{index}: unknown slide variant: {slide.variant!r}")
+            if isinstance(slide, CompositionSlide) and resolved_profile is not None:
+                slots = resolved_profile.layout.slots(slide.layout)
                 for component in slide.components:
                     if component.slot not in slots:
                         raise ValueError(f"slides.{index}: unknown slot {component.slot!r} in {slide.layout}")
@@ -411,8 +557,10 @@ class PresentationConfig(ProjectBase):
             if isinstance(slide, (GallerySlide, ChartsSlide)):
                 elements = slide.items
             for item in elements:
-                if isinstance(item, (TableSlide, TableComponent)) and item.ref not in table_ids:
-                    raise ValueError(f"slides.{index}: unknown table resource: {item.ref}")
+                if isinstance(item, (TableSlide, TableComponent)):
+                    if item.ref not in tables_by_id:
+                        raise ValueError(f"slides.{index}: unknown table resource: {item.ref}")
+                    item.validate_for_table(tables_by_id[item.ref], f"slides.{index}")
                 if isinstance(item, (FigureSlide, FigureComponent, ChartSlide, ChartComponent, Panel)):
                     if item.ref not in figures:
                         raise ValueError(f"slides.{index}: unknown figure resource: {item.ref}")
@@ -424,8 +572,8 @@ class PresentationConfig(ProjectBase):
                     if isinstance(item, ChartPanel) and figures[item.ref].type == "image":
                         raise ValueError(f"slides.{index}: expected chart resource: {item.ref}")
             if isinstance(
-                slide, (GridSlide, QuoteSlide, CompositionSlide, SectionDividerSlide, FormulaSlide)
-            ) and isinstance(self.style_profile, PresentationStyleProfile):
+                slide, (GridSlide, QuoteSlide, CompositionSlide, SectionDividerSlide, FormulaSlide, CodeSlide)
+            ) and resolved_profile is not None:
                 from .presentation_layout import validate_regions
 
                 validate_regions(self, slide, index)

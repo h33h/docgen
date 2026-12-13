@@ -68,7 +68,8 @@ def load_dataset(source: DatasetFile, root: Path) -> Dataset:
             if suffix == ".json":
                 data = json.load(stream, parse_constant=_reject_constant)
                 return _records(data) if isinstance(data, list) else Dataset.model_validate(data)
-            return _from_rows(csv.reader(stream, delimiter=source.delimiter or ",", strict=True))
+            default_delimiter = "\t" if suffix == ".tsv" else ","
+            return _from_rows(csv.reader(stream, delimiter=source.delimiter or default_delimiter, strict=True))
     except (
         OSError,
         ValueError,

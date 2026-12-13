@@ -493,8 +493,11 @@ def test_markdown_plus_inline_math_does_not_crash_pptx_checks_or_md_table_links(
     pptx_out = PresentationGenerator(pres_loaded).generate(tmp_path / "slides.pptx")
     prs = Presentation(pptx_out)
     table_shape = next(s for s in prs.slides[1].shapes if s.has_table)
-    assert "f[x](y)" in table_shape.table.cell(1, 0).text
-    assert r"\(" not in table_shape.table.cell(1, 0).text
+    cell_xml = table_shape.table.cell(1, 0)._tc.xml
+    assert "f[x](y)" in cell_xml
+    assert "oMath" in cell_xml
+    assert r"\(" not in cell_xml
+    assert "hlinkClick" not in cell_xml
     assert "f[x](y)" in render_html(pres_loaded)
 
 

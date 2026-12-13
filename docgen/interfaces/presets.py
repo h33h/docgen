@@ -21,7 +21,14 @@ def _charts(key):
         {
             "Группы столбцов": {"type": "grouped_bar", "labels": labels, "series": series},
             "С накоплением": {"type": "stacked_bar", "labels": labels, "series": series},
+            "Горизонтальный стек": {"type": "stacked_horizontal_bar", "labels": labels, "series": series},
+            "100% стек": {"type": "stacked_bar_100", "labels": labels, "series": series},
             "Несколько линий": {"type": "multi_line", "labels": labels, "series": series},
+            "Лепестковая": {
+                "type": "radar",
+                "labels": ["А", "Б", "В"],
+                "series": {"До": [8, 7, 6], "После": [9, 8, 8]},
+            },
             "Комбинированная": {
                 "type": "combo",
                 "labels": labels,
@@ -30,6 +37,10 @@ def _charts(key):
                 "options": {"ylabel": "Столбцы", "secondary_ylabel": "Линия"},
             },
             "Точечная": {"type": "scatter", "x": [1, 2], "y": values},
+            "Точечная (серии)": {
+                "type": "multi_scatter",
+                "series": {"А": {"x": [1, 2], "y": [10, 20]}, "Б": {"x": [1, 2], "y": [14, 18]}},
+            },
             "Гистограмма": {"type": "histogram", "values": [1, 3, 5, 6, 8, 8], "bins": 3},
             "Размах": {"type": "boxplot", "series": series},
             "Тепловая карта": {
@@ -46,6 +57,14 @@ def _charts(key):
                 "options": {"layout": "tree"},
             },
             "Mermaid": {"type": "mermaid", "source": "flowchart LR\nA[Начало] --> B[Конец]"},
+            "Диаграмма классов": {
+                "type": "mermaid",
+                "source": "classDiagram\nclass Base {\n+run() void\n}\nclass Impl\nBase <|-- Impl",
+            },
+            "Диаграмма состояний": {
+                "type": "mermaid",
+                "source": "stateDiagram-v2\n[*] --> Idle\nIdle --> Running : start\nRunning --> [*]",
+            },
         }
     )
     return {name: {"id": key, **data} for name, data in samples.items()}
@@ -138,6 +157,7 @@ def presets(collection, items):
         return {
             "Текст": {"type": "text", "text": "Текст"},
             "Список": {"type": "bullets", "items": ["Пункт"]},
+            "Код": {"type": "code", "language": "python", "code": "print('hello')"},
             "Формула": {"type": "formula", "expression": "E = mc²"},
             "Цитата": {"type": "quote", "text": "Цитата"},
             "Показатель": {"type": "metric", "value": "100", "label": "Показатель"},
@@ -148,6 +168,7 @@ def presets(collection, items):
         "Обложка": {"type": "title"},
         "Разделитель раздела": {"type": "section_divider", "number": "01", "title": "Новый раздел"},
         "Список": {"type": "bullets", "title": "Задачи", "items": ["Пункт"]},
+        "Код": {"type": "code", "title": "Листинг", "language": "python", "code": "print('hello')"},
         "Формула": {"type": "formula", "title": "Формула", "expression": "E = mc²"},
         "Цитата": {"type": "quote", "text": "Цитата", "attribution": "Автор"},
         "Этапы": {"type": "steps", "items": [{"title": "Подготовка"}, {"title": "Результаты"}]},

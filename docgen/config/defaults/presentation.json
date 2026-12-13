@@ -9,6 +9,11 @@
   "accent_color": "#096E70",
   "table_header_fill_color": "#E5E7EB",
   "table_cell_fill_color": "#FFFFFF",
+  "card_fill_color": null,
+  "card_border_color": null,
+  "card_border_width_pt": 1,
+  "card_accent_bar": false,
+  "variants": {},
   "text_margin_inches": 0.05,
   "bullet": "•",
   "styles": {
@@ -34,10 +39,19 @@
     "attribution": {"font_size_pt": 17, "bold": true, "alignment": "center", "color_role": "accent"},
     "slide_number": {"font_size_pt": 12, "alignment": "right", "color_role": "text"},
     "footer": {"font_size_pt": 12, "alignment": "left", "color_role": "text"},
+    "section_header": {"font_size_pt": 10, "bold": true, "alignment": "left", "color_role": "accent"},
     "divider_number": {"font_size_pt": 22, "bold": true, "alignment": "center", "color_role": "accent"},
     "divider_title": {"font_size_pt": 38, "bold": true, "alignment": "center", "color_role": "title"},
     "divider_subtitle": {"font_size_pt": 20, "alignment": "center", "color_role": "text"},
-    "formula": {"font_size_pt": 24, "alignment": "center", "color_role": "text"}
+    "formula": {"font_size_pt": 24, "alignment": "center", "color_role": "text"},
+    "code": {"font_name": "Courier New", "font_size_pt": 14, "alignment": "left", "line_spacing": 1.15, "space_after_pt": 0, "color_role": "text"}
+  },
+  "code": {
+    "background_color": "#F6F8FA",
+    "border_color": "#D0D7DE",
+    "border_width_pt": 0.75,
+    "syntax_highlight": true,
+    "syntax_theme": "light"
   },
   "slide_number": {
     "enabled": false,
@@ -56,6 +70,21 @@
     "path": null,
     "box": {"x": 0.945, "y": 0.015, "width": 0.04, "height": 0.06},
     "show_on_first": true,
+    "show_on_last": true
+  },
+  "progress_bar": {
+    "enabled": false,
+    "position": "bottom",
+    "height": 0.008,
+    "color": null,
+    "track_color": null,
+    "show_on_first": false,
+    "show_on_last": true
+  },
+  "section_header": {
+    "enabled": false,
+    "box": {"x": 0.06, "y": 0.008, "width": 0.80, "height": 0.038},
+    "show_on_first": false,
     "show_on_last": true
   },
   "layout": {

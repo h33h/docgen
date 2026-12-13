@@ -2,6 +2,7 @@
 
 from .presentation import (
     BulletsSlide,
+    CodeSlide,
     ContentsSlide,
     FigureSlide,
     FormulaSlide,
@@ -22,6 +23,7 @@ def _project(block: dict, origin: LinkedSlide | OutlineSlide | TextSlide | Bulle
     common = dict(
         notes=origin.notes,
         duration_seconds=origin.duration_seconds,
+        variant=origin.variant,
         template_layout=origin.template_layout,
         template_bindings=origin.template_bindings,
     )
@@ -52,6 +54,18 @@ def _project(block: dict, origin: LinkedSlide | OutlineSlide | TextSlide | Bulle
             explanations=block.get("explanations", []),
             **common,
         )
+    if kind == "code":
+        explicit_title = getattr(origin, "title", None)
+        block_caption = block.get("caption")
+        return CodeSlide(
+            type="code",
+            title=explicit_title or block_caption,
+            code=block["code"],
+            language=block.get("language"),
+            caption=block_caption if explicit_title else None,
+            line_numbers=block.get("line_numbers", False),
+            **common,
+        )
     title = title or block.get("role") or block.get("id") or ""
     if kind == "heading":
         return TitleSlide(type="title", title=getattr(origin, "title", None) or block["text"], **common)
@@ -74,8 +88,18 @@ def _project(block: dict, origin: LinkedSlide | OutlineSlide | TextSlide | Bulle
         items = block["items"]
     else:
         raise ValueError(f"unsupported document source type {kind!r}")
+    list_style = (
+        getattr(origin, "list_style", None)
+        or ("numbered" if kind == "numbered_list" else "bullet")
+    )
     return BulletsSlide(
-        type="bullets", title=title, items=items, subtitle=subtitle, markup=markup, **common
+        type="bullets",
+        title=title,
+        items=items,
+        subtitle=subtitle,
+        markup=markup,
+        list_style=list_style,
+        **common,
     )
 
 
@@ -108,6 +132,7 @@ def project_slides(
                     items=list(document_contents),
                     notes=slide.notes,
                     duration_seconds=slide.duration_seconds,
+                    variant=slide.variant,
                     template_layout=slide.template_layout,
                     template_bindings=slide.template_bindings,
                 )
@@ -124,6 +149,7 @@ def project_slides(
                     items=list(document_sources),
                     notes=slide.notes,
                     duration_seconds=slide.duration_seconds,
+                    variant=slide.variant,
                     template_layout=slide.template_layout,
                     template_bindings=slide.template_bindings,
                 )
@@ -143,6 +169,7 @@ def project_slides(
                     "figure",
                     "figure_group",
                     "formula",
+                    "code",
                 }
                 and (
                     block.get("role") in slide.roles if slide.roles else block.get("role") or block.get("id")

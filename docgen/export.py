@@ -60,14 +60,22 @@ def render_html(project: LoadedProject) -> str:
             item = resources.figure(ref)
             if isinstance(item, ImageFigure):
                 path = item.path
+                if path.suffix.lower() == ".svg":
+                    from .config.svg import validate_svg
+
+                    return "data:image/svg+xml;base64," + b64encode(validate_svg(path)).decode("ascii")
                 with Image.open(path) as pic:
                     mime = pic.get_format_mimetype() or "application/octet-stream"
-            else:
-                from .diagrams import DiagramRegistry
+                return f"data:{mime};base64," + b64encode(path.read_bytes()).decode("ascii")
+            from .diagrams import DiagramRegistry
 
-                path = DiagramRegistry.render(item, Path(directory))
-                mime = "image/png"
-            return f"data:{mime};base64," + b64encode(path.read_bytes()).decode("ascii")
+            if getattr(item.options, "vector", False):
+                from .config.svg import validate_svg
+
+                svg_path = DiagramRegistry.render_svg(item, Path(directory))
+                return "data:image/svg+xml;base64," + b64encode(validate_svg(svg_path)).decode("ascii")
+            path = DiagramRegistry.render(item, Path(directory))
+            return "data:image/png;base64," + b64encode(path.read_bytes()).decode("ascii")
 
         return _html(project.source.name, render(project, image))
 

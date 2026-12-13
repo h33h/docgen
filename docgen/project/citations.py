@@ -128,6 +128,20 @@ class CitationRegistry:
             registry._build_author_year_labels()
         return registry
 
+    @classmethod
+    def from_document_and_texts(cls, config: DocumentConfig, extra_texts) -> CitationRegistry:
+        """Build a registry synced with `config`, extending with any slide-only citations."""
+        registry = cls.from_document(config)
+        added = False
+        for text in extra_texts:
+            for reference_id in iter_citation_ids(text):
+                if reference_id not in registry._numbers:
+                    registry._number(reference_id)
+                    added = True
+        if added and registry._style.citation_style == "author_year":
+            registry._build_author_year_labels()
+        return registry
+
     def _build_author_year_labels(self) -> None:
         raw = {
             key: _author_year_parts(self._references[key], self._style)

@@ -10,6 +10,7 @@ from docgen.config.resources import (
     DatasetTable,
     HeatmapBinding,
     MermaidFigure,
+    MultiScatterBinding,
     ResourceInputs,
     ResourcesConfig,
 )
@@ -95,6 +96,26 @@ def _figure(binding: DatasetChart, data: Dataset) -> dict:
         indexes = [column_index(data, name) for name in binding.columns]
         resource["rows"] = values(binding.rows, display)
         resource["values"] = [[number(row[i]) for i in indexes] for row in data.rows]
+        return resource
+    if isinstance(binding, MultiScatterBinding):
+        if binding.group is not None:
+            assert binding.x is not None and binding.y is not None
+            gx = column_index(data, binding.x)
+            gy = column_index(data, binding.y)
+            gg = column_index(data, binding.group)
+            grouped: dict[str, dict[str, list[float]]] = {}
+            for row in data.rows:
+                bucket = grouped.setdefault(display(row[gg]), {"x": [], "y": []})
+                bucket["x"].append(number(row[gx]))
+                bucket["y"].append(number(row[gy]))
+            for drop in ("x", "y", "group"):
+                resource.pop(drop, None)
+            resource["series"] = grouped
+        else:
+            assert binding.series is not None
+            resource["series"] = {
+                name: {"x": values(spec.x), "y": values(spec.y)} for name, spec in binding.series.items()
+            }
         return resource
     if "labels" in resource:
         resource["labels"] = values(resource["labels"], display)

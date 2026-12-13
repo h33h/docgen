@@ -1,6 +1,7 @@
 """Apply a DOCX style profile to page settings and semantic Word styles."""
 
 import re
+from pathlib import Path
 
 from docx.enum.section import WD_ORIENT
 from docx.enum.style import WD_STYLE_TYPE
@@ -319,7 +320,19 @@ class DocumentFormatter:
                     kwargs["height"] = Cm(zones.logo.height_cm)
                 if not kwargs:
                     kwargs["height"] = Cm(0.8)
-                run.add_picture(str(zones.logo.path), **kwargs)
+                if zones.logo.path.suffix.lower() == ".svg":
+                    from tempfile import TemporaryDirectory
+
+                    from docgen.config.svg import rasterize_svg_to_png, validate_svg
+                    from docgen.document.blocks.figure import attach_svg_blip
+
+                    clean_svg = validate_svg(zones.logo.path)
+                    with TemporaryDirectory(prefix="docgen-svg-") as tmp:
+                        png_path = rasterize_svg_to_png(clean_svg, Path(tmp) / "logo.png")
+                        run.add_picture(str(png_path), **kwargs)
+                    attach_svg_blip(run, clean_svg)
+                else:
+                    run.add_picture(str(zones.logo.path), **kwargs)
                 if text:
                     paragraph.add_run(" ")
             if text:

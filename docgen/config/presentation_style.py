@@ -1,4 +1,4 @@
-"""Reusable PPTX typography, palette and relative slide geometry."""
+"""Reusable PPTX typography, palette, variants, chrome, and relative slide geometry."""
 
 import json
 from pathlib import Path
@@ -6,6 +6,8 @@ from string import Formatter
 from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
+
+from docgen.highlight import SyntaxTheme
 
 from .common import Alignment, RootConfigModel, StrictModel
 from .style_common import (
@@ -21,9 +23,12 @@ _DEFAULT = json.loads((PROFILE_DIR / "presentation.json").read_text(encoding="ut
 _STYLES = _DEFAULT["styles"]
 _LAYOUT = _DEFAULT["layout"]
 _PRESETS = _LAYOUT["presets"]
+_CODE = _DEFAULT["code"]
 _SLIDE_NUMBER = _DEFAULT["slide_number"]
 _FOOTER = _DEFAULT["footer"]
 _LOGO = _DEFAULT["logo"]
+_PROGRESS_BAR = _DEFAULT["progress_bar"]
+_SECTION_HEADER = _DEFAULT["section_header"]
 
 Fraction = Annotated[NonNegativeNumber, Field(le=1)]
 PositiveFraction = Annotated[PositiveNumber, Field(le=1)]
@@ -86,10 +91,29 @@ class PresentationTextStyles(RoleDefaultsModel):
     attribution: PresentationTextStyle = PresentationTextStyle(**_STYLES["attribution"])
     slide_number: PresentationTextStyle = PresentationTextStyle(**_STYLES["slide_number"])
     footer: PresentationTextStyle = PresentationTextStyle(**_STYLES["footer"])
+    section_header: PresentationTextStyle = PresentationTextStyle(**_STYLES["section_header"])
     divider_number: PresentationTextStyle = PresentationTextStyle(**_STYLES["divider_number"])
     divider_title: PresentationTextStyle = PresentationTextStyle(**_STYLES["divider_title"])
     divider_subtitle: PresentationTextStyle = PresentationTextStyle(**_STYLES["divider_subtitle"])
     formula: PresentationTextStyle = PresentationTextStyle(**_STYLES["formula"])
+    code: PresentationTextStyle = PresentationTextStyle(**_STYLES["code"])
+
+
+class PresentationCodeStyle(RoleDefaultsModel):
+    background_color: HexColor | None = _CODE["background_color"]
+    border_color: HexColor | None = _CODE["border_color"]
+    border_width_pt: Annotated[NonNegativeNumber, Field(le=24)] = _CODE["border_width_pt"]
+    syntax_highlight: bool = _CODE["syntax_highlight"]
+    syntax_theme: SyntaxTheme = _CODE["syntax_theme"]
+
+
+class SlideVariant(StrictModel):
+    background_color: HexColor | None = None
+    text_color: HexColor | None = None
+    title_color: HexColor | None = None
+    accent_color: HexColor | None = None
+    card_fill_color: HexColor | None = None
+    card_border_color: HexColor | None = None
 
 
 class SlideNumberStyle(RoleDefaultsModel):
@@ -125,6 +149,23 @@ class LogoStyle(RoleDefaultsModel):
     box: SlideBox = SlideBox(**_LOGO["box"])
     show_on_first: bool = _LOGO["show_on_first"]
     show_on_last: bool = _LOGO["show_on_last"]
+
+
+class ProgressBarStyle(RoleDefaultsModel):
+    enabled: bool = _PROGRESS_BAR["enabled"]
+    position: Literal["top", "bottom"] = _PROGRESS_BAR["position"]
+    height: Annotated[PositiveNumber, Field(le=0.1)] = _PROGRESS_BAR["height"]
+    color: HexColor | None = _PROGRESS_BAR["color"]
+    track_color: HexColor | None = _PROGRESS_BAR["track_color"]
+    show_on_first: bool = _PROGRESS_BAR["show_on_first"]
+    show_on_last: bool = _PROGRESS_BAR["show_on_last"]
+
+
+class SectionHeaderStyle(RoleDefaultsModel):
+    enabled: bool = _SECTION_HEADER["enabled"]
+    box: SlideBox = SlideBox(**_SECTION_HEADER["box"])
+    show_on_first: bool = _SECTION_HEADER["show_on_first"]
+    show_on_last: bool = _SECTION_HEADER["show_on_last"]
 
 
 class PresetLayout(RoleDefaultsModel):
@@ -212,6 +253,15 @@ class PresentationLayout(RoleDefaultsModel):
         return self
 
 
+def _blend_hex(fg_hex: str, bg_hex: str, alpha: float = 0.16) -> str:
+    fr, fg, fb = int(fg_hex[1:3], 16), int(fg_hex[3:5], 16), int(fg_hex[5:7], 16)
+    br, bg, bb = int(bg_hex[1:3], 16), int(bg_hex[3:5], 16), int(bg_hex[5:7], 16)
+    r = round(fr * alpha + br * (1 - alpha))
+    g = round(fg * alpha + bg * (1 - alpha))
+    b = round(fb * alpha + bb * (1 - alpha))
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
 class PresentationStyleProfile(RootConfigModel):
     kind: Literal["presentation_style"]
     slide_width_inches: Annotated[PositiveNumber, Field(ge=1, le=56)] = _DEFAULT["slide_width_inches"]
@@ -223,17 +273,41 @@ class PresentationStyleProfile(RootConfigModel):
     accent_color: HexColor = _DEFAULT["accent_color"]
     table_header_fill_color: HexColor = _DEFAULT["table_header_fill_color"]
     table_cell_fill_color: HexColor = _DEFAULT["table_cell_fill_color"]
+    card_fill_color: HexColor | None = _DEFAULT["card_fill_color"]
+    card_border_color: HexColor | None = _DEFAULT["card_border_color"]
+    card_border_width_pt: Annotated[NonNegativeNumber, Field(le=24)] = _DEFAULT["card_border_width_pt"]
+    card_accent_bar: bool = _DEFAULT["card_accent_bar"]
+    variants: dict[str, SlideVariant] = Field(default_factory=dict)
     text_margin_inches: NonNegativeNumber = _DEFAULT["text_margin_inches"]
     bullet: str = Field(default=_DEFAULT["bullet"], min_length=1, max_length=1)
     styles: PresentationTextStyles = Field(default_factory=PresentationTextStyles)
+    code: PresentationCodeStyle = Field(default_factory=PresentationCodeStyle)
     slide_number: SlideNumberStyle = Field(default_factory=SlideNumberStyle)
     footer: FooterStyle = Field(default_factory=FooterStyle)
     logo: LogoStyle = Field(default_factory=LogoStyle)
+    progress_bar: ProgressBarStyle = Field(default_factory=ProgressBarStyle)
+    section_header: SectionHeaderStyle = Field(default_factory=SectionHeaderStyle)
     layout: PresentationLayout = Field(default_factory=PresentationLayout)
+
+    @property
+    def has_cards(self) -> bool:
+        return self.card_fill_color is not None or self.card_border_color is not None or self.card_accent_bar
 
     def color(self, role: str) -> str:
         style = getattr(self.styles, role)
         return style.color or getattr(self, f"{style.color_role}_color")
+
+    def highlight_fill_color(self) -> str:
+        return _blend_hex(self.accent_color, self.table_cell_fill_color, alpha=0.18)
+
+    def for_variant(self, name: str | None) -> "PresentationStyleProfile":
+        if name is None:
+            return self
+        variant = self.variants.get(name)
+        if variant is None:
+            raise ValueError(f"unknown slide variant: {name!r}")
+        updates = variant.model_dump(exclude_none=True)
+        return self.model_copy(update=updates) if updates else self
 
     @model_validator(mode="after")
     def text_margins_leave_content_area(self):
@@ -249,6 +323,8 @@ class PresentationStyleProfile(RootConfigModel):
             boxes["slide_number"] = self.slide_number.box
         if self.footer.text:
             boxes["footer"] = self.footer.box
+        if self.section_header.enabled:
+            boxes["section_header"] = self.section_header.box
         for name, box in boxes.items():
             available = min(box.width * self.slide_width_inches, box.height * self.slide_height_inches)
             if 2 * self.text_margin_inches >= available:

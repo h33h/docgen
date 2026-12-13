@@ -11,6 +11,7 @@ from pptx.oxml.xmlchemy import OxmlElement
 
 from docgen.config.loader import LoadedProject
 from docgen.config.presentation import PresentationConfig
+from docgen.config.presentation_layout import section_titles
 from docgen.io import atomic_save
 from docgen.resources import ResourceRegistry
 
@@ -33,9 +34,10 @@ class PresentationGenerator:
         with TemporaryDirectory(prefix="docgen-") as temporary:
             context = RenderContext(config, factory, ResourceRegistry(config.resources), Path(temporary))
             total = len(config.slides)
+            sec_titles = section_titles(config.slides)
             for index, model in enumerate(config.slides, 1):
                 slide = context.compose(model)
-                factory.apply_chrome(slide, index, total)
+                factory.apply_chrome(slide, index, total, section_title=sec_titles[index - 1])
                 if model.notes is not None:
                     frame = slide.notes_slide.notes_text_frame
                     if frame is None:

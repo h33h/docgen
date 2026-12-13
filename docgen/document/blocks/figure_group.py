@@ -76,7 +76,9 @@ def render_figure_group(block: FigureGroupBlock, context: RenderContext) -> None
             pic_para.paragraph_format.keep_with_next = True
             preferred = sub.width_inches or resource.width_inches or (usable_cell_in * 0.94)
             media_width = Inches(min(preferred, usable_cell_in))
-            add_figure_media(pic_para, resource, media_width, native=sub.native, context=context)
+            add_figure_media(
+                pic_para, resource, media_width, native=sub.native, vector=sub.vector, context=context
+            )
 
             sub_caption = context.plan.subfigure_caption(block, sub_index, resource.caption)
             cap_para = cell.add_paragraph(context.resolve(sub_caption), style=STYLE_NAMES["figure_caption"])

@@ -46,7 +46,7 @@ def test_mermaid_loaded_as_editable_nodes_and_edges_from_external_file(tmp_path)
 @pytest.mark.parametrize(
     "source",
     [
-        "classDiagram\nClass01 <|-- Class02",
+        "gitGraph\ncommit",
         "flowchart LR\nA -->",
         "flowchart TD\nclick A example",
         "graph TD\nA[<script>]",
