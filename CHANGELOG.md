@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.1.0](https://github.com/h33h/docgen/releases/tag/v1.1.0) · 2026-12-13
+
+Universal authoring primitives for academic papers, theses, and technical reports without manual `.docx` post-editing.
+
+### Highlights
+
+- **Inline formatting, citations, footnotes, and math in table cells** — `TableResource` and `TableBlock` now accept optional `markup: "markdown"` and `math: "unicode" | "latex"` (with block-level inheritance/override and pre-render validation). Table headers and cells participate in reading-order traversal for `{{cite:...}}`, `{{ref:...}}`, and `{{footnote:...}}`, render natively in DOCX and HTML previews while keeping styles and alignments, and Markdown pipe tables preserve inline markup instead of flattening to plain text.
+- **Code / listing blocks (`code`)** — Added `CodeBlock` with inline `code` or project-local `content_file`, `language`, `caption`, `line_numbers`, `lines_per_page`, and `break_before_lines`. Added listing numbering (`numbering.listings`, `listing_label`, `listing_continuation_label`), `{{count:listings}}`, `require_mentions`/`mentions_before` and `limits` (`listings`) support, `code` and `listing_caption` styles, DOCX/HTML rendering, and standard Markdown fenced code blocks.
+- **Formatted formula explanations** — Extended `FormulaBlock` with `punctuation` (`","`, `"."`, `";"`), `explanations_prefix`, `explanations_markup`, and `explanations_math`, plus the `formula_explanation` style. First explanation lines align with hanging indent and tab stops (CSS Grid in HTML) so every symbol aligns vertically, and all explanation lines support inline Markdown, math, references, citations, and footnotes.
+- **Flexible lists and punctuation rules** — Extended `DocumentListStyle` with `number_format` (`"decimal"` / `"letter"`), custom `letter_alphabet`, `letter_suffix`, and per-level `levels` (`0`–`8`), plus `NumberedListBlock.format` override. Added optional `list_punctuation` rule in `RuleSet` to validate lowercase starts, `;` on non-final items, and `.` on final items (with nested list awareness).
+- **Headings, appendices, and TOC improvements** — Added `all_caps` (`<w:caps/>` in OOXML and `text-transform: uppercase` in HTML) on `DocumentTextStyle`, `chapter_prefix` and `appendix_in_toc` (Word `TC` field + `\f` switch, cached TOC entries, and HTML preview) on `DocumentNumbering`, and `appendix_status` on `ContentSection` (validated for `role == "appendix"`).
+- **Extended `--typography --fix` for non-breaking spaces and Markdown** — Automatically inserts `\u00a0` for initials (`А. А. Иванов`), abbreviations (`рис.`, `табл.`, `с.`, `г.`, `гг.`, `т. е.`, `т. д.`, `и др.`), `№`, and `§` while protecting placeholders, inline math, code, and URLs; safely rewrites linked `.md` files without altering fenced code/math blocks, headings, tables, or URLs.
+- **IDE `$schema` support and atomic schema export** — Allowed optional `"$schema"` on root configuration contracts (`ProjectBase`, `Workspace`, `ChartsConfig`, `DocumentStyleProfile`, `PresentationStyleProfile`, `RuleSet`) while keeping `extra="forbid"` strict everywhere, and added `docgen schema <kind> -o <path>` (including `document_style`, `presentation_style`, and `rules`).
+
 ## [1.0.0](https://github.com/h33h/docgen/releases/tag/v1.0.0) · 2026-12-12
 
 First stable release under the MIT license. Requires Python 3.10 or later.
