@@ -18,6 +18,7 @@ on run argv
     set workName to item 1 of argv
     set sourceFile to POSIX file (item 2 of argv) as alias
     set pdfPath to item 3 of argv
+    set fieldLines to {}
     tell application id "com.microsoft.Word"
         with timeout of 90 seconds
             count of documents
@@ -39,6 +40,19 @@ on run argv
                     end if
                 end repeat
                 save as workDoc file name pdfPath file format format PDF add to recent files false
+                try
+                    set show hidden bookmarks of workDoc to true
+                    repeat with n from 1 to count of bookmarks of workDoc
+                        try
+                            set bm to bookmark n of workDoc
+                            set bmName to name of bm
+                            set bmPage to get range information (text object of bm) information type active end adjusted page number
+                            set end of fieldLines to "DOCGEN_BM|" & bmName & "|" & bmPage
+                        end try
+                    end repeat
+                    set totalPages to get range information (text object of workDoc) information type number of pages in document
+                    set end of fieldLines to "DOCGEN_NP|" & totalPages
+                end try
             on error messageText number errCode
                 try
                     close document workName saving no
@@ -48,6 +62,8 @@ on run argv
             close document workName saving no
         end timeout
     end tell
+    set AppleScript's text item delimiters to linefeed
+    return fieldLines as text
 end run
 """
 
@@ -100,6 +116,17 @@ try {
         }
     }
     $doc.SaveAs2([ref]$target, [ref]17)
+    try {
+        $doc.Bookmarks.ShowHidden = $true
+        foreach ($bm in @($doc.Bookmarks)) {
+            try {
+                $pg = $bm.Range.Information(1)
+                Write-Output ("DOCGEN_BM|" + $bm.Name + "|" + $pg)
+            } catch {}
+        }
+        $np = $doc.Range().Information(4)
+        Write-Output ("DOCGEN_NP|" + $np)
+    } catch {}
 } finally {
     if ($doc -ne $null) {
         try { $doc.Close($false) } catch {}
@@ -246,11 +273,33 @@ def prepare(source: Path, work: Path) -> None:
         return
     # Word asks about external links if asked to refresh *all* fields on open.
     # Retain the native TOC and update only pagination fields in the script.
+    # Mirror hidden `_...` bookmarks under a non-hidden `DG_...` alias on the
+    # private copy because Word's TOC update replaces hidden heading bookmarks
+    # with `_Toc...` names.
     from docx import Document
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
 
     doc = Document(source)
     for update in doc.settings.element.xpath("./w:updateFields"):
         update.getparent().remove(update)
+    root = doc._element
+    existing_names = set(root.xpath(".//w:bookmarkStart/@w:name"))
+    next_id = max((int(val) for val in root.xpath(".//w:bookmarkStart/@w:id") if val.isdigit()), default=0)
+    for bm in list(root.xpath(".//w:bookmarkStart")):
+        name = bm.get(qn("w:name")) or ""
+        if name.startswith("_"):
+            mirror = "DG" + name
+            if len(mirror) <= 40 and mirror not in existing_names:
+                next_id += 1
+                start = OxmlElement("w:bookmarkStart")
+                start.set(qn("w:id"), str(next_id))
+                start.set(qn("w:name"), mirror)
+                end = OxmlElement("w:bookmarkEnd")
+                end.set(qn("w:id"), str(next_id))
+                bm.addprevious(start)
+                bm.addnext(end)
+                existing_names.add(mirror)
     doc.save(work)
 
 
@@ -258,11 +307,10 @@ def _cache_root() -> Path:
     return Path.home() / "Library" / "Caches" / "docgen"
 
 
-def render(application: str, work: Path, pdf: Path) -> None:
+def render(application: str, work: Path, pdf: Path) -> str | None:
     word = work.suffix == ".docx"
     if _platform() == "win32":
-        _export_windows(_WORD_WIN if word else _POWERPOINT_WIN, work, pdf)
-        return
+        return _export_windows(_WORD_WIN if word else _POWERPOINT_WIN, work, pdf)
     # Office remembers the user's save permission for a specific folder on macOS.
     # Use a dedicated one per app, with unique names from the private work dir.
     cache = _cache_root() / ("word-pdf" if word else "powerpoint-pdf")
@@ -273,13 +321,14 @@ def render(application: str, work: Path, pdf: Path) -> None:
     if output.exists() or output.is_symlink():
         raise RuntimeError(f"{label(work.suffix)} temporary PDF already exists: {output}")
     try:
-        _export(_WORD if word else _POWERPOINT, work, output)
+        meta = _export(_WORD if word else _POWERPOINT, work, output)
         shutil.copyfile(output, pdf)
+        return meta
     finally:
         output.unlink(missing_ok=True)
 
 
-def _export_windows(script: str, work: Path, pdf: Path) -> None:
+def _export_windows(script: str, work: Path, pdf: Path) -> str:
     name = label(work.suffix)
     shell = _find_powershell()
     if not shell:
@@ -304,9 +353,10 @@ def _export_windows(script: str, work: Path, pdf: Path) -> None:
     if result.returncode or not pdf.is_file():
         detail = result.stderr.strip() or result.stdout.strip() or "missing PDF"
         raise RuntimeError(f"{name} PDF export failed: {detail}")
+    return result.stdout or ""
 
 
-def _export(script: str, work: Path, pdf: Path) -> None:
+def _export(script: str, work: Path, pdf: Path) -> str:
     name = label(work.suffix)
     try:
         result = run(
@@ -330,3 +380,4 @@ def _export(script: str, work: Path, pdf: Path) -> None:
         elif "-1728" in detail:
             detail += f". Check for an open {name} dialog and retry."
         raise RuntimeError(f"{name} PDF export failed: {detail}")
+    return result.stdout or ""

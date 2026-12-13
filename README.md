@@ -83,6 +83,7 @@ Try changing `title` in `report/variables.json` or any number in `report/resourc
 | Import an existing `.docx` or `.md` draft into a project | `docgen import docx ./draft.docx -o ./project` · `docgen import markdown ./book.md -o ./project` |
 | Build a filtered edition with a profile, tags, or variables | `docgen build ./report --profile public --var edition=2026` |
 | Export PDF (via LibreOffice or Microsoft Office on macOS/Windows) | `docgen build ./report --pdf` |
+| Populate cached TOC & `PAGEREF` page numbers inside `.docx` | `docgen build ./report --update-fields` |
 | Generate defense speech DOCX from presentation notes | `docgen build ./report --speech --html` |
 | Package project & tracked inputs into a reproducible `.zip` | `docgen bundle ./report -o ./report-src.zip` |
 | Write `release-manifest.json` with SHA-256 checksums & metrics | `docgen build ./report --release-manifest` |

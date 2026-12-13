@@ -1074,7 +1074,7 @@ def test_style_extract_docx_and_pptx_edge_cases(tmp_path):
     doc = DocxDocument()
     normal = doc.styles["Normal"]
     normal.font.size = Pt(12)
-    normal.paragraph_format.line_spacing = Pt(18)  # Length (int subclass!) -> ratio 1.5, NOT 228600
+    normal.paragraph_format.line_spacing = Pt(18)  # Length (int subclass!) -> exact 18 pt, NOT 228600
     # Header with PAGE field containing cached "1" + literal unknown {{field:bogus}}
     hdr_p = doc.sections[0].header.paragraphs[0]
     hdr_p.add_run("Title {{field:bogus}}\t")
@@ -1099,7 +1099,9 @@ def test_style_extract_docx_and_pptx_edge_cases(tmp_path):
     doc.save(docx_file)
 
     style = extract_docx_style(docx_file)
-    assert style.styles.body.line_spacing == pytest.approx(1.5, abs=0.01)
+    assert style.styles.body.line_spacing is None
+    assert style.styles.body.line_spacing_pt == pytest.approx(18.0, abs=0.01)
+    assert style.styles.body.line_spacing_rule == "exact"
     assert style.header.right == "{{field:page}}"
     assert "{{field:bogus}}" not in (style.header.left or "")
 

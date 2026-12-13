@@ -9,7 +9,7 @@ from docx.shared import Cm, Inches
 
 from docgen.config.common import Alignment
 from docgen.config.document import FigureGroupBlock
-from docgen.document.formatter import STYLE_NAMES, paragraph_alignment
+from docgen.document.formatter import paragraph_alignment
 
 from .base import BlockRendererRegistry, RenderContext
 from .figure import add_figure_media
@@ -71,8 +71,12 @@ def render_figure_group(block: FigureGroupBlock, context: RenderContext) -> None
             sub = block.subfigures[sub_index]
             resource = context.resources.figure(sub.ref)
             pic_para = cell.paragraphs[0]
-            pic_para.paragraph_format.first_line_indent = Cm(0)
-            pic_para.alignment = paragraph_alignment(profile.alignment)
+            pic_para.style = context.style_name("figure")
+            fig_style = context.config.style_profile.styles.figure
+            if fig_style.first_line_indent_cm is None or fig_style.first_line_indent_cm == 0:
+                pic_para.paragraph_format.first_line_indent = Cm(0)
+            if fig_style.alignment is None:
+                pic_para.alignment = paragraph_alignment(profile.alignment)
             pic_para.paragraph_format.keep_with_next = True
             preferred = sub.width_inches or resource.width_inches or (usable_cell_in * 0.94)
             media_width = Inches(min(preferred, usable_cell_in))
@@ -81,7 +85,7 @@ def render_figure_group(block: FigureGroupBlock, context: RenderContext) -> None
             )
 
             sub_caption = context.plan.subfigure_caption(block, sub_index, resource.caption)
-            cap_para = cell.add_paragraph(style=STYLE_NAMES["figure_caption"])
+            cap_para = cell.add_paragraph(style=context.style_name("figure_caption"))
             context.inline(cap_para, sub_caption)
             context.register_node(sub, cap_para, implicit_ref=sub.ref)
             if has_trailing:
@@ -89,7 +93,7 @@ def render_figure_group(block: FigureGroupBlock, context: RenderContext) -> None
 
     group_anchor = table.cell(0, 0).paragraphs[0]
     if caption:
-        cap_para = context.doc.add_paragraph(style=STYLE_NAMES["figure_caption"])
+        cap_para = context.doc.add_paragraph(style=context.style_name("figure_caption"))
         context.inline(cap_para, caption)
         list_label = context.resolve(context.plan.strip_pagerefs(caption))
         context.record_list_entry("figures", cap_para, list_label)
@@ -98,5 +102,5 @@ def render_figure_group(block: FigureGroupBlock, context: RenderContext) -> None
             cap_para.paragraph_format.keep_with_next = True
     context.register_node(block, group_anchor)
     if block.note:
-        note = context.doc.add_paragraph(style=STYLE_NAMES["note"])
+        note = context.doc.add_paragraph(style=context.style_name("note"))
         context.inline(note, block.note)

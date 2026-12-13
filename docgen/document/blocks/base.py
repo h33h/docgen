@@ -64,12 +64,25 @@ class RenderContext:
                     self.plan.targets[key] = bm
                 used.add(bm)
         self.resources = ResourceRegistry(self.config.resources)
-        self.footnotes = Footnotes(self.doc)
+        self.footnotes = Footnotes(
+            self.doc,
+            footnote_style=self.style_name("footnote"),
+            marker_style=self.style_name("footnote_reference"),
+        )
         self._list_section_kinds = frozenset(
             s.type.removeprefix("list_of_")
             for s in self.config.sections
             if s.type in {"list_of_figures", "list_of_tables", "list_of_listings"}
         )
+
+    def style_name(self, role: str) -> str:
+        return self.config.style_profile.style_name(role)
+
+    def heading_style_name(self, level: int, include_in_toc: bool = True) -> str:
+        return self.config.style_profile.heading_style_name(level, include_in_toc)
+
+    def inline_style_name(self, code: bool, link: bool) -> str | None:
+        return self.config.style_profile.inline_style_name(code, link)
 
     def record_list_entry(self, kind: str, paragraph: Paragraph, label: str) -> None:
         if not label:
@@ -110,7 +123,7 @@ class RenderContext:
             run.font.subscript = True
 
     def _emit_run(self, paragraph: Paragraph, text: str, span, *, bold=None, italic=None, anchor: str | None = None):
-        style = INLINE_STYLES.get((span.code, bool(span.href)))
+        style = self.inline_style_name(span.code, bool(span.href))
         run = paragraph.add_run(text, style=style)
         self._style_run(run, span, bold=bold, italic=italic)
         if span.href:
@@ -131,7 +144,7 @@ class RenderContext:
         bm = self.plan.bookmark_name(key)
         self.used_bookmarks.add(key)
         enable_updates(self.doc)
-        style = INLINE_STYLES.get((span.code, False))
+        style = self.inline_style_name(span.code, False)
         start_run = paragraph.add_run(style=style)
         self._style_run(start_run, span, bold=bold, italic=italic)
         begin_field(start_run, f" PAGEREF {bm} \\h ")

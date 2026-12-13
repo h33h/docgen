@@ -2,7 +2,6 @@
 
 from docgen.config.document import BibliographySection, HeadingBlock
 from docgen.document.blocks import BlockRendererRegistry, RenderContext
-from docgen.document.formatter import STYLE_NAMES
 
 from .base import SectionRendererRegistry
 
@@ -16,4 +15,4 @@ def render_bibliography(section: BibliographySection, context: RenderContext) ->
     for number, reference in context.citations.used_entries():
         prefix = section.prefix.format(number=number)
         entry = context.citations.format_entry(reference)
-        context.doc.add_paragraph(prefix + entry, style=STYLE_NAMES["bibliography"])
+        context.doc.add_paragraph(prefix + entry, style=context.style_name("bibliography"))

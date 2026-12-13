@@ -7,7 +7,6 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, RGBColor
 
 from docgen.config.document import BlockquoteBlock, CalloutBlock
-from docgen.document.formatter import STYLE_NAMES
 
 from .base import BlockRendererRegistry, RenderContext
 
@@ -68,7 +67,7 @@ def _apply_box_decorations(
 @BlockRendererRegistry.register("blockquote")
 def render_blockquote(block: BlockquoteBlock, context: RenderContext) -> None:
     style = context.config.style_profile.blockquote
-    paragraph = context.doc.add_paragraph(style=STYLE_NAMES["blockquote"])
+    paragraph = context.doc.add_paragraph(style=context.style_name("blockquote"))
     _apply_box_decorations(
         paragraph,
         indent_cm=style.indent_cm,
@@ -80,7 +79,7 @@ def render_blockquote(block: BlockquoteBlock, context: RenderContext) -> None:
     context.inline(paragraph, block.text, markup=block.markup, math=block.math)
     if block.attribution:
         paragraph.paragraph_format.keep_with_next = True
-        attr = context.doc.add_paragraph(style=STYLE_NAMES["blockquote_attribution"])
+        attr = context.doc.add_paragraph(style=context.style_name("blockquote_attribution"))
         _apply_box_decorations(
             attr,
             indent_cm=style.indent_cm,
@@ -100,7 +99,7 @@ def render_callout(block: CalloutBlock, context: RenderContext) -> None:
 
     title_text = block.resolved_title()
     if title_text:
-        title_para = context.doc.add_paragraph(style=STYLE_NAMES["callout_title"])
+        title_para = context.doc.add_paragraph(style=context.style_name("callout_title"))
         _apply_box_decorations(
             title_para,
             indent_cm=indent,
@@ -123,7 +122,7 @@ def render_callout(block: CalloutBlock, context: RenderContext) -> None:
                     r_pr.insert_element_before(c_el, "w:sz", "w:szCs", "w:u")
 
     if block.text is not None:
-        body = context.doc.add_paragraph(style=STYLE_NAMES["callout"])
+        body = context.doc.add_paragraph(style=context.style_name("callout"))
         _apply_box_decorations(
             body,
             indent_cm=indent,

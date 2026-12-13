@@ -71,10 +71,19 @@ class Preview(tk.Canvas):
                     (config.sections[i].page for i in range(number, -1, -1) if config.sections[i].page is not None),
                     None,
                 )
-                eff_header = eff_page.resolve_header(self.profile) if eff_page else self.profile.header
-                eff_footer = eff_page.resolve_footer(self.profile) if eff_page else self.profile.footer
+                eff_header = (
+                    eff_page.resolve_header(self.profile, first_section=(number == 0))
+                    if eff_page
+                    else self.profile.header
+                )
+                eff_footer = (
+                    eff_page.resolve_footer(self.profile, first_section=(number == 0))
+                    if eff_page
+                    else self.profile.footer
+                )
                 if eff_header.is_active:
-                    bottom = self._band(eff_header, bottom, width, "header")
+                    active_hdr = eff_header.first if (number == 0 and eff_header.has_first) else eff_header
+                    bottom = self._band(eff_header, bottom, width, "header", zones=active_hdr)
                 if getattr(section, "title", None):
                     title = self._resolve(section.title)
                     is_appendix = section.type == "content" and section.role == "appendix"
@@ -139,7 +148,10 @@ class Preview(tk.Canvas):
                 for block in blocks:
                     bottom = self._block(block, bottom, width)
                 if eff_footer.is_active:
-                    bottom = self._band(eff_footer, max(bottom + 8, self.height - 28), width, "footer")
+                    active_ftr = eff_footer.first if (number == 0 and eff_footer.has_first) else eff_footer
+                    bottom = self._band(
+                        eff_footer, max(bottom + 8, self.height - 28), width, "footer", zones=active_ftr
+                    )
             self.coords(paper, 12, 12, self.width + 12, max(bottom + 18, self.height + 12))
         bounds = self.bbox("all")
         if bounds:
@@ -363,7 +375,11 @@ class Preview(tk.Canvas):
                     self.create_line(x, top + row_height, x + width, top + row_height, fill=rule_color, width=2)
         return y + len(rows) * row_height + 12
 
-    def _band(self, band, y, width, role):
+    def _band(self, band, y, width, role, *, zones=None):
+        active = zones if zones is not None else band
+        if not active.is_active:
+            return y
+
         def render_text(value: str | None) -> str:
             if not value:
                 return ""
@@ -377,16 +393,16 @@ class Preview(tk.Canvas):
             self.create_line(28, y - 4, 28 + width, y - 4, fill=band.border_color or "#d0d7de")
         appearance = self._appearance(role)
         max_bottom = y + 14
-        zones = (
+        band_zones = (
             ("left", 28, "nw"),
             ("center", 28 + width / 2, "n"),
             ("right", 28 + width, "ne"),
         )
-        for name, x_pos, anchor in zones:
-            text = render_text(getattr(band, name))
-            if band.logo is not None and band.logo.position == name and band.logo.path.is_file():
+        for name, x_pos, anchor in band_zones:
+            text = render_text(getattr(active, name))
+            if active.logo is not None and active.logo.position == name and active.logo.path.is_file():
                 with TemporaryDirectory(prefix="docgen-logo-") as logo_tmp:
-                    logo_target = band.logo.path
+                    logo_target = active.logo.path
                     if logo_target.suffix.lower() == ".svg":
                         from docgen.config.svg import rasterize_svg_to_png, validate_svg
 

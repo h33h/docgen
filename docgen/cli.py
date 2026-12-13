@@ -164,6 +164,11 @@ def create_parser(tool=None) -> argparse.ArgumentParser:
             sub.add_argument("--html", action="store_true", help="write HTML previews")
             sub.add_argument("--pdf", action="store_true", help="export PDF using a local Office application")
             sub.add_argument(
+                "--update-fields",
+                action="store_true",
+                help="populate cached page numbers in DOCX TOC and page-reference fields via local Office engine",
+            )
+            sub.add_argument(
                 "--speech",
                 action="store_true",
                 help="write defense speech DOCX from presentation notes",
@@ -467,6 +472,7 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
                     args.only,
                     html=args.html,
                     pdf=args.pdf,
+                    update_fields=args.update_fields,
                     speech=args.speech,
                     engine=args.engine,
                     prog=parser.prog,
@@ -557,6 +563,7 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
                         args.only,
                         args.output,
                         pdf=args.pdf,
+                        update_fields=args.update_fields,
                         engine=args.engine,
                         html=args.html,
                         charts=args.charts,

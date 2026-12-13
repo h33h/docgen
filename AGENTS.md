@@ -37,6 +37,7 @@ docgen extract-style ./template.docx -o ./styles/document.json
 docgen build ./report --html --speech --report --charts --release-manifest
 docgen build ./report --only handout --profile public --var edition=2026
 docgen build ./report --pdf --report --engine auto --no-cache
+docgen build ./report --update-fields --engine auto
 docgen bundle ./report -o ./report-src.zip
 docgen serve ./report --host 127.0.0.1 --port 8765 --speech
 docgen check ./report --layout --engine libreoffice
@@ -162,6 +163,7 @@ docgen/
 │   ├── generator.py       # DOCX orchestration
 │   ├── formatter.py       # страницы, колонтитулы, стили, номера страниц
 │   ├── citations.py       # {{cite:id}} -> [N]
+│   ├── field_cache.py     # чтение/запись кэшированных номеров страниц в PAGEREF/NUMPAGES
 │   ├── resources.py       # lookup по ID
 │   ├── style_extract.py   # извлечение DocumentStyleProfile из .docx
 │   ├── docx_import.py     # импорт существующего .docx в проект docgen
@@ -178,7 +180,7 @@ tests/                     # unit, integration, CLI и smoke tests
 
 - `document` выбирает `DocumentConfig` и выход `.docx`;
 - `presentation` выбирает `PresentationConfig` и выход `.pptx`.
-- `project` выбирает `Workspace` с одной или двумя целями (`document`/`presentation`) либо именованным словарём `targets: dict[Key, Path]`, опциональными `exports` (`html`, `pdf`, `report`, `charts`, `speech`, `manifest`) и опциональными `profiles: dict[Key, BuildProfile]`.
+- `project` выбирает `Workspace` с одной или двумя целями (`document`/`presentation`) либо именованным словарём `targets: dict[Key, Path]`, опциональными `exports` (`html`, `pdf`, `report`, `charts`, `speech`, `manifest`, `update_fields`) и опциональными `profiles: dict[Key, BuildProfile]`.
 - `charts` выбирает `ChartsConfig` для `docgen charts export`.
 
 `template` задаёт наследование конфигурации, `extends` задаёт наследование профиля оформления или правил, `base_template` указывает исходный файл Office. Пути считаются от каталога JSON соответствующей цели. Объекты объединяются рекурсивно, массивы заменяются целиком. Требования к структуре, объёму и оформлению находятся в `rules`. Предметные данные храните в шаблонах (или внешних пакетах `docgen.templates`). `source_document` связывает презентации и вторичные документы (раздатка, автореферат) с исходным документом, наследуя `variables`, `datasets`, `metrics`, `units`, `resources` и `references` с защитой от циклов. `--only` принимает имя цели или формат (`document`/`presentation`); `watch` пересобирает только затронутые цели. Профили сборки (`profiles` в `Workspace`/`ProjectBase`, `tags: list[Key]` на `DocumentNode`/`Slide`, CLI-флаги `--profile`, `--tag`, `--exclude-tag`, `--var KEY=VALUE`) фильтруют секции/блоки/слайды до разрешения нумерации, счётчиков и цитат без изменения исходников на диске, выдавая понятную ошибку при ссылке на отфильтрованный элемент или пустом результате.
@@ -191,7 +193,7 @@ tests/                     # unit, integration, CLI и smoke tests
 
 Профиль описывает только оформление, без обязательных разделов или предметной логики. Поля `formatting`, `theme` и старые классы форматирования удалены; слой обратной совместимости не добавлять.
 
-DOCX использует Word paragraph styles для body, заголовков 1–6, списков, ячеек/подписей таблиц, подписей рисунков и листингов, блоков кода, пояснений к формулам, глоссария, примечаний (`note`), цитат (`blockquote`, `blockquote_attribution`), врезок (`callout`, `callout_title`), колонтитулов (`header`, `footer`), библиографии и номеров страниц (включая `all_caps` через `<w:caps/>`). Не подменяйте профиль прямым форматированием runs. `None` у вторичного свойства означает наследование body; явно заданные параметры блока имеют приоритет. Исключённый из TOC заголовок сохраняет оформление и получает outline level 9. `DocumentListStyle` поддерживает форматы `decimal` и `letter` (`letter_alphabet`, `letter_suffix`) и поуровневые переопределения `levels` для уровней 0–8. `DocumentStyleProfile` задаёт колонтитулы `header`/`footer` (зоны `left`/`center`/`right`, `{{var:...}}`, `{{field:page}}`, `{{field:page_count}}`, локальный `logo` с проверкой границ и `validate_image`, `show_on_first_page`, `different_odd_even` с `<w:evenAndOddHeaders/>`, `border_color`/`border_width_pt`, переопределения на `SectionPage` и проверку конфликтов с `page_number`), оформление `code` (`background_color`, `border_color`, `border_width_pt`, `padding_cm`, `syntax_highlight`, `syntax_theme`), `blockquote`, `callout` и `tables` (`borders: "grid" | "none" | "booktabs"`, `border_color`, `border_width_pt`, `zebra_fill_color`, `cell_padding_cm`).
+DOCX использует Word paragraph styles для body, заголовков 1–6, списков, ячеек/подписей таблиц, рисунков (`figure`), подписей рисунков и листингов, блоков кода, формул (`formula`) и пояснений к ним, глоссария, примечаний (`note`), цитат (`blockquote`, `blockquote_attribution`), врезок (`callout`, `callout_title`), колонтитулов (`header`, `footer`), библиографии и номеров страниц (включая `all_caps` через `<w:caps/>`, точный/минимальный интервал в пунктах `line_spacing_pt` + `line_spacing_rule: "exact" | "at_least"`, а также `style_locale: "en" | "ru"` и `style_names` для локализации/переименования пользовательских стилей Word при сохранении встроенных `Normal`/`Heading 1–6`). Роли `figure` и `formula` по умолчанию используют `line_spacing: 1`, предотвращая обрезание изображений и дробей при точном интервале `body`. Не подменяйте профиль прямым форматированием runs. `None` у вторичного свойства означает наследование body; явно заданные параметры блока имеют приоритет. Исключённый из TOC заголовок сохраняет оформление и получает outline level 9. `DocumentListStyle` поддерживает форматы `decimal` и `letter` (`letter_alphabet`, `letter_suffix`) и поуровневые переопределения `levels` для уровней 0–8. `DocumentStyleProfile` задаёт колонтитулы `header`/`footer` (зоны `left`/`center`/`right` с поддержкой многострочного текста `\n`, `{{var:...}}`, `{{field:page}}`, `{{field:page_count}}`, локальный `logo` с проверкой границ и `validate_image`, опциональный `style` зоны, `show_on_first_page`, отдельную полосу `first` только для 1-й страницы, `different_odd_even` с `<w:evenAndOddHeaders/>`, `border_color`/`border_width_pt`, переопределения на `SectionPage` включая `header_distance_cm`/`footer_distance_cm` и разрешение колонтитула в разделах с `show_number: false`), оформление `code` (`background_color`, `border_color`, `border_width_pt`, `padding_cm`, `syntax_highlight`, `syntax_theme`), `blockquote`, `callout` и `tables` (`borders: "grid" | "none" | "booktabs"`, `border_color`, `border_width_pt`, `zebra_fill_color`, `cell_padding_cm`). `--update-fields` (и экспорт `"update_fields"`, а также `--pdf` для `.docx`) записывает рассчитанные локальным Word/LibreOffice кэшированные номера страниц в поля `PAGEREF`/`NUMPAGES` (оглавление, списки объектов, `{{pageref:...}}`, `{{field:page_count}}`) через `docgen/document/field_cache.py`.
 
 Для PPTX свойство роли `color_role` выбирает цвет палитры (`text`, `title`, `accent`). Явный `color` имеет приоритет. Для HTML и Tk используйте те же профили и наследование, что и для вывода Office.
 
@@ -298,7 +300,7 @@ CLI пишет краткую диагностическую ошибку в std
 
 ## Известные ограничения
 
-- TOC является Word field и может требовать обновления после открытия.
+- TOC является Word field и без `--update-fields` / `--pdf` требует обновления после открытия.
 - Прохождение OOXML-тестов не гарантирует визуально корректный макет.
 - HTML даёт приближённый просмотр. Проверки страниц зависят от шрифтов и распознавания заголовков в PDF.
 - Поддерживаются подмножества Markdown, Mermaid и LaTeX. Сноски не могут быть вложенными.

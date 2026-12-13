@@ -11,11 +11,11 @@ from zipfile import BadZipFile
 from docx import Document
 from docx.enum.section import WD_ORIENT
 from docx.enum.style import WD_STYLE_TYPE
-from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
 from docx.oxml.ns import qn
 from lxml.etree import XMLSyntaxError
 
-from docgen.config.document_style import DocumentStyleProfile
+from docgen.config.document_style import STYLE_NAME_PRESETS, DocumentStyleProfile
 from docgen.config.style_common import PROFILE_DIR
 
 _HEX6 = re.compile(r"^[0-9A-Fa-f]{6}$")
@@ -34,29 +34,30 @@ _STYLE_CANDIDATES = {
     "heading_4": ("Heading 4",),
     "heading_5": ("Heading 5",),
     "heading_6": ("Heading 6",),
-    "list": ("Docgen List", "List Paragraph"),
-    "table_cell": ("Docgen Table Cell",),
-    "table_header": ("Docgen Table Header",),
-    "table_caption": ("Docgen Table Caption",),
-    "figure_caption": ("Docgen Figure Caption", "Caption"),
-    "listing_caption": ("Docgen Listing Caption",),
-    "code": ("Docgen Code Block",),
-    "form": ("Docgen Form",),
-    "formula": ("Docgen Formula",),
-    "formula_explanation": ("Docgen Formula Explanation",),
-    "toc_entry": ("Docgen Contents", "TOC 1"),
-    "appendix_label": ("Docgen Appendix Label",),
-    "bibliography": ("Docgen Bibliography", "Bibliography"),
-    "glossary": ("Docgen Glossary",),
-    "note": ("Docgen Note",),
-    "footnote": ("Docgen Footnote", "Footnote Text"),
-    "page_number": ("Docgen Page Number",),
-    "header": ("Docgen Header", "Header"),
-    "footer": ("Docgen Footer", "Footer"),
-    "blockquote": ("Docgen Blockquote", "Quote", "Intense Quote"),
-    "blockquote_attribution": ("Docgen Blockquote Attribution",),
-    "callout": ("Docgen Callout",),
-    "callout_title": ("Docgen Callout Title",),
+    "list": ("Docgen List", STYLE_NAME_PRESETS["ru"]["list"], "List Paragraph"),
+    "table_cell": ("Docgen Table Cell", STYLE_NAME_PRESETS["ru"]["table_cell"]),
+    "table_header": ("Docgen Table Header", STYLE_NAME_PRESETS["ru"]["table_header"]),
+    "table_caption": ("Docgen Table Caption", STYLE_NAME_PRESETS["ru"]["table_caption"]),
+    "figure": ("Docgen Figure", STYLE_NAME_PRESETS["ru"]["figure"]),
+    "figure_caption": ("Docgen Figure Caption", STYLE_NAME_PRESETS["ru"]["figure_caption"], "Caption"),
+    "listing_caption": ("Docgen Listing Caption", STYLE_NAME_PRESETS["ru"]["listing_caption"]),
+    "code": ("Docgen Code Block", STYLE_NAME_PRESETS["ru"]["code"]),
+    "form": ("Docgen Form", STYLE_NAME_PRESETS["ru"]["form"]),
+    "formula": ("Docgen Formula", STYLE_NAME_PRESETS["ru"]["formula"]),
+    "formula_explanation": ("Docgen Formula Explanation", STYLE_NAME_PRESETS["ru"]["formula_explanation"]),
+    "toc_entry": ("Docgen Contents", STYLE_NAME_PRESETS["ru"]["toc_entry"], "TOC 1"),
+    "appendix_label": ("Docgen Appendix Label", STYLE_NAME_PRESETS["ru"]["appendix_label"]),
+    "bibliography": ("Docgen Bibliography", STYLE_NAME_PRESETS["ru"]["bibliography"], "Bibliography"),
+    "glossary": ("Docgen Glossary", STYLE_NAME_PRESETS["ru"]["glossary"]),
+    "note": ("Docgen Note", STYLE_NAME_PRESETS["ru"]["note"]),
+    "footnote": ("Docgen Footnote", STYLE_NAME_PRESETS["ru"]["footnote"], "Footnote Text"),
+    "page_number": ("Docgen Page Number", STYLE_NAME_PRESETS["ru"]["page_number"]),
+    "header": ("Docgen Header", STYLE_NAME_PRESETS["ru"]["header"], "Header"),
+    "footer": ("Docgen Footer", STYLE_NAME_PRESETS["ru"]["footer"], "Footer"),
+    "blockquote": ("Docgen Blockquote", STYLE_NAME_PRESETS["ru"]["blockquote"], "Quote", "Intense Quote"),
+    "blockquote_attribution": ("Docgen Blockquote Attribution", STYLE_NAME_PRESETS["ru"]["blockquote_attribution"]),
+    "callout": ("Docgen Callout", STYLE_NAME_PRESETS["ru"]["callout"]),
+    "callout_title": ("Docgen Callout Title", STYLE_NAME_PRESETS["ru"]["callout_title"]),
 }
 
 
@@ -165,10 +166,17 @@ def _extract_text_style(style, base_font_pt: float) -> dict:
     if pf.line_spacing is not None:
         if hasattr(pf.line_spacing, "pt"):
             if pf.line_spacing.pt > 0:
-                ref_pt = size_pt or base_font_pt or 11.0
-                ratio = round(float(pf.line_spacing.pt) / max(ref_pt, 1.0), 3)
-                if ratio > 0:
-                    out["line_spacing"] = ratio
+                if pf.line_spacing_rule == WD_LINE_SPACING.EXACTLY:
+                    out["line_spacing_pt"] = round(float(pf.line_spacing.pt), 2)
+                    out["line_spacing_rule"] = "exact"
+                elif pf.line_spacing_rule == WD_LINE_SPACING.AT_LEAST:
+                    out["line_spacing_pt"] = round(float(pf.line_spacing.pt), 2)
+                    out["line_spacing_rule"] = "at_least"
+                else:
+                    ref_pt = size_pt or base_font_pt or 11.0
+                    ratio = round(float(pf.line_spacing.pt) / max(ref_pt, 1.0), 3)
+                    if ratio > 0:
+                        out["line_spacing"] = ratio
         elif isinstance(pf.line_spacing, (int, float)) and not isinstance(pf.line_spacing, bool):
             val = round(float(pf.line_spacing), 3)
             if val > 0:
@@ -484,7 +492,17 @@ def extract_docx_style(path: Path) -> DocumentStyleProfile:
         body_extracted["font_size_pt"] = def_size
     if def_color and "color" not in body_extracted:
         body_extracted["color"] = def_color
-    styles["body"] = {**styles["body"], **body_extracted}
+    def _merge_extracted(base_style: dict, extracted_style: dict) -> dict:
+        merged = dict(base_style)
+        if "line_spacing_pt" in extracted_style:
+            merged.pop("line_spacing", None)
+        elif "line_spacing" in extracted_style:
+            merged.pop("line_spacing_pt", None)
+            merged.pop("line_spacing_rule", None)
+        merged.update(extracted_style)
+        return merged
+
+    styles["body"] = _merge_extracted(styles["body"], body_extracted)
     body_pt = styles["body"].get("font_size_pt") or 11.0
 
     for role, candidates in _STYLE_CANDIDATES.items():
@@ -494,7 +512,7 @@ def extract_docx_style(path: Path) -> DocumentStyleProfile:
         if found is not None:
             extracted = _extract_text_style(found, body_pt)
             if extracted:
-                styles[role] = {**styles[role], **extracted}
+                styles[role] = _merge_extracted(styles[role], extracted)
 
     # Tables
     tables = {**defaults["tables"], **_extract_tables(doc)}
@@ -523,9 +541,21 @@ def extract_docx_style(path: Path) -> DocumentStyleProfile:
         if hdr_pn_only and page_number["position"] == "off":
             page_number["position"] = "header"
             page_number["show_on_first_page"] = not diff_first
+            if diff_first:
+                first_hdr, _ = _extract_band(sec.first_page_header, "header")
+                first_zones = {k: v for k, v in first_hdr.items() if k in ("left", "center", "right")}
+                if first_zones:
+                    header["first"] = first_zones
+                    header["show_on_first_page"] = True
         elif hdr_data:
             header.update(hdr_data)
             header["show_on_first_page"] = not diff_first
+            if diff_first:
+                first_hdr, _ = _extract_band(sec.first_page_header, "header")
+                first_zones = {k: v for k, v in first_hdr.items() if k in ("left", "center", "right")}
+                if first_zones:
+                    header["first"] = first_zones
+                    header["show_on_first_page"] = True
             if odd_even:
                 header["different_odd_even"] = True
                 even_hdr, _ = _extract_band(sec.even_page_header, "header")
@@ -533,12 +563,31 @@ def extract_docx_style(path: Path) -> DocumentStyleProfile:
                 if even_zones:
                     header["even"] = even_zones
 
+        elif diff_first:
+            first_hdr, _ = _extract_band(sec.first_page_header, "header")
+            first_zones = {k: v for k, v in first_hdr.items() if k in ("left", "center", "right")}
+            if first_zones:
+                header["first"] = first_zones
+                header["show_on_first_page"] = True
+
         if ftr_pn_only and page_number["position"] == "off":
             page_number["position"] = "footer"
             page_number["show_on_first_page"] = not diff_first
+            if diff_first:
+                first_ftr, _ = _extract_band(sec.first_page_footer, "footer")
+                first_zones = {k: v for k, v in first_ftr.items() if k in ("left", "center", "right")}
+                if first_zones:
+                    footer["first"] = first_zones
+                    footer["show_on_first_page"] = True
         elif ftr_data:
             footer.update(ftr_data)
             footer["show_on_first_page"] = not diff_first
+            if diff_first:
+                first_ftr, _ = _extract_band(sec.first_page_footer, "footer")
+                first_zones = {k: v for k, v in first_ftr.items() if k in ("left", "center", "right")}
+                if first_zones:
+                    footer["first"] = first_zones
+                    footer["show_on_first_page"] = True
             if odd_even:
                 footer["different_odd_even"] = True
                 even_ftr, _ = _extract_band(sec.even_page_footer, "footer")
@@ -546,9 +595,24 @@ def extract_docx_style(path: Path) -> DocumentStyleProfile:
                 if even_zones:
                     footer["even"] = even_zones
 
+        elif diff_first:
+            first_ftr, _ = _extract_band(sec.first_page_footer, "footer")
+            first_zones = {k: v for k, v in first_ftr.items() if k in ("left", "center", "right")}
+            if first_zones:
+                footer["first"] = first_zones
+                footer["show_on_first_page"] = True
+
+    ru_preset_names = {name.casefold() for name in STYLE_NAME_PRESETS["ru"].values()}
+    en_preset_names = {name.casefold() for name in STYLE_NAME_PRESETS["en"].values()}
+    present_names = {style.name.casefold() for style in doc.styles if style.name}
+    ru_hits = len(present_names & ru_preset_names)
+    en_hits = len(present_names & en_preset_names)
+    style_locale = "ru" if ru_hits > 0 and ru_hits > en_hits else "en"
+
     data = {
         **defaults,
         "kind": "document_style",
+        "style_locale": style_locale,
         "page": page,
         "page_number": page_number,
         "header": header,

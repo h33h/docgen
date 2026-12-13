@@ -20,9 +20,13 @@ def text_css(style: DocumentTextStyle | FormCell | ParagraphBlock) -> str:
         rules.append("font-weight:bold" if style.bold else "font-weight:normal")
     if style.italic is not None:
         rules.append("font-style:italic" if style.italic else "font-style:normal")
+    line_spacing_pt = getattr(style, "line_spacing_pt", None)
+    if line_spacing_pt is not None:
+        rules.append(f"line-height:{line_spacing_pt:g}pt")
+    elif getattr(style, "line_spacing", None) is not None:
+        rules.append(f"line-height:{style.line_spacing:g}")
     for key, value, unit in (
         ("font-size", getattr(style, "font_size_pt", None), "pt"),
-        ("line-height", getattr(style, "line_spacing", None), ""),
         ("text-indent", getattr(style, "first_line_indent_cm", None), "cm"),
         ("margin-top", style.space_before_pt, "pt"),
         ("margin-bottom", style.space_after_pt, "pt"),
@@ -88,7 +92,7 @@ def stylesheet(profile: DocumentStyleProfile) -> str:
 .docgen-doc {{margin:auto;box-sizing:border-box;max-width:{width:g}cm;padding:{padding};
   background:white;overflow-wrap:anywhere}}
 .docgen-doc p {{white-space:pre-wrap}}
-.docgen-doc figure {{text-align:{profile.figures.alignment.value};margin-inline:0}}
+.docgen-doc figure {{text-align:{(profile.styles.figure.alignment or profile.figures.alignment).value};margin-inline:0}}
 .docgen-doc .figure-group .subfigure-grid {{display:grid;gap:.75rem;align-items:end}}
 .docgen-doc .figure-group .subfigure {{margin:0}}
 .docgen-doc img {{max-width:100%;height:auto}}

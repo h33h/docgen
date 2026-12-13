@@ -265,7 +265,7 @@ docgen serve ./report --host 127.0.0.1 --port 8765 --speech --open
 
 ### Дополнительные экспорты и манифест релиза
 
-Добавьте `"exports"` (`html`, `pdf`, `report`, `charts`, `speech`, `manifest`) в `project.json`, чтобы нужные файлы создавались при каждой сборке:
+Добавьте `"exports"` (`html`, `pdf`, `report`, `charts`, `speech`, `manifest`, `update_fields`) в `project.json`, чтобы нужные файлы создавались при каждой сборке:
 
 ```json
 {

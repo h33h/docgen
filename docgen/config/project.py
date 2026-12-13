@@ -97,7 +97,9 @@ class Workspace(RootConfigModel):
     document: Path | None = None
     presentation: Path | None = None
     targets: dict[Key, Path] | None = None
-    exports: list[Literal["html", "pdf", "report", "charts", "speech", "manifest"]] = Field(default_factory=list)
+    exports: list[Literal["html", "pdf", "report", "charts", "speech", "manifest", "update_fields"]] = Field(
+        default_factory=list
+    )
     profiles: dict[Key, BuildProfile] = Field(default_factory=dict)
 
     @model_validator(mode="after")

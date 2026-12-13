@@ -188,11 +188,16 @@ def test_terminal_pdf_selection_overrides_environment_for_one_build(tmp_path, of
     reason="opens real Word and PowerPoint with macOS Automation permission",
 )
 def test_microsoft_exports_report_with_toc_and_deck(report_with_toc):
+    from docx import Document
+
     folder = report_with_toc
     assert main(["build", str(folder), "--pdf", "--engine", "microsoft"]) == 0
     pages = PdfReader(folder / "output/report.pdf", strict=True).pages
     toc = pages[0].extract_text()
     assert "Введение" in toc and "2" in toc and "Error!" not in toc
+    doc = Document(folder / "output/report.docx")
+    toc_paras = [p.text for p in doc.paragraphs if p.style.name == "Docgen Contents"]
+    assert toc_paras and all("\t" in line and line.split("\t")[1].isdigit() for line in toc_paras)
     slides = PdfReader(folder / "output/slides.pdf", strict=True).pages
     assert len(slides) == 5 and "37,8%" in slides[3].extract_text().replace(" ", "")
 

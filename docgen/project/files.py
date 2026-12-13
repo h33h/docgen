@@ -66,11 +66,36 @@ def validation_error(source: Path, error: ValidationError) -> ConfigLoadError:
     return ConfigLoadError("\n".join(lines))
 
 
-def merge(base: dict, overrides: dict) -> dict:
+def _clear_opposing_spacing(result: dict, overrides: dict, *, origins: dict | None = None, prefix: str = "") -> None:
+    if overrides.get("line_spacing_pt") is not None and "line_spacing" not in overrides:
+        result.pop("line_spacing", None)
+        if origins is not None:
+            origins.pop(f"{prefix}.line_spacing" if prefix else "line_spacing", None)
+    elif overrides.get("line_spacing") is not None and "line_spacing_pt" not in overrides:
+        result.pop("line_spacing_pt", None)
+        if origins is not None:
+            origins.pop(f"{prefix}.line_spacing_pt" if prefix else "line_spacing_pt", None)
+        if "line_spacing_rule" not in overrides:
+            result.pop("line_spacing_rule", None)
+            if origins is not None:
+                origins.pop(f"{prefix}.line_spacing_rule" if prefix else "line_spacing_rule", None)
+    elif (
+        "line_spacing_pt" in overrides
+        and overrides["line_spacing_pt"] is None
+        and "line_spacing_rule" not in overrides
+    ):
+        result.pop("line_spacing_rule", None)
+        if origins is not None:
+            origins.pop(f"{prefix}.line_spacing_rule" if prefix else "line_spacing_rule", None)
+
+
+def merge(base: dict, overrides: dict, *, origins: dict | None = None, prefix: str = "") -> dict:
     result = base.copy()
+    _clear_opposing_spacing(result, overrides, origins=origins, prefix=prefix)
     for key, value in overrides.items():
+        path = f"{prefix}.{key}" if prefix else key
         if isinstance(value, dict) and isinstance(base.get(key), dict):
-            value = merge(base[key], value)
+            value = merge(base[key], value, origins=origins, prefix=path)
         result[key] = value
     return result
 
@@ -104,4 +129,4 @@ def inherit(root: Path, obj: dict, key: str, stack: tuple[Path, ...], *, origins
     local = {field: value for field, value in obj.items() if field != key}
     if origins is not None:
         _attribute(local, str(stack[-1].relative_to(root)), origins)
-    return merge(base, local)
+    return merge(base, local, origins=origins)

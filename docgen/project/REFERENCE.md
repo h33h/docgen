@@ -265,7 +265,7 @@ See [Installed extensions](../interfaces/AUTOMATION.md#installed-extensions) for
 
 ### Default workspace exports & release manifest
 
-Add `"exports"` (`html`, `pdf`, `report`, `charts`, `speech`, `manifest`) to `project.json` to generate extra artifacts on every `docgen build`:
+Add `"exports"` (`html`, `pdf`, `report`, `charts`, `speech`, `manifest`, `update_fields`) to `project.json` to generate extra artifacts on every `docgen build`:
 
 ```json
 {

@@ -5,7 +5,6 @@ from docx.oxml.ns import qn
 from docx.shared import Cm
 
 from docgen.config.document import BulletListBlock, NumberedListBlock
-from docgen.document.formatter import STYLE_NAMES
 
 from .base import BlockRendererRegistry, RenderContext
 
@@ -114,7 +113,7 @@ def _apply_num_id(paragraph, num_id: int, level: int) -> None:
 
 
 def _add_list_item(context: RenderContext, text: str, level: int, markup: str | None):
-    paragraph = context.doc.add_paragraph(style=STYLE_NAMES["list"])
+    paragraph = context.doc.add_paragraph(style=context.style_name("list"))
     profile = context.config.style_profile
     paragraph.paragraph_format.left_indent = Cm(
         profile.lists.indent_cm + profile.lists.level_indent_cm * level

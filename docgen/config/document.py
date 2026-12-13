@@ -19,6 +19,7 @@ from .document_style import (
     DocumentHeaderFooter,
     DocumentPageStyle,
     DocumentStyleProfile,
+    DocumentTextStyle,
     HeaderFooterLogo,
     HeaderFooterZones,
     PageSize,
@@ -481,8 +482,10 @@ class SectionHeaderFooter(StrictModel):
     center: str | None = None
     right: str | None = None
     logo: HeaderFooterLogo | None = None
+    style: DocumentTextStyle | None = None
     show_on_first_page: bool | None = None
     different_odd_even: bool | None = None
+    first: HeaderFooterZones | None = None
     even: HeaderFooterZones | None = None
     border_color: HexColor | None = None
     border_width_pt: PositiveNumber | None = None
@@ -492,11 +495,13 @@ class SectionHeaderFooter(StrictModel):
         for value in (self.left, self.center, self.right):
             validate_header_footer_text(value)
         if self.enabled is False and any(
-            value is not None for value in (self.left, self.center, self.right, self.logo, self.even)
+            value is not None for value in (self.left, self.center, self.right, self.logo, self.first, self.even)
         ):
             raise ValueError("cannot specify header/footer content when enabled=false (disabled)")
         if self.different_odd_even is False and self.even is not None:
             raise ValueError("even header/footer requires different_odd_even=true")
+        if self.show_on_first_page is False and self.first is not None and self.first.is_active:
+            raise ValueError("first header/footer requires show_on_first_page=true")
         return self
 
     def resolve(self, base: DocumentHeaderFooter) -> DocumentHeaderFooter:
@@ -509,6 +514,8 @@ class SectionHeaderFooter(StrictModel):
             if "even" in patch and patch["even"] is not None:
                 raise ValueError("even header/footer requires different_odd_even=true")
             merged["even"] = None
+        if not merged.get("show_on_first_page") and "first" not in patch:
+            merged["first"] = None
         return DocumentHeaderFooter.model_validate(merged)
 
 
@@ -518,21 +525,34 @@ class SectionPage(StrictModel):
     size: PageSize | None = None
     orientation: Literal["portrait", "landscape"] | None = None
     margins: SectionMargins | None = None
+    header_distance_cm: NonNegativeNumber | None = None
+    footer_distance_cm: NonNegativeNumber | None = None
     vertical_alignment: VerticalAlignment = "top"
     header: SectionHeaderFooter | None = None
     footer: SectionHeaderFooter | None = None
 
     def layout(self, defaults: DocumentPageStyle) -> DocumentPageStyle:
-        overrides = self.model_dump(include={"size", "orientation"}, exclude_none=True)
+        overrides = self.model_dump(
+            include={"size", "orientation", "header_distance_cm", "footer_distance_cm"},
+            exclude_none=True,
+        )
         if self.margins:
             overrides["margins"] = defaults.margins.model_dump() | self.margins.model_dump(exclude_none=True)
         return DocumentPageStyle.model_validate(defaults.model_dump() | overrides)
 
-    def resolve_header(self, profile: DocumentStyleProfile) -> DocumentHeaderFooter:
-        return self.header.resolve(profile.header) if self.header is not None else profile.header
+    def resolve_header(self, profile: DocumentStyleProfile, *, first_section: bool = True) -> DocumentHeaderFooter:
+        resolved = self.header.resolve(profile.header) if self.header is not None else profile.header
+        if not first_section and (self.header is None or self.header.first is None):
+            if resolved.first is not None:
+                resolved = resolved.model_copy(update={"first": None})
+        return resolved
 
-    def resolve_footer(self, profile: DocumentStyleProfile) -> DocumentHeaderFooter:
-        return self.footer.resolve(profile.footer) if self.footer is not None else profile.footer
+    def resolve_footer(self, profile: DocumentStyleProfile, *, first_section: bool = True) -> DocumentHeaderFooter:
+        resolved = self.footer.resolve(profile.footer) if self.footer is not None else profile.footer
+        if not first_section and (self.footer is None or self.footer.first is None):
+            if resolved.first is not None:
+                resolved = resolved.model_copy(update={"first": None})
+        return resolved
 
 
 class SectionBase(DocumentNode):
@@ -742,21 +762,28 @@ class DocumentConfig(ProjectBase):
                 raise ValueError(f"page fields are unsupported in footnotes: {key}")
         tables = {table.id: table for table in self.resources.tables}
         figures = {figure.id: figure for figure in self.resources.figures}
-        for section in self.sections:
+        for section_index, section in enumerate(self.sections):
             if section.template_slot and self.base_template is None:
                 raise ValueError("template_slot requires a base_template")
             if section.page is not None and isinstance(self.style_profile, DocumentStyleProfile):
                 pos = self.style_profile.page_number.position
-                header = section.page.resolve_header(self.style_profile)
-                footer = section.page.resolve_footer(self.style_profile)
-                if pos == "header" and header.is_active:
-                    raise ValueError(
-                        "cannot combine page_number.position='header' with section header; use {{field:page}} in header"
+                if section.page.show_number and pos != "off":
+                    is_first = section_index == 0
+                    header = section.page.resolve_header(self.style_profile, first_section=is_first)
+                    footer = section.page.resolve_footer(self.style_profile, first_section=is_first)
+                    pn_on_first = (
+                        not is_first
+                        or self.style_profile.page_number.show_on_first_page
+                        or "show_number" in section.page.model_fields_set
                     )
-                if pos == "footer" and footer.is_active:
-                    raise ValueError(
-                        "cannot combine page_number.position='footer' with section footer; use {{field:page}} in footer"
-                    )
+                    if pos == "header" and (header.has_primary_or_even or (header.has_first and pn_on_first)):
+                        raise ValueError(
+                            "cannot combine page_number.position='header' with section header; use {{field:page}} in header"
+                        )
+                    if pos == "footer" and (footer.has_primary_or_even or (footer.has_first and pn_on_first)):
+                        raise ValueError(
+                            "cannot combine page_number.position='footer' with section footer; use {{field:page}} in footer"
+                        )
             for block in section_blocks(section):
                 if isinstance(block, TableBlock):
                     if block.ref not in tables:

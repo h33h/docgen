@@ -5,7 +5,7 @@ from pathlib import Path
 
 from docx.enum.section import WD_ORIENT
 from docx.enum.style import WD_STYLE_TYPE
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING, WD_TAB_ALIGNMENT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Emu, Pt, RGBColor
@@ -28,6 +28,7 @@ STYLE_NAMES = {
     "table_cell": "Docgen Table Cell",
     "table_header": "Docgen Table Header",
     "table_caption": "Docgen Table Caption",
+    "figure": "Docgen Figure",
     "figure_caption": "Docgen Figure Caption",
     "listing_caption": "Docgen Listing Caption",
     "code": "Docgen Code Block",
@@ -83,7 +84,8 @@ class DocumentFormatter:
         preserve: bool = False,
         odd_even: bool | None = None,
     ) -> None:
-        for (code, link), name in INLINE_STYLES.items():
+        for (code, link) in INLINE_STYLES:
+            name = self.profile.inline_style_name(code, link)
             if preserve and name in doc.styles:
                 continue
             style = (
@@ -96,13 +98,17 @@ class DocumentFormatter:
             if link:
                 style.font.color.rgb = RGBColor.from_string(self.profile.inline.link_color[1:])
                 style.font.underline = self.profile.inline.link_underline
-        for role, name in STYLE_NAMES.items():
+        for role in STYLE_NAMES:
+            name = self.profile.style_name(role)
             if not preserve or name not in doc.styles:
-                self.apply_text_style(doc, name, getattr(self.profile.styles, role))
+                cfg = getattr(self.profile.styles, role)
+                if role == "figure" and cfg.alignment is None:
+                    cfg = cfg.model_copy(update={"alignment": self.profile.figures.alignment})
+                self.apply_text_style(doc, name, cfg)
         for level in range(1, 7):
             config = getattr(self.profile.styles, f"heading_{level}")
             for listed in (True, False):
-                name = heading_style_name(level, listed)
+                name = self.profile.heading_style_name(level, listed)
                 if preserve and name in doc.styles:
                     continue
                 style = self.apply_text_style(doc, name, config)
@@ -134,8 +140,16 @@ class DocumentFormatter:
             align.set(qn("w:val"), overrides.vertical_alignment)
             properties.insert_element_before(align, "w:noEndnote", "w:titlePg", "w:docGrid")
 
-        header_cfg = overrides.resolve_header(self.profile) if overrides else self.profile.header
-        footer_cfg = overrides.resolve_footer(self.profile) if overrides else self.profile.footer
+        header_cfg = (
+            overrides.resolve_header(self.profile, first_section=first)
+            if overrides
+            else (self.profile.header if first else self.profile.header.model_copy(update={"first": None}))
+        )
+        footer_cfg = (
+            overrides.resolve_footer(self.profile, first_section=first)
+            if overrides
+            else (self.profile.footer if first else self.profile.footer.model_copy(update={"first": None}))
+        )
         header_disabled = bool(overrides and overrides.header and overrides.header.enabled is False)
         footer_disabled = bool(overrides and overrides.footer and overrides.footer.enabled is False)
 
@@ -165,21 +179,21 @@ class DocumentFormatter:
         explicit_ftr_first = bool(
             overrides and overrides.footer and "show_on_first_page" in overrides.footer.model_fields_set
         )
-        if header_cfg.is_active:
+        if header_cfg.has_primary_or_even:
             header_hide_first = (first or explicit_hdr_first) and not header_cfg.show_on_first_page
         elif config.position == "header":
             header_hide_first = first and not explicit_show and not config.show_on_first_page
         else:
             header_hide_first = False
 
-        if footer_cfg.is_active:
+        if footer_cfg.has_primary_or_even:
             footer_hide_first = (first or explicit_ftr_first) and not footer_cfg.show_on_first_page
         elif config.position == "footer":
             footer_hide_first = first and not explicit_show and not config.show_on_first_page
         else:
             footer_hide_first = False
 
-        diff_first = header_hide_first or footer_hide_first
+        diff_first = header_hide_first or footer_hide_first or header_cfg.has_first or footer_cfg.has_first
         section.different_first_page_header_footer = diff_first
 
         self._apply_band(
@@ -225,7 +239,7 @@ class DocumentFormatter:
         first_container = section.first_page_header if kind == "header" else section.first_page_footer
         even_container = section.even_page_header if kind == "header" else section.even_page_footer
 
-        if cfg.is_active:
+        if cfg.has_primary_or_even:
             primary.is_linked_to_previous = False
             self._render_band(
                 doc,
@@ -236,20 +250,6 @@ class DocumentFormatter:
                 border_color=cfg.border_color,
                 border_width_pt=cfg.border_width_pt,
             )
-            if diff_first:
-                first_container.is_linked_to_previous = False
-                if hide_first:
-                    self._clear_container(first_container)
-                else:
-                    self._render_band(
-                        doc,
-                        section,
-                        first_container,
-                        cfg,
-                        kind=kind,
-                        border_color=cfg.border_color,
-                        border_width_pt=cfg.border_width_pt,
-                    )
             if odd_even:
                 even_container.is_linked_to_previous = False
                 even_zones = cfg.even_zones() if cfg.different_odd_even else cfg
@@ -265,9 +265,6 @@ class DocumentFormatter:
         elif disabled:
             primary.is_linked_to_previous = False
             self._clear_container(primary)
-            if diff_first:
-                first_container.is_linked_to_previous = False
-                self._clear_container(first_container)
             if odd_even:
                 even_container.is_linked_to_previous = False
                 self._clear_container(even_container)
@@ -276,20 +273,50 @@ class DocumentFormatter:
             primary.is_linked_to_previous = False
             if show_page_number:
                 self._add_page_field(primary)
-                if diff_first and not hide_first:
-                    first_container.is_linked_to_previous = False
-                    self._add_page_field(first_container)
                 if odd_even:
                     even_container.is_linked_to_previous = False
                     self._add_page_field(even_container)
             else:
                 self._clear_container(primary)
-                if diff_first:
-                    first_container.is_linked_to_previous = False
-                    self._clear_container(first_container)
                 if odd_even:
                     even_container.is_linked_to_previous = False
                     self._clear_container(even_container)
+        elif cfg.has_first:
+            primary.is_linked_to_previous = False
+            self._clear_container(primary)
+            if odd_even:
+                even_container.is_linked_to_previous = False
+                self._clear_container(even_container)
+
+        if diff_first:
+            first_container.is_linked_to_previous = False
+            if cfg.has_first:
+                self._render_band(
+                    doc,
+                    section,
+                    first_container,
+                    cfg.first,
+                    kind=kind,
+                    border_color=cfg.border_color,
+                    border_width_pt=cfg.border_width_pt,
+                )
+            elif hide_first or disabled:
+                self._clear_container(first_container)
+            elif cfg.has_primary_or_even:
+                self._render_band(
+                    doc,
+                    section,
+                    first_container,
+                    cfg,
+                    kind=kind,
+                    border_color=cfg.border_color,
+                    border_width_pt=cfg.border_width_pt,
+                )
+            elif use_page_number:
+                if show_page_number:
+                    self._add_page_field(first_container)
+                else:
+                    self._clear_container(first_container)
 
     @staticmethod
     def _clear_container(container) -> None:
@@ -308,9 +335,27 @@ class DocumentFormatter:
                     if stale is not None:
                         p_pr.remove(stale)
 
-    @classmethod
+    def _band_style_name(self, doc, kind: str, override: DocumentTextStyle | None) -> str:
+        base_name = self.profile.style_name(kind)
+        if override is None:
+            return base_name
+        patch = override.model_dump(exclude_none=True)
+        if not patch:
+            return base_name
+        base_cfg = getattr(self.profile.styles, kind)
+        if override.line_spacing_pt is not None:
+            patch["line_spacing"] = None
+            patch["line_spacing_rule"] = override.line_spacing_rule or "exact"
+        elif override.line_spacing is not None:
+            patch["line_spacing_pt"] = None
+            patch["line_spacing_rule"] = None
+        merged = base_cfg.model_copy(update=patch)
+        name = f"{base_name} {len(doc.styles)}"
+        self.apply_text_style(doc, name, merged)
+        return name
+
     def _render_band(
-        cls,
+        self,
         doc,
         section,
         container,
@@ -320,21 +365,40 @@ class DocumentFormatter:
         border_color: str | None = None,
         border_width_pt: float | None = None,
     ) -> None:
-        cls._clear_container(container)
-        paragraph = container.paragraphs[0]
-        paragraph.style = STYLE_NAMES[kind]
-        paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        self._clear_container(container)
+        style_name = self._band_style_name(doc, kind, zones.style)
         content_width = section.page_width - section.left_margin - section.right_margin
-        tabs = paragraph.paragraph_format.tab_stops
-        tabs.add_tab_stop(Emu(content_width // 2), WD_TAB_ALIGNMENT.CENTER)
-        tabs.add_tab_stop(Emu(content_width), WD_TAB_ALIGNMENT.RIGHT)
 
-        def has_zone(name: str) -> bool:
-            return bool(getattr(zones, name)) or (zones.logo is not None and zones.logo.position == name)
+        def split_lines(value: str | None) -> list[str]:
+            if not value:
+                return []
+            return value.replace("\r\n", "\n").replace("\r", "\n").split("\n")
 
-        def write_zone(name: str) -> None:
-            text = getattr(zones, name) or ""
-            if zones.logo is not None and zones.logo.position == name:
+        zone_lines = {name: split_lines(getattr(zones, name)) for name in ("left", "center", "right")}
+        active_zones = [
+            name
+            for name in ("left", "center", "right")
+            if zone_lines[name] or (zones.logo is not None and zones.logo.position == name)
+        ]
+        single_zone = active_zones[0] if len(active_zones) == 1 else None
+        line_count = max(1, *(len(lines) for lines in zone_lines.values()))
+
+        resolved_band = self.profile.styles.resolved(kind)
+        if zones.style is not None:
+            patch = zones.style.model_dump(exclude_none=True)
+            if zones.style.line_spacing_pt is not None:
+                patch["line_spacing"] = None
+                patch["line_spacing_rule"] = zones.style.line_spacing_rule or "exact"
+            elif zones.style.line_spacing is not None:
+                patch["line_spacing_pt"] = None
+                patch["line_spacing_rule"] = None
+            resolved_band = resolved_band.model_copy(update=patch)
+        has_exact_spacing = (
+            resolved_band.line_spacing_pt is not None and resolved_band.line_spacing_rule == "exact"
+        )
+
+        def write_zone(paragraph, name: str, text: str, *, include_logo: bool) -> None:
+            if include_logo and zones.logo is not None and zones.logo.position == name:
                 run = paragraph.add_run()
                 kwargs = {}
                 if zones.logo.width_cm is not None:
@@ -359,18 +423,47 @@ class DocumentFormatter:
                 if text:
                     paragraph.add_run(" ")
             if text:
-                cls._add_band_text(doc, paragraph, text)
+                self._add_band_text(doc, paragraph, text)
 
-        write_zone("left")
-        if has_zone("center") or has_zone("right"):
-            paragraph.add_run("\t")
-            write_zone("center")
-        if has_zone("right"):
-            paragraph.add_run("\t")
-            write_zone("right")
+        paragraphs = []
+        for idx in range(line_count):
+            paragraph = container.paragraphs[0] if idx == 0 else container.add_paragraph()
+            paragraph.style = style_name
+            paragraphs.append(paragraph)
+            if idx == 0 and zones.logo is not None and has_exact_spacing:
+                paragraph.paragraph_format.line_spacing_rule = WD_LINE_SPACING.MULTIPLE
+                paragraph.paragraph_format.line_spacing = 1.0
 
-        if border_color is not None:
-            p_pr = paragraph._p.get_or_add_pPr()
+            left_text = zone_lines["left"][idx] if idx < len(zone_lines["left"]) else ""
+            center_text = zone_lines["center"][idx] if idx < len(zone_lines["center"]) else ""
+            right_text = zone_lines["right"][idx] if idx < len(zone_lines["right"]) else ""
+
+            if single_zone is not None:
+                paragraph.alignment = {
+                    "left": WD_ALIGN_PARAGRAPH.LEFT,
+                    "center": WD_ALIGN_PARAGRAPH.CENTER,
+                    "right": WD_ALIGN_PARAGRAPH.RIGHT,
+                }[single_zone]
+                text = {"left": left_text, "center": center_text, "right": right_text}[single_zone]
+                write_zone(paragraph, single_zone, text, include_logo=(idx == 0))
+            else:
+                paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                tabs = paragraph.paragraph_format.tab_stops
+                tabs.add_tab_stop(Emu(content_width // 2), WD_TAB_ALIGNMENT.CENTER)
+                tabs.add_tab_stop(Emu(content_width), WD_TAB_ALIGNMENT.RIGHT)
+                has_center = bool(center_text) or (idx == 0 and zones.logo is not None and zones.logo.position == "center")
+                has_right = bool(right_text) or (idx == 0 and zones.logo is not None and zones.logo.position == "right")
+                write_zone(paragraph, "left", left_text, include_logo=(idx == 0))
+                if has_center or has_right:
+                    paragraph.add_run("\t")
+                    write_zone(paragraph, "center", center_text, include_logo=(idx == 0))
+                if has_right:
+                    paragraph.add_run("\t")
+                    write_zone(paragraph, "right", right_text, include_logo=(idx == 0))
+
+        if border_color is not None and paragraphs:
+            target_para = paragraphs[-1] if kind == "header" else paragraphs[0]
+            p_pr = target_para._p.get_or_add_pPr()
             existing = p_pr.find(qn("w:pBdr"))
             if existing is not None:
                 p_pr.remove(existing)
@@ -442,7 +535,19 @@ class DocumentFormatter:
         style.font.color.rgb = RGBColor.from_string(config.color[1:]) if config.color else None
         paragraph = style.paragraph_format
         paragraph.alignment = paragraph_alignment(config.alignment) if config.alignment is not None else None
-        paragraph.line_spacing = config.line_spacing
+        if config.line_spacing_pt is not None:
+            paragraph.line_spacing_rule = (
+                WD_LINE_SPACING.AT_LEAST
+                if config.line_spacing_rule == "at_least"
+                else WD_LINE_SPACING.EXACTLY
+            )
+            paragraph.line_spacing = Pt(config.line_spacing_pt)
+        elif config.line_spacing is not None:
+            paragraph.line_spacing_rule = WD_LINE_SPACING.MULTIPLE
+            paragraph.line_spacing = config.line_spacing
+        else:
+            paragraph.line_spacing = None
+            paragraph.line_spacing_rule = None
         paragraph.first_line_indent = (
             Cm(config.first_line_indent_cm) if config.first_line_indent_cm is not None else None
         )
@@ -461,14 +566,13 @@ class DocumentFormatter:
             p_pr.insert_element_before(suppress, "w:spacing", "w:ind", "w:jc", "w:outlineLvl")
         return style
 
-    @staticmethod
-    def _add_page_field(container) -> None:
+    def _add_page_field(self, container) -> None:
         first_para = container.paragraphs[0]
         if first_para.text or first_para._p.xpath(".//w:fldChar | .//w:drawing"):
             paragraph = container.add_paragraph()
         else:
             paragraph = first_para
-        paragraph.style = STYLE_NAMES["page_number"]
+        paragraph.style = self.profile.style_name("page_number")
         run = paragraph.add_run()
         begin = OxmlElement("w:fldChar")
         begin.set(qn("w:fldCharType"), "begin")

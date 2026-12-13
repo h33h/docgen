@@ -8,7 +8,6 @@ from docx.shared import RGBColor
 
 from docgen.config.document import CodeBlock
 from docgen.document.code import code_parts
-from docgen.document.formatter import STYLE_NAMES
 from docgen.highlight import LINE_NUMBER_COLORS, highlight_lines
 
 from .base import BlockRendererRegistry, RenderContext
@@ -73,14 +72,14 @@ def render_code(block: CodeBlock, context: RenderContext) -> None:
         has_caption = bool(part.caption)
         caption = None
         if has_caption:
-            caption = context.doc.add_paragraph(style=STYLE_NAMES["listing_caption"])
+            caption = context.doc.add_paragraph(style=context.style_name("listing_caption"))
             context.inline(caption, part.caption)
             if part.continued:
                 caption.paragraph_format.page_break_before = True
             else:
                 list_label = context.resolve(context.plan.strip_pagerefs(part.caption))
                 context.record_list_entry("listings", caption, list_label)
-        paragraph = context.doc.add_paragraph(style=STYLE_NAMES["code"])
+        paragraph = context.doc.add_paragraph(style=context.style_name("code"))
         if not part.continued:
             context.register_node(block, caption if caption is not None else paragraph)
         if part.continued and not has_caption:

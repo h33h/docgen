@@ -7,7 +7,6 @@ from docx.shared import Cm, Emu, Pt
 
 from docgen.config.document import FormulaBlock
 from docgen.config.math import MathFormat, latex_xml
-from docgen.document.formatter import STYLE_NAMES
 
 from .base import BlockRendererRegistry, RenderContext
 
@@ -40,7 +39,7 @@ def _prefix_indent(prefix: str, font_size_pt: float, content_width: int) -> Emu:
 def render_formula(block: FormulaBlock, context: RenderContext) -> None:
     section = context.doc.sections[-1]
     width = section.page_width - section.left_margin - section.right_margin
-    paragraph = context.doc.add_paragraph(style=STYLE_NAMES["formula"])
+    paragraph = context.doc.add_paragraph(style=context.style_name("formula"))
     tabs = paragraph.paragraph_format.tab_stops
     tabs.add_tab_stop(Emu(width // 2), WD_TAB_ALIGNMENT.CENTER)
     tabs.add_tab_stop(Emu(width), WD_TAB_ALIGNMENT.RIGHT)
@@ -59,7 +58,7 @@ def render_formula(block: FormulaBlock, context: RenderContext) -> None:
         resolved = context.config.style_profile.styles.resolved("formula_explanation")
         indent = _prefix_indent(block.explanations_prefix, resolved.font_size_pt or 11.0, width)
     for index, explanation in enumerate(block.explanations):
-        line = context.doc.add_paragraph(style=STYLE_NAMES["formula_explanation"])
+        line = context.doc.add_paragraph(style=context.style_name("formula_explanation"))
         if indent is not None:
             line.paragraph_format.left_indent = indent
             if index == 0:

@@ -61,11 +61,13 @@ def _file_data_uri(path: Path) -> str:
 
 def _band_text_html(value: str) -> str:
     rendered = (
-        value.replace("{{field:page}}", "1")
+        value.replace("\r\n", "\n")
+        .replace("\r", "\n")
+        .replace("{{field:page}}", "1")
         .replace("{{field:page_count}}", "…")
         .replace("{{field:pages}}", "…")
     )
-    return escape(rendered)
+    return escape(rendered).replace("\n", "<br>")
 
 
 class _Preview:
@@ -544,34 +546,40 @@ class _Preview:
 
         return f"<p>{escape(preview_text('block', node) or '')}</p>"
 
-    def _band_html(self, band, kind: str) -> str:
-        if not band.is_active:
+    def _band_html(self, band, kind: str, *, zones=None) -> str:
+        active = zones if zones is not None else band
+        if not active.is_active:
             return ""
         tag = "header" if kind == "header" else "footer"
         cls = f"doc-{kind}"
-        border_css = ""
+        inline_styles = []
         if band.border_color:
             width_pt = band.border_width_pt or 0.5
             side = "border-bottom" if kind == "header" else "border-top"
-            border_css = f' style="{side}:{width_pt:g}pt solid {band.border_color}"'
+            inline_styles.append(f"{side}:{width_pt:g}pt solid {band.border_color}")
+        if active.style is not None:
+            extra_css = text_css(active.style)
+            if extra_css:
+                inline_styles.append(extra_css)
+        style_attr = f' style="{";".join(inline_styles)}"' if inline_styles else ""
 
         def zone_html(name: str) -> str:
             pieces = []
-            if band.logo is not None and band.logo.position == name and band.logo.path.is_file():
+            if active.logo is not None and active.logo.position == name and active.logo.path.is_file():
                 dim_css = []
-                if band.logo.width_cm is not None:
-                    dim_css.append(f"width:{band.logo.width_cm:g}cm")
-                if band.logo.height_cm is not None:
-                    dim_css.append(f"height:{band.logo.height_cm:g}cm")
+                if active.logo.width_cm is not None:
+                    dim_css.append(f"width:{active.logo.width_cm:g}cm")
+                if active.logo.height_cm is not None:
+                    dim_css.append(f"height:{active.logo.height_cm:g}cm")
                 style = f' style="{";".join(dim_css)}"' if dim_css else ""
-                pieces.append(f'<img class="doc-band-logo" src="{_file_data_uri(band.logo.path)}" alt=""{style}>')
-            text = getattr(band, name)
+                pieces.append(f'<img class="doc-band-logo" src="{_file_data_uri(active.logo.path)}" alt=""{style}>')
+            text = getattr(active, name)
             if text:
                 pieces.append(f"<span>{_band_text_html(text)}</span>")
             return f'<div class="doc-band-{name}">{"".join(pieces)}</div>'
 
         inner = "".join(zone_html(name) for name in ("left", "center", "right"))
-        return f'<{tag} class="{cls}"{border_css}>{inner}</{tag}>'
+        return f'<{tag} class="{cls}"{style_attr}>{inner}</{tag}>'
 
     def render(self) -> str:
         parts: list[str | TocSection] = [
@@ -581,15 +589,19 @@ class _Preview:
         ]
         first_page = self.config.sections[0].page if self.config.sections else None
         active_header = first_page.resolve_header(self.profile) if first_page else self.profile.header
-        if active_header.is_active:
+        if active_header.has_first:
+            parts.append(self._band_html(active_header, "header", zones=active_header.first))
+        elif active_header.has_primary_or_even:
             parts.append(self._band_html(active_header, "header"))
         for index, section in enumerate(self.config.sections):
             if index and (section.page_break_before or section.page is not None):
                 parts.append("<hr>")
             if index and section.page is not None and section.page.header is not None:
-                sec_header = section.page.resolve_header(self.profile)
-                if sec_header.is_active:
+                sec_header = section.page.resolve_header(self.profile, first_section=False)
+                if sec_header.has_primary_or_even:
                     parts.append(self._band_html(sec_header, "header"))
+                elif sec_header.has_first:
+                    parts.append(self._band_html(sec_header, "header", zones=sec_header.first))
             if section.title:
                 if isinstance(section, ContentSection):
                     parts.append(self.heading(section, section.title, section.level, section.include_in_toc))
@@ -637,12 +649,25 @@ class _Preview:
                 from docgen.components import preview_text
 
                 parts.append(f"<p>{escape(preview_text('section', section) or '')}</p>")
+            if section.page is not None and section.page.footer is not None and index < len(self.config.sections) - 1:
+                sec_footer = section.page.resolve_footer(self.profile, first_section=(index == 0))
+                if sec_footer.has_primary_or_even:
+                    parts.append(self._band_html(sec_footer, "footer"))
+                elif sec_footer.has_first:
+                    parts.append(self._band_html(sec_footer, "footer", zones=sec_footer.first))
         if self.notes:
             parts.append('<hr><ol class="footnotes">' + "".join(self.notes) + "</ol>")
         last_page = next((s.page for s in reversed(self.config.sections) if s.page is not None), None)
-        active_footer = last_page.resolve_footer(self.profile) if last_page else self.profile.footer
-        if active_footer.is_active:
+        last_is_first = bool(self.config.sections) and len(self.config.sections) == 1
+        active_footer = (
+            last_page.resolve_footer(self.profile, first_section=last_is_first)
+            if last_page
+            else self.profile.footer
+        )
+        if active_footer.has_primary_or_even:
             parts.append(self._band_html(active_footer, "footer"))
+        elif active_footer.has_first:
+            parts.append(self._band_html(active_footer, "footer", zones=active_footer.first))
         parts.append("</article>")
         def finalize(item) -> str:
             if isinstance(item, TocSection):

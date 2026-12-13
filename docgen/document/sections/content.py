@@ -6,7 +6,6 @@ from docx.oxml.ns import qn
 from docgen.config.document import ContentSection, HeadingBlock
 from docgen.document.blocks import BlockRendererRegistry, RenderContext
 from docgen.document.fields import field_mark
-from docgen.document.formatter import STYLE_NAMES
 
 from .base import SectionRendererRegistry
 
@@ -30,10 +29,10 @@ def render_content(section: ContentSection, context: RenderContext) -> None:
         if number and section.role == "appendix":
             appendix_label = f"{context.config.numbering.appendix_label} {number}".strip()
             leading_paragraphs.append(
-                context.doc.add_paragraph(appendix_label, style=STYLE_NAMES["appendix_label"])
+                context.doc.add_paragraph(appendix_label, style=context.style_name("appendix_label"))
             )
         if section.appendix_status:
-            status_para = context.doc.add_paragraph(style=STYLE_NAMES["appendix_label"])
+            status_para = context.doc.add_paragraph(style=context.style_name("appendix_label"))
             context.inline(status_para, section.appendix_status)
             leading_paragraphs.append(status_para)
         heading_breaks = bool(
@@ -64,7 +63,7 @@ def render_content(section: ContentSection, context: RenderContext) -> None:
             _add_tc_field(heading, toc_text, section.level)
             context.headings.append((section.level, heading, toc_text))
     elif section.appendix_status:
-        status_para = context.doc.add_paragraph(style=STYLE_NAMES["appendix_label"])
+        status_para = context.doc.add_paragraph(style=context.style_name("appendix_label"))
         context.inline(status_para, section.appendix_status)
     for block in section.content or []:
         BlockRendererRegistry.render(block, context)

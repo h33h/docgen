@@ -26,6 +26,7 @@ class Watcher:
         *,
         html=False,
         pdf=False,
+        update_fields=False,
         speech=False,
         engine=None,
         tool=None,
@@ -35,7 +36,13 @@ class Watcher:
         self.only = only
         self.tool = tool
         self.options = options
-        self.extras = {"html": html, "pdf": pdf, "speech": speech, "engine": engine}
+        self.extras = {
+            "html": html,
+            "pdf": pdf,
+            "update_fields": update_fields,
+            "speech": speech,
+            "engine": engine,
+        }
         self.inputs: dict[Path, tuple[int, int, int] | None] = {}
         self.manifest: Path | None = None
         self.has_run = False
@@ -162,6 +169,7 @@ def watch(
     *,
     html=False,
     pdf=False,
+    update_fields=False,
     speech=False,
     engine=None,
     prog: str = "docgen",
@@ -169,7 +177,15 @@ def watch(
     options: BuildOptions | None = None,
 ):
     watcher = Watcher(
-        source, only, html=html, pdf=pdf, speech=speech, engine=engine, tool=tool, options=options
+        source,
+        only,
+        html=html,
+        pdf=pdf,
+        update_fields=update_fields,
+        speech=speech,
+        engine=engine,
+        tool=tool,
+        options=options,
     )
     last_error = None
     try:

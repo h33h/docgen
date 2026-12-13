@@ -5,7 +5,7 @@ from docx.oxml.ns import qn
 from docx.shared import Cm
 
 from docgen.config.document import TableBlock
-from docgen.document.formatter import STYLE_NAMES, paragraph_alignment
+from docgen.document.formatter import paragraph_alignment
 from docgen.document.tables import TablePart, table_parts
 
 from .base import BlockRendererRegistry, RenderContext
@@ -31,7 +31,7 @@ def render_table(block: TableBlock, context: RenderContext) -> None:
     for part in parts:
         cap_para = None
         if part.caption or part.continued:
-            cap_para = context.doc.add_paragraph(style=STYLE_NAMES["table_caption"])
+            cap_para = context.doc.add_paragraph(style=context.style_name("table_caption"))
             if part.caption:
                 context.inline(cap_para, part.caption)
             if part.continued:
@@ -47,7 +47,7 @@ def render_table(block: TableBlock, context: RenderContext) -> None:
         for cell in last_table.rows[-1].cells:
             for paragraph in cell.paragraphs:
                 paragraph.paragraph_format.keep_with_next = True
-        note = context.doc.add_paragraph(style=STYLE_NAMES["note"])
+        note = context.doc.add_paragraph(style=context.style_name("note"))
         context.inline(
             note,
             block.note,
@@ -175,7 +175,7 @@ def _render_part(part: TablePart, block: TableBlock, context: RenderContext, res
         for column_index, value in enumerate(values_row):
             cell = row.cells[column_index]
             paragraph = cell.paragraphs[0]
-            paragraph.style = STYLE_NAMES["table_header" if is_header else "table_cell"]
+            paragraph.style = context.style_name("table_header" if is_header else "table_cell")
             if is_col_numbers:
                 paragraph.alignment = paragraph_alignment(Alignment.CENTER)
             elif block.column_alignments:

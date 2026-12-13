@@ -11,7 +11,6 @@ from docx.shared import Cm, Emu
 from docgen.config.document import HeadingBlock, TocSection
 from docgen.document.blocks import BlockRendererRegistry, RenderContext
 from docgen.document.fields import begin_field, bookmark, enable_updates, field_mark
-from docgen.document.formatter import STYLE_NAMES
 
 from .base import SectionRendererRegistry
 
@@ -27,9 +26,11 @@ def render_toc(section: TocSection, context: RenderContext) -> None:
         )
     doc = context.doc
     if _FIELD_STYLE not in doc.styles:
-        doc.styles.add_style(_FIELD_STYLE, WD_STYLE_TYPE.CHARACTER)
+        field_style = doc.styles.add_style(_FIELD_STYLE, WD_STYLE_TYPE.CHARACTER)
+        field_style.hidden = True
+        field_style.quick_style = False
     page = doc.sections[-1]
-    paragraph = doc.add_paragraph(style=STYLE_NAMES["toc_entry"])
+    paragraph = doc.add_paragraph(style=context.style_name("toc_entry"))
     context.contents.append((section, paragraph, page.page_width - page.left_margin - page.right_margin))
     switches = f'TOC \\o "{section.min_level}-{section.max_level}" \\h \\z \\u'
     if context.config.numbering.appendix_in_toc:
@@ -75,7 +76,7 @@ def populate_contents(context: RenderContext) -> None:
                 names.add(bm)
                 next_id += 1
             if not first:
-                following = context.doc.add_paragraph(style=STYLE_NAMES["toc_entry"])
+                following = context.doc.add_paragraph(style=context.style_name("toc_entry"))
                 paragraph._p.addnext(following._p)
                 paragraph = following
             first = False
@@ -98,7 +99,7 @@ def populate_contents(context: RenderContext) -> None:
                 names.add(bm)
                 next_id += 1
             if not first:
-                following = context.doc.add_paragraph(style=STYLE_NAMES["toc_entry"])
+                following = context.doc.add_paragraph(style=context.style_name("toc_entry"))
                 paragraph._p.addnext(following._p)
                 paragraph = following
             first = False

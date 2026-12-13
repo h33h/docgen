@@ -30,6 +30,9 @@ def validate_header_footer_text(value: str | None) -> None:
         raise ValueError("header/footer supports only {{field:page}} and {{field:page_count}}")
 
 
+LineSpacingRule = Literal["exact", "at_least"]
+
+
 class DocumentTextStyle(StrictModel):
     # None inherits the body style; all fonts and lengths have explicit units.
     font_name: FontName | None = None
@@ -40,6 +43,8 @@ class DocumentTextStyle(StrictModel):
     all_caps: bool | None = None
     alignment: Alignment | None = None
     line_spacing: PositiveNumber | None = None
+    line_spacing_pt: PositiveNumber | None = None
+    line_spacing_rule: LineSpacingRule | None = None
     first_line_indent_cm: FiniteFloat | None = None
     space_before_pt: NonNegativeNumber | None = None
     space_after_pt: NonNegativeNumber | None = None
@@ -48,6 +53,30 @@ class DocumentTextStyle(StrictModel):
     widow_control: bool | None = None
     suppress_hyphenation: bool | None = None
     page_break_before: bool | None = None
+
+    @model_validator(mode="after")
+    def valid_line_spacing(self):
+        if self.line_spacing is not None and self.line_spacing_pt is not None:
+            raise ValueError("cannot combine line_spacing and line_spacing_pt")
+        if self.line_spacing_rule is not None and self.line_spacing_pt is None:
+            raise ValueError("line_spacing_rule requires line_spacing_pt")
+        if self.line_spacing_pt is not None and self.line_spacing_rule is None:
+            self.line_spacing_rule = "exact"
+        return self
+
+
+def _merge_text_style_defaults(base: dict, override: dict) -> dict:
+    merged = dict(base)
+    if override.get("line_spacing_pt") is not None and "line_spacing" not in override:
+        merged["line_spacing"] = None
+    elif override.get("line_spacing") is not None and "line_spacing_pt" not in override:
+        merged["line_spacing_pt"] = None
+        if "line_spacing_rule" not in override:
+            merged["line_spacing_rule"] = None
+    elif "line_spacing_pt" in override and override["line_spacing_pt"] is None and "line_spacing_rule" not in override:
+        merged["line_spacing_rule"] = None
+    merged.update(override)
+    return merged
 
 
 class DocumentTextStyles(RoleDefaultsModel):
@@ -62,6 +91,7 @@ class DocumentTextStyles(RoleDefaultsModel):
     table_cell: DocumentTextStyle = DocumentTextStyle(**_STYLES["table_cell"])
     table_header: DocumentTextStyle = DocumentTextStyle(**_STYLES["table_header"])
     table_caption: DocumentTextStyle = DocumentTextStyle(**_STYLES["table_caption"])
+    figure: DocumentTextStyle = DocumentTextStyle(**_STYLES["figure"])
     figure_caption: DocumentTextStyle = DocumentTextStyle(**_STYLES["figure_caption"])
     listing_caption: DocumentTextStyle = DocumentTextStyle(**_STYLES["listing_caption"])
     code: DocumentTextStyle = DocumentTextStyle(**_STYLES["code"])
@@ -82,10 +112,29 @@ class DocumentTextStyles(RoleDefaultsModel):
     callout: DocumentTextStyle = DocumentTextStyle(**_STYLES["callout"])
     callout_title: DocumentTextStyle = DocumentTextStyle(**_STYLES["callout_title"])
 
+    @model_validator(mode="before")
+    @classmethod
+    def merge_role_defaults(cls, data):
+        if not isinstance(data, dict):
+            return data
+        result = dict(data)
+        for name, value in data.items():
+            field = cls.model_fields.get(name)
+            if field and isinstance(field.default, DocumentTextStyle) and isinstance(value, dict):
+                result[name] = _merge_text_style_defaults(field.default.model_dump(), value)
+        return result
+
     def resolved(self, role: str) -> DocumentTextStyle:
         """Resolve Word's Normal style inheritance for non-Word previews."""
         style = getattr(self, role)
-        return self.body.model_copy(update=style.model_dump(exclude_none=True))
+        updates = style.model_dump(exclude_none=True)
+        if style.line_spacing is not None:
+            updates["line_spacing_pt"] = None
+            updates["line_spacing_rule"] = None
+        elif style.line_spacing_pt is not None:
+            updates["line_spacing"] = None
+            updates["line_spacing_rule"] = style.line_spacing_rule or "exact"
+        return self.body.model_copy(update=updates)
 
 
 class PageMargins(StrictModel):
@@ -139,6 +188,7 @@ class HeaderFooterZones(StrictModel):
     center: str | None = None
     right: str | None = None
     logo: HeaderFooterLogo | None = None
+    style: DocumentTextStyle | None = None
 
     @property
     def is_active(self) -> bool:
@@ -167,23 +217,37 @@ class HeaderFooterZones(StrictModel):
             center=self.center,
             right=self.left,
             logo=mirrored_logo,
+            style=self.style,
         )
 
 
 class DocumentHeaderFooter(HeaderFooterZones):
     show_on_first_page: bool = _DEFAULT["header"]["show_on_first_page"]
     different_odd_even: bool = _DEFAULT["header"]["different_odd_even"]
+    first: HeaderFooterZones | None = None
     even: HeaderFooterZones | None = None
     border_color: HexColor | None = None
     border_width_pt: PositiveNumber | None = None
 
     @property
-    def is_active(self) -> bool:
+    def has_primary_or_even(self) -> bool:
         return super().is_active or (self.even is not None and self.even.is_active)
 
     @property
+    def has_first(self) -> bool:
+        return self.first is not None and self.first.is_active
+
+    @property
+    def is_active(self) -> bool:
+        return self.has_primary_or_even or self.has_first
+
+    @property
     def has_page_field(self) -> bool:
-        return super().has_page_field or (self.even is not None and self.even.has_page_field)
+        return (
+            super().has_page_field
+            or (self.even is not None and self.even.has_page_field)
+            or (self.first is not None and self.first.has_page_field)
+        )
 
     def even_zones(self) -> HeaderFooterZones:
         if self.even is not None:
@@ -194,6 +258,8 @@ class DocumentHeaderFooter(HeaderFooterZones):
     def even_requires_odd_even(self):
         if self.even is not None and not self.different_odd_even:
             raise ValueError("even header/footer requires different_odd_even=true")
+        if self.has_first and not self.show_on_first_page:
+            raise ValueError("first header/footer requires show_on_first_page=true")
         return self
 
 
@@ -322,8 +388,133 @@ class DocumentCalloutStyle(RoleDefaultsModel):
         return getattr(self, variant)
 
 
+StyleLocale = Literal["en", "ru"]
+StyleNameKey = Literal[
+    "list",
+    "table_cell",
+    "table_header",
+    "table_caption",
+    "figure",
+    "figure_caption",
+    "listing_caption",
+    "code",
+    "bibliography",
+    "glossary",
+    "page_number",
+    "header",
+    "footer",
+    "blockquote",
+    "blockquote_attribution",
+    "callout",
+    "callout_title",
+    "appendix_label",
+    "toc_entry",
+    "formula",
+    "formula_explanation",
+    "form",
+    "note",
+    "footnote",
+    "unlisted_heading_1",
+    "unlisted_heading_2",
+    "unlisted_heading_3",
+    "unlisted_heading_4",
+    "unlisted_heading_5",
+    "unlisted_heading_6",
+    "inline_code",
+    "inline_link",
+    "inline_linked_code",
+    "footnote_reference",
+]
+
+STYLE_NAME_PRESETS: dict[str, dict[str, str]] = {
+    "en": {
+        "list": "Docgen List",
+        "table_cell": "Docgen Table Cell",
+        "table_header": "Docgen Table Header",
+        "table_caption": "Docgen Table Caption",
+        "figure": "Docgen Figure",
+        "figure_caption": "Docgen Figure Caption",
+        "listing_caption": "Docgen Listing Caption",
+        "code": "Docgen Code Block",
+        "bibliography": "Docgen Bibliography",
+        "glossary": "Docgen Glossary",
+        "page_number": "Docgen Page Number",
+        "header": "Docgen Header",
+        "footer": "Docgen Footer",
+        "blockquote": "Docgen Blockquote",
+        "blockquote_attribution": "Docgen Blockquote Attribution",
+        "callout": "Docgen Callout",
+        "callout_title": "Docgen Callout Title",
+        "appendix_label": "Docgen Appendix Label",
+        "toc_entry": "Docgen Contents",
+        "formula": "Docgen Formula",
+        "formula_explanation": "Docgen Formula Explanation",
+        "form": "Docgen Form",
+        "note": "Docgen Note",
+        "footnote": "Docgen Footnote",
+        "unlisted_heading_1": "Docgen Unlisted Heading 1",
+        "unlisted_heading_2": "Docgen Unlisted Heading 2",
+        "unlisted_heading_3": "Docgen Unlisted Heading 3",
+        "unlisted_heading_4": "Docgen Unlisted Heading 4",
+        "unlisted_heading_5": "Docgen Unlisted Heading 5",
+        "unlisted_heading_6": "Docgen Unlisted Heading 6",
+        "inline_code": "Docgen Code",
+        "inline_link": "Docgen Link",
+        "inline_linked_code": "Docgen Linked Code",
+        "footnote_reference": "Docgen Footnote Reference",
+    },
+    "ru": {
+        "list": "Пункт списка",
+        "table_cell": "Ячейка таблицы",
+        "table_header": "Шапка таблицы",
+        "table_caption": "Подпись таблицы",
+        "figure": "Рисунок",
+        "figure_caption": "Подпись рисунка",
+        "listing_caption": "Подпись листинга",
+        "code": "Блок кода",
+        "bibliography": "Запись библиографии",
+        "glossary": "Глоссарий",
+        "page_number": "Нумерация страниц",
+        "header": "Колонтитул верхний",
+        "footer": "Колонтитул нижний",
+        "blockquote": "Цитата (блок)",
+        "blockquote_attribution": "Источник цитаты",
+        "callout": "Врезка",
+        "callout_title": "Заголовок врезки",
+        "appendix_label": "Обозначение приложения",
+        "toc_entry": "Строка оглавления",
+        "formula": "Формула",
+        "formula_explanation": "Пояснение к формуле",
+        "form": "Бланк",
+        "note": "Примечание",
+        "footnote": "Сноска (текст)",
+        "unlisted_heading_1": "Заголовок без оглавления 1",
+        "unlisted_heading_2": "Заголовок без оглавления 2",
+        "unlisted_heading_3": "Заголовок без оглавления 3",
+        "unlisted_heading_4": "Заголовок без оглавления 4",
+        "unlisted_heading_5": "Заголовок без оглавления 5",
+        "unlisted_heading_6": "Заголовок без оглавления 6",
+        "inline_code": "Встроенный код",
+        "inline_link": "Гиперссылка текста",
+        "inline_linked_code": "Код со ссылкой",
+        "footnote_reference": "Сноска (знак)",
+    },
+}
+
+_RESERVED_BUILTIN_NAMES = frozenset({"normal", *(f"heading {i}" for i in range(1, 7))})
+_INLINE_KEYS = {
+    (True, False): "inline_code",
+    (False, True): "inline_link",
+    (True, True): "inline_linked_code",
+}
+
+
 class DocumentStyleProfile(RootConfigModel):
     kind: Literal["document_style"]
+    style_locale: StyleLocale = "en"
+    style_names: dict[StyleNameKey, Annotated[str, Field(min_length=1, pattern=r"\S")]] = Field(
+        default_factory=dict
+    )
     page: DocumentPageStyle = Field(default_factory=DocumentPageStyle)
     page_number: DocumentPageNumbers = Field(default_factory=DocumentPageNumbers)
     header: DocumentHeaderFooter = Field(default_factory=DocumentHeaderFooter)
@@ -337,13 +528,58 @@ class DocumentStyleProfile(RootConfigModel):
     blockquote: DocumentBlockquoteStyle = Field(default_factory=DocumentBlockquoteStyle)
     callout: DocumentCalloutStyle = Field(default_factory=DocumentCalloutStyle)
 
+    def resolved_style_names(self) -> dict[str, str]:
+        names = dict(STYLE_NAME_PRESETS[self.style_locale])
+        for key, value in self.style_names.items():
+            names[key] = value.strip()
+        return names
+
+    def style_name(self, role: str) -> str:
+        if role == "body":
+            return "Normal"
+        if role.startswith("heading_") and role[8:].isdigit():
+            return f"Heading {role[8:]}"
+        if role in self.style_names:
+            return self.style_names[role].strip()
+        return STYLE_NAME_PRESETS[self.style_locale][role]
+
+    def heading_style_name(self, level: int, include_in_toc: bool = True) -> str:
+        if include_in_toc:
+            return f"Heading {level}"
+        return self.style_name(f"unlisted_heading_{level}")
+
+    def inline_style_name(self, code: bool, link: bool) -> str | None:
+        key = _INLINE_KEYS.get((code, link))
+        return self.style_name(key) if key is not None else None
+
+    @model_validator(mode="after")
+    def unique_custom_style_names(self):
+        resolved = self.resolved_style_names()
+        seen: dict[str, str] = {}
+        for key, name in resolved.items():
+            folded = name.casefold()
+            if folded in _RESERVED_BUILTIN_NAMES:
+                raise ValueError(f"style_names.{key}: {name!r} is a reserved built-in Word style name")
+            if folded in seen:
+                raise ValueError(
+                    f"duplicate Word style name {name!r} for roles {seen[folded]!r} and {key!r}"
+                )
+            seen[folded] = key
+        return self
+
     @model_validator(mode="after")
     def header_footer_compatible_with_page_number(self):
-        if self.page_number.position == "header" and self.header.is_active:
+        if self.page_number.position == "header" and (
+            self.header.has_primary_or_even
+            or (self.header.has_first and self.page_number.show_on_first_page)
+        ):
             raise ValueError(
                 "cannot combine page_number.position='header' with header; use {{field:page}} in header"
             )
-        if self.page_number.position == "footer" and self.footer.is_active:
+        if self.page_number.position == "footer" and (
+            self.footer.has_primary_or_even
+            or (self.footer.has_first and self.page_number.show_on_first_page)
+        ):
             raise ValueError(
                 "cannot combine page_number.position='footer' with footer; use {{field:page}} in footer"
             )

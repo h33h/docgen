@@ -207,6 +207,7 @@ def build(
     charts=False,
     speech=False,
     release_manifest=False,
+    update_fields=False,
     engine=None,
     tool: str | None = None,
     options: BuildOptions | None = None,
@@ -222,6 +223,7 @@ def build(
             charts=charts,
             speech=speech,
             release_manifest=release_manifest,
+            update_fields=update_fields,
             engine=engine,
         )
 
@@ -236,6 +238,7 @@ def build_loaded(
     charts=False,
     speech=False,
     release_manifest=False,
+    update_fields=False,
     engine=None,
 ):
     if not projects:
@@ -248,6 +251,7 @@ def build_loaded(
     charts = charts or "charts" in exports
     speech = speech or "speech" in exports
     manifest = bool(release_manifest) or "manifest" in exports
+    update_fields = bool(update_fields) or "update_fields" in exports
     if explicit_speech and not any(p.config.kind == "presentation" for p in projects):
         raise ValueError("speech export requires a presentation target")
     if output and len(projects) > 1:
@@ -255,8 +259,27 @@ def build_loaded(
     targets = [p.output_path(output) for p in projects]
     if any(p.config.base_template in targets for p in projects):
         raise ValueError("base_template cannot also be the output")
-    if pdf or html or report or charts or manifest or (speech and any(p.config.kind == "presentation" for p in projects)):
-        return _build_extras(projects, targets, pdf, html, report, charts, speech, manifest, engine)
+    if (
+        pdf
+        or html
+        or report
+        or charts
+        or manifest
+        or update_fields
+        or (speech and any(p.config.kind == "presentation" for p in projects))
+    ):
+        return _build_extras(
+            projects,
+            targets,
+            pdf,
+            html,
+            report,
+            charts,
+            speech,
+            manifest,
+            engine,
+            update_fields=update_fields,
+        )
     if len(projects) == 1:
         return [generate(projects[0], targets[0])]
     with staged_outputs(targets) as paths:
@@ -265,7 +288,7 @@ def build_loaded(
     return targets
 
 
-def _build_extras(projects, targets, pdf, html, report, charts, speech, manifest, engine):
+def _build_extras(projects, targets, pdf, html, report, charts, speech, manifest, engine, *, update_fields=False):
     import json
 
     from .checks import check
@@ -274,7 +297,12 @@ def _build_extras(projects, targets, pdf, html, report, charts, speech, manifest
     from .pdf import resolve
 
     outputs = list(targets)
-    renderers = {p.source: resolve(p.config.output.suffix.lower(), engine) for p in projects} if pdf else {}
+    if pdf:
+        renderers = {p.source: resolve(p.config.output.suffix.lower(), engine) for p in projects}
+    elif update_fields:
+        renderers = {p.source: resolve(".docx", engine) for p in projects if p.config.kind == "document"}
+    else:
+        renderers = {}
     derived = {}
     speech_projects = {}
     documents = {p.source: p for p in projects if p.config.kind == "document"}
@@ -349,10 +377,16 @@ def _build_extras(projects, targets, pdf, html, report, charts, speech, manifest
                 issues.extend(check(project))
             if pdf:
                 renderer = renderers[project.source]
-                text = renderer.convert(staged[output], staged[derived[output, ".pdf"]])
+                text = renderer.convert(
+                    staged[output],
+                    staged[derived[output, ".pdf"]],
+                    sync_fields=(project.config.kind == "document"),
+                )
                 pages[project.source] = len(text)
                 if report:
                     issues.extend(layout_issues(project, text, renderer=renderer))
+            elif update_fields and project.config.kind == "document":
+                renderers[project.source].sync_fields(staged[output])
         if charts_to_write:
             from .diagrams import DiagramRegistry
 

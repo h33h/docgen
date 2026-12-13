@@ -38,8 +38,10 @@ def _initial_notes():
 class Footnotes:
     """Load the template's footnotes lazily and preserve all existing IDs and links."""
 
-    def __init__(self, doc):
+    def __init__(self, doc, *, footnote_style: str = STYLE_NAMES["footnote"], marker_style: str = _MARKER):
         self.doc = doc
+        self.footnote_style = footnote_style
+        self.marker_style = marker_style
         self.part = None
 
     def _open(self):
@@ -52,8 +54,8 @@ class Footnotes:
             self.doc.part.relate_to(self.part, RT.FOOTNOTES)
         ids = (int(note.get(qn("w:id"))) for note in self.root.findall(qn("w:footnote")))
         self.next_id = max(0, max(ids, default=0)) + 1
-        if _MARKER not in self.doc.styles:
-            style = self.doc.styles.add_style(_MARKER, WD_STYLE_TYPE.CHARACTER)
+        if self.marker_style not in self.doc.styles:
+            style = self.doc.styles.add_style(self.marker_style, WD_STYLE_TYPE.CHARACTER)
             style.font.superscript = True
 
     def insert(self, paragraph: Paragraph, text: str):
@@ -61,12 +63,12 @@ class Footnotes:
             self._open()
         reference = OxmlElement("w:footnoteReference")
         reference.set(qn("w:id"), str(self.next_id))
-        paragraph.add_run(style=_MARKER)._r.append(reference)
+        paragraph.add_run(style=self.marker_style)._r.append(reference)
         _, p = _note(self.root, self.next_id)
         self.next_id += 1
         target = Paragraph(p, self.doc)
-        target.style = STYLE_NAMES["footnote"]
-        target.add_run(style=_MARKER)._r.append(OxmlElement("w:footnoteRef"))
+        target.style = self.footnote_style
+        target.add_run(style=self.marker_style)._r.append(OxmlElement("w:footnoteRef"))
         target.add_run(" " + text)
 
     def finish(self):

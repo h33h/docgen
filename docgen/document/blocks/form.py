@@ -12,7 +12,7 @@ from docx.shared import Cm, Emu
 from docgen.config.document import FormBlock, FormCell
 from docgen.config.document_style import DocumentTextStyle
 from docgen.config.resources import ImageFigure
-from docgen.document.formatter import STYLE_NAMES, DocumentFormatter
+from docgen.document.formatter import DocumentFormatter
 
 from .base import BlockRendererRegistry, RenderContext
 from .figure import add_figure_media, add_picture_maybe_svg
@@ -21,11 +21,12 @@ from .table import _prevent_row_split, apply_table_borders
 
 def _cell_style(cell: FormCell, context: RenderContext, styles: dict) -> str:
     overrides = cell.model_dump(include=set(DocumentTextStyle.model_fields), exclude_none=True)
+    base_name = context.style_name("form")
     if not overrides:
-        return STYLE_NAMES["form"]
+        return base_name
     key = tuple(overrides.items())
     if key not in styles:
-        name = f"Docgen Form {len(context.doc.styles)}"
+        name = f"{base_name} {len(context.doc.styles)}"
         style = context.config.style_profile.styles.form.model_copy(update=overrides)
         DocumentFormatter.apply_text_style(context.doc, name, style)
         styles[key] = name

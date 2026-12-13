@@ -83,6 +83,7 @@ docgen build ./report
 | Импортировать существующий `.docx` или `.md` в проект | `docgen import docx ./draft.docx -o ./project` · `docgen import markdown ./book.md -o ./project` |
 | Собрать редакцию по профилю, тегам и переменным | `docgen build ./report --profile public --var edition=2026` |
 | Экспортировать PDF (через LibreOffice или Microsoft Office на macOS/Windows) | `docgen build ./report --pdf` |
+| Сохранить рассчитанные номера страниц в оглавлении и `PAGEREF` внутри `.docx` | `docgen build ./report --update-fields` |
 | Сгенерировать речь доклада DOCX из заметок презентации | `docgen build ./report --speech --html` |
 | Упаковать проект и все зависимости в воспроизводимый `.zip` | `docgen bundle ./report -o ./report-src.zip` |
 | Записать `release-manifest.json` с SHA-256 и метриками | `docgen build ./report --release-manifest` |

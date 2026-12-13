@@ -12,7 +12,7 @@ from lxml import etree
 from docgen.config.document import FigureBlock
 from docgen.config.resources import ImageFigure
 from docgen.config.svg import ASVG_NS, ASVG_URI, SVG_CONTENT_TYPE, rasterize_svg_to_png, validate_svg
-from docgen.document.formatter import STYLE_NAMES, paragraph_alignment
+from docgen.document.formatter import paragraph_alignment
 
 from .base import BlockRendererRegistry, RenderContext
 
@@ -100,22 +100,25 @@ def add_figure_media(
 @BlockRendererRegistry.register("figure")
 def render_figure(block: FigureBlock, context: RenderContext) -> None:
     resource = context.resources.figure(block.ref)
-    paragraph = context.doc.add_paragraph()
-    paragraph.paragraph_format.first_line_indent = Cm(0)
+    paragraph = context.doc.add_paragraph(style=context.style_name("figure"))
+    fig_style = context.config.style_profile.styles.figure
+    if fig_style.first_line_indent_cm is None or fig_style.first_line_indent_cm == 0:
+        paragraph.paragraph_format.first_line_indent = Cm(0)
     profile = context.config.style_profile.figures
-    paragraph.alignment = paragraph_alignment(profile.alignment)
+    if fig_style.alignment is None:
+        paragraph.alignment = paragraph_alignment(profile.alignment)
     width = Inches(block.width_inches or resource.width_inches or profile.width_inches)
     add_figure_media(paragraph, resource, width, native=block.native, vector=block.vector, context=context)
     caption = context.plan.caption(block, resource.caption)
     anchor = paragraph
     if caption:
         paragraph.paragraph_format.keep_with_next = True
-        anchor = context.doc.add_paragraph(style=STYLE_NAMES["figure_caption"])
+        anchor = context.doc.add_paragraph(style=context.style_name("figure_caption"))
         context.inline(anchor, caption)
         list_label = context.resolve(context.plan.strip_pagerefs(caption))
         context.record_list_entry("figures", anchor, list_label)
     context.register_node(block, anchor, implicit_ref=block.ref)
     if block.note:
         anchor.paragraph_format.keep_with_next = True
-        note = context.doc.add_paragraph(style=STYLE_NAMES["note"])
+        note = context.doc.add_paragraph(style=context.style_name("note"))
         context.inline(note, block.note)

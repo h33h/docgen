@@ -112,6 +112,15 @@ def _resolve_header_footer_logos(band, root: Path, target_kind: str, label: str)
         except ValueError as error:
             raise ConfigLoadError(f"{label}.logo: {error}") from error
         updates["logo"] = band.logo.model_copy(update={"path": logo_path})
+    if band.first is not None and band.first.logo is not None:
+        try:
+            first_logo_path = resolve_project_path(root, band.first.logo.path)
+            validate_image(first_logo_path, target_kind)
+        except ValueError as error:
+            raise ConfigLoadError(f"{label}.first.logo: {error}") from error
+        updates["first"] = band.first.model_copy(
+            update={"logo": band.first.logo.model_copy(update={"path": first_logo_path})}
+        )
     if band.even is not None and band.even.logo is not None:
         try:
             even_logo_path = resolve_project_path(root, band.even.logo.path)
