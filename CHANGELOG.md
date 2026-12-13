@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.2.0](https://github.com/h33h/docgen/releases/tag/v1.2.0) · 2026-12-13
+
+Bibliography 2.0, GOST-grade tables and composite figures, glossary & abbreviation checking, pluralized counters and metric formatters, stricter editorial checks, and research charts with offline Mermaid sequence/ER diagrams.
+
+### Highlights
+
+- **Bibliography 2.0 & external reference importers** — Directly attach `.bib` (BibTeX), `.ris`, or `.csl.json` (CSL-JSON) files in `references` (with project-root confinement and `watch` dependency tracking), or convert them into editable JSON with `docgen import references <input> -o <output.json>`. Added structured source types `conference`, `law`, and `patent`, and extended `web` with optional `authors`, `year`, and `site`. Extended `BibliographyStyle` with `sort_citations`, `collapse_ranges` (collapsing `{{cite:a;b;c}}` to `[1–3]` while preserving page locators `@45`), `max_authors` / `et_al_label`, and `citation_style: "numeric" | "author_year"`.
+- **GOST tables & composite figures (`figure_group`)** — Extended `TableBlock` with `number_columns` (`1, 2, 3, ...` column-number row), `repeat_column_numbers` (repeating only the column-number row on continuation pages instead of the full header, with merge index alignment), and `note` (kept with the table via `keep_with_next` and styled via `note`). Added `FigureGroupBlock` (`type: "figure_group"`) for multi-column subfigure grids with customizable subfigure alphabets, shared numbering, group (`{{ref:group}}`) and per-subfigure (`{{ref:sub-a}}`) cross-references, `note` on `FigureBlock` and `FigureGroupBlock`, DOCX/HTML/Tk rendering, and full `mentions_before` / `require_figure_captions` support.
+- **Glossary section & abbreviation checks** — Added `GlossarySection` (`type: "glossary"`) with inline or external JSON `entries`, `sort` (`"alphabetical"` / `"none"`), and `layout` (`"list"` / `"table"`) in DOCX, HTML, and Tk previews, plus `glossary` text style. Added `check_abbreviations` and `ignore_abbreviations` in `RuleSet` to detect uppercase abbreviations neither listed in `glossary` nor expanded at first mention.
+- **Counter pluralization & safe metric formatters** — Added `{{count:figures|plural:...}}` supporting 2-form (English) and 3-form (Russian/Belarusian/Ukrainian) plural rules with strict argument validation. Extended `{{metric:...}}` modifiers with decimal precision (`.Nf`), decimal comma (`comma`), non-breaking space thousands separator (`space` — `\u00a0`), and explicit plus (`+`), combinable safely (e.g. `{{metric:delta|+comma:.1f}}`) while keeping backwards compatibility with `{{metric:x|comma}}`.
+- **Expanded quality rules** — Added `headings.min_subsections` (flags sections subdivided into fewer than N subsections) and `headings.forbid_consecutive` (flags adjacent headings without intervening content), plus `RuleSet.forbid_unused` (`["references", "tables", "figures", "footnotes"]`) to report unused sources, resources, and footnotes as errors.
+- **Research charts & offline Mermaid sequence/ER diagrams** — Added `multi_line` (Matplotlib PNG/SVG + native editable DOCX and PPTX charts) and `combo` (bars + line with optional `secondary_ylabel` / `secondary_ylim` secondary Y axis). Extended `ChartOptions` with `reference_lines` (horizontal/vertical lines with labels and styles) and `error_bars` (validated pre-render for `bar`, `grouped_bar`, `line`, `multi_line`). Extended the pure-Python offline Mermaid parser and Matplotlib renderers with `sequenceDiagram` and `erDiagram` support without Node.js or a browser.
+
 ## [1.1.0](https://github.com/h33h/docgen/releases/tag/v1.1.0) · 2026-12-13
 
 Universal authoring primitives for academic papers, theses, and technical reports without manual `.docx` post-editing.
