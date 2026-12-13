@@ -288,12 +288,12 @@ docgen build ./paper
 - **Пунктуация и пояснения («где …»):** Задайте `punctuation` (`","`, `"."`, `";"`), `explanations_prefix` (например `"где "` — выравнивает символы всех строк пояснений по вертикали через висячий отступ и табуляцию), `explanations_markup` и `explanations_math`. Пояснения используют стиль `formula_explanation` и поддерживают `{{ref:...}}`, `{{cite:...}}` и `{{footnote:...}}`.
 - **Листинги кода (`code`) и подсветка синтаксиса:** Задайте встроенный `code` или локальный `content_file`, а также опциональные `language`, `caption`, `line_numbers: true` и разбиение по строкам (`lines_per_page` или `break_before_lines`). Оформляются стилями `code` и `listing_caption`, нумеруются через `numbering.listings`. Включите `style_profile.code.syntax_highlight: true` (`syntax_theme: "light" | "dark" | "monochrome"`, `background_color`, `border_color`) и установите дополнение `.[highlight]` (`Pygments`, входит в `.[all]`) для цветной подсветки в DOCX и HTML — без `Pygments` или для неизвестного языка выполняется детерминированный переход на обычный монохромный текст.
 
-### Редактируемые диаграммы (`"native": true`)
+### Редактируемые диаграммы (`"native": true`) и векторный SVG (`"vector": true`)
 
-Задайте `"native": true` у блока `figure`, чтобы вставить нативную диаграмму Word со встроенной таблицей данных вместо статического PNG.
-- **Поддерживаемые типы:** `bar`, `horizontal_bar`, `line`, `multi_line`, `pie`, `donut`, `grouped_bar`, `stacked_bar`, `scatter`.
-- Сохраняются данные, подписи осей, палитра, подписи значений/процентов и пропорции из `options.figsize`.
-- Без `"native"` (PNG по умолчанию) доступны все возможности Matplotlib и остальные типы (`combo`, `heatmap`, `waterfall`, `pareto`, `gantt`, `sequence`, `er`, `mermaid`).
+Задайте `"native": true` у блока `figure`, чтобы вставить нативную диаграмму Word со встроенной таблицей данных вместо статического PNG, либо `"vector": true` (`chart_style.vector: true`, а также `.svg`-изображения) для встраивания безопасного SVG (`<asvg:svgBlip>`) с автоматическим PNG-fallback.
+- **Поддерживаемые нативные типы:** `bar`, `horizontal_bar`, `line`, `multi_line`, `area`, `pie`, `donut`, `grouped_bar`, `stacked_bar`, `combo` (со второй осью), `scatter`.
+- Сохраняются данные, подписи осей, `xlim`/`ylim`, сетка, палитра, подписи значений/процентов (`value_decimals`, `value_suffix`), `legend: "off"` и пропорции из `options.figsize`.
+- Без `"native"` (PNG по умолчанию или `"vector": true` для SVG+PNG) доступны все возможности Matplotlib (`reference_lines`, `error_bars`, `bands`, `annotations`, `xscale`/`yscale`) и остальные типы (`radar`, `stacked_horizontal_bar`, `stacked_bar_100`, `multi_scatter`, `heatmap`, `waterfall`, `pareto`, `gantt`, `sequence`, `er`, `class`, `state`, `mermaid`).
 
 ---
 
@@ -333,7 +333,7 @@ docgen build ./paper
 | Обычные fenced-блоки (` ```python `, ` ``` ` и т. д.) | Блок `code` со стилем `style_profile.styles.code` (код никогда не исполняется) |
 
 > [!TIP]
-> **Разметка Markdown внутри JSON:** Включите `"markup": "markdown"` в абзаце, заголовке, списке, таблице или в `explanations_markup` формулы для полужирного, курсива, моноширинного кода и HTTP(S)-ссылок. Не разрывайте подстановки `{{...}}` разметкой. Сырой HTML выводится как обычный текст, внешние ссылки при сборке не загружаются.
+> **Разметка Markdown внутри JSON:** Включите `"markup": "markdown"` в абзаце, заголовке, списке, `blockquote`, `callout`, `form`, таблице или в `explanations_markup` формулы для полужирного, курсива, зачёркнутого (`~~`), надстрочного (`^`), подстрочного (`~`), моноширинного кода и HTTP(S)-ссылок. Не разрывайте подстановки `{{...}}` разметкой. Сырой HTML выводится как обычный текст, внешние ссылки при сборке не загружаются.
 
 ---
 
@@ -492,7 +492,7 @@ docgen build ./paper
 |---|---|
 | `book` | `authors`, `title`, `city`, `publisher`, `year`, `pages` (опционально: `volume`, `edition`, `isbn`, `doi`) |
 | `web` | `title`, `url`, `accessed` (опционально: `authors`, `year`, `site`, `doi`) |
-| `article` | `authors`, `title`, `journal`, `year`, `issue`, `pages` (опционально: `volume`, `issn`, `doi`) |
+| `article` | `authors`, `title`, `journal`, `year`, `pages`, а также `issue` и/или `volume` (опционально: `issn`, `doi`) |
 | `conference` | `authors`, `title`, `proceedings`, `city`, `year`, `pages` (опционально: `volume`, `isbn`, `issn`, `doi`) |
 | `chapter` | `authors`, `title`, `book_title`, `city`, `publisher`, `year`, `pages` (опционально: `volume`, `edition`, `isbn`, `doi`) |
 | `thesis` | `authors`, `title`, `degree`, `institution`, `city`, `year`, `pages` (опционально: `doi`) |
@@ -501,7 +501,7 @@ docgen build ./paper
 | `patent` | `authors`, `title`, `number`, `country`, `year` (опционально: `ipc`, `doi`) |
 
 > [!NOTE]
-> `authors` — массив строк, склеиваемый через `author_separator` (при превышении `max_authors` сокращается с `et_al_label`). Дату `accessed` (и ISO-дату `adopted`) задавайте в формате ISO (`"2025-01-21"`), в документе она выводится как `DD.MM.YYYY`. Для `article`, `conference` и `chapter` поле `pages` — строка диапазона (`"21–23"`), для остальных типов — целое положительное число. Перед сдачей проверьте пунктуацию списка на соответствие требованиям вашей организации.
+> `authors` — массив строк, склеиваемый через `author_separator` (при превышении `max_authors` сокращается с `et_al_label`). Дату `accessed` (и ISO-дату `adopted`) задавайте в формате ISO (`"2025-01-21"`): формат вывода задаётся `date_format` (по умолчанию и в `gost` — `DD.MM.YYYY`, в пресетах `apa7`/`ieee`/`harvard`/`vancouver` — `YYYY-MM-DD`, можно переопределить в `locale_overrides`). Для `article`, `conference` и `chapter` поле `pages` — строка диапазона (`"21–23"`), для остальных типов — целое положительное число. Перед сдачей проверьте пунктуацию списка на соответствие требованиям вашей организации.
 
 ---
 

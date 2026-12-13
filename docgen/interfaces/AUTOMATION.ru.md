@@ -94,7 +94,7 @@ docgen mcp --root ./projects
 | | `build_document(path)` / `build_presentation(path)` | Собрать цели DOCX или PPTX |
 | **Правка структуры** | `read_collection(collection, path, target, parent)` | Прочитать исходные элементы, путь к файлу и текущую `revision` |
 | | `edit_collection(collection, operation, path, target, parent, index, item, destination, revision)` | Добавить, обновить, заменить, переместить или удалить элемент |
-| | `read_config_field(field, path, target, key_path)` | Прочитать `variables`, `datasets`, `metrics`, `units`, `footnotes`, `style_profile` или `rules` (включая вложенный `key_path` и внешние JSON-файлы) с `revision` |
+| | `read_config_field(field, path, target, key_path)` | Прочитать `variables`, `datasets`, `metrics`, `units`, `footnotes`, `style_profile`, `rules` или `profiles` (включая вложенный `key_path` и внешние JSON-файлы) с `revision` |
 | | `edit_config_field(field, value, operation, path, target, key_path, revision)` | Выполнить `set`, `merge` или `delete` для поля конфигурации или вложенного пути с проверкой `revision` |
 | | `batch_edit(operations, path, revisions)` | Транзакционно применить серию правок коллекций и полей конфигурации по одному или нескольким файлам с единой валидацией проекта и атомарным `staged_outputs` |
 | | `add_section`, `add_block`, `update_block`, `add_chart`, `add_slide` | Удобные операции записи с проверкой `revision` и опциональным `target` |

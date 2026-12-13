@@ -206,11 +206,38 @@ def _add_parts(doc_part, workbook: bytes) -> str:
     for settings in root.findall(qn("c:printSettings")):
         root.remove(settings)
     # Writer defaults omitted label switches to enabled when importing Word charts.
+    # Maintain ECMA-376 CT_DLbls sequence order: numFmt, spPr, txPr, dLblPos, showLegendKey,
+    # showVal, showCatName, showSerName, showPercent, showBubbleSize, separator, showLeaderLines, leaderLines, extLst.
+    dlbls_order = (
+        "dLbl",
+        "delete",
+        "numFmt",
+        "spPr",
+        "txPr",
+        "dLblPos",
+        "showLegendKey",
+        "showVal",
+        "showCatName",
+        "showSerName",
+        "showPercent",
+        "showBubbleSize",
+        "separator",
+        "showLeaderLines",
+        "leaderLines",
+        "extLst",
+    )
+    order_rank = {qn("c:" + tag): idx for idx, tag in enumerate(dlbls_order)}
     for labels in root.iter(qn("c:dLbls")):
-        fields = ("showLegendKey", "showVal", "showCatName", "showSerName", "showPercent")
-        for index, tag in enumerate(fields):
-            if labels.find(qn("c:" + tag)) is None:
-                labels.insert(index, etree.Element(qn("c:" + tag), val="0"))
+        for tag in ("showLegendKey", "showVal", "showCatName", "showSerName", "showPercent"):
+            qtag = qn("c:" + tag)
+            if labels.find(qtag) is None:
+                rank = order_rank[qtag]
+                insert_pos = len(labels)
+                for idx, child in enumerate(labels):
+                    if order_rank.get(child.tag, len(dlbls_order)) > rank:
+                        insert_pos = idx
+                        break
+                labels.insert(insert_pos, etree.Element(qtag, val="0"))
     package = doc_part.package
     data = Part(package.next_partname("/word/embeddings/data%d.xlsx"), CT.SML_SHEET, workbook, package)
     chart = XmlPart(package.next_partname("/word/charts/chart%d.xml"), CT.DML_CHART, root, package)

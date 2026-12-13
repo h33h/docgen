@@ -10,6 +10,7 @@ from PIL import Image, ImageTk
 
 from docgen.components import preview_text
 from docgen.config.citations import note_fragments
+from docgen.config.document import iter_blocks
 from docgen.config.document_style import DocumentStyleProfile
 from docgen.config.numbering import plan_document
 from docgen.project.citations import CitationRegistry
@@ -118,7 +119,7 @@ class Preview(tk.Canvas):
                     for item in config.sections:
                         if item.type != "content":
                             continue
-                        for block in item.content or ():
+                        for block in iter_blocks(item.content or ()):
                             caption = ""
                             if section.type == "list_of_figures" and block.type == "figure":
                                 caption = self.plan.caption(block, self.resources.figure(block.ref).caption)
@@ -168,14 +169,15 @@ class Preview(tk.Canvas):
         for region in (*regions, *chrome):
             x, y, w, h = coords(region.box)
             if region.role == "card":
+                has_border = bool(profile.card_border_color and profile.card_border_width_pt > 0)
                 self.create_rectangle(
                     x,
                     y,
                     x + w,
                     y + h,
                     fill=profile.card_fill_color or "",
-                    outline=profile.card_border_color or "",
-                    width=max(1, round(profile.card_border_width_pt)) if profile.card_border_color else 0,
+                    outline=profile.card_border_color if has_border else "",
+                    width=max(1, round(profile.card_border_width_pt)) if has_border else 0,
                 )
                 if profile.card_accent_bar:
                     bar_h = max(2, min(6, h * 0.08))
@@ -190,14 +192,15 @@ class Preview(tk.Canvas):
                 self.create_rectangle(x, y, x + w, y + h, fill=region.value, outline="")
             elif region.role == "code":
                 code_cfg = profile.code
+                has_border = bool(code_cfg.border_color and code_cfg.border_width_pt > 0)
                 self.create_rectangle(
                     x,
                     y,
                     x + w,
                     y + h,
                     fill=code_cfg.background_color or "",
-                    outline=code_cfg.border_color or "",
-                    width=max(1, round(code_cfg.border_width_pt)) if code_cfg.border_color else 0,
+                    outline=code_cfg.border_color if has_border else "",
+                    width=max(1, round(code_cfg.border_width_pt)) if has_border else 0,
                 )
                 raw_lines = region.value.replace("\r\n", "\n").replace("\r", "\n").splitlines()
                 if region.line_numbers and raw_lines:
@@ -280,7 +283,7 @@ class Preview(tk.Canvas):
             family, color = style.font_name, style.color
         else:
             style = getattr(self.profile.styles, role)
-            family = style.font_name or self.profile.font_name
+            family = style.font_name or ("Courier New" if role == "code" else self.profile.font_name)
             color = self.profile.color(role)
         options = {"fill": color}
         if family and style.font_size_pt:
@@ -382,9 +385,17 @@ class Preview(tk.Canvas):
         for name, x_pos, anchor in zones:
             text = render_text(getattr(band, name))
             if band.logo is not None and band.logo.position == name and band.logo.path.is_file():
-                with Image.open(band.logo.path) as source:
-                    source.thumbnail((max(16, int(width * 0.25)), 24))
-                    picture = ImageTk.PhotoImage(source, master=self)
+                with TemporaryDirectory(prefix="docgen-logo-") as logo_tmp:
+                    logo_target = band.logo.path
+                    if logo_target.suffix.lower() == ".svg":
+                        from docgen.config.svg import rasterize_svg_to_png, validate_svg
+
+                        logo_target = rasterize_svg_to_png(
+                            validate_svg(logo_target), Path(logo_tmp) / "logo.png"
+                        )
+                    with Image.open(logo_target) as source:
+                        source.thumbnail((max(16, int(width * 0.25)), 24))
+                        picture = ImageTk.PhotoImage(source, master=self)
                 self.images.append(picture)
                 img_x = x_pos + (picture.width() / 2 if name == "left" else (-picture.width() / 2 if name == "right" else 0))
                 self.create_image(img_x, y + 12, image=picture)
@@ -423,17 +434,17 @@ class Preview(tk.Canvas):
         value = self.plan.strip_pagerefs(value)
         return self.citations.replace(self.plan.resolve(value))
 
-    def _block(self, block, y, width):
+    def _block(self, block, y, width, *, x=28):
         custom = preview_text("block", block)
         if custom is not None:
-            return self._text(custom, 28, y, width)
+            return self._text(custom, x, y, width)
         if block.type == "figure":
-            self._image(block.ref, 28, y, width, width * 0.6)
+            self._image(block.ref, x, y, width, width * 0.6)
             y += width * 0.6 + 12
             caption = self.plan.caption(block, self.resources.figure(block.ref).caption)
             if caption:
-                y = self._text(self._resolve(caption), 28, y, width, "figure_caption")
-            return self._text(self._resolve(block.note), 28, y, width, "note") if block.note else y
+                y = self._text(self._resolve(caption), x, y, width, "figure_caption")
+            return self._text(self._resolve(block.note), x, y, width, "note") if block.note else y
         if block.type == "figure_group":
             cols = min(block.columns, len(block.subfigures))
             cell_w = width / cols
@@ -441,33 +452,40 @@ class Preview(tk.Canvas):
                 col = idx % cols
                 if idx and col == 0:
                     y += cell_w * 0.65 + 24
-                self._image(sub.ref, 28 + col * cell_w, y, cell_w - 8, cell_w * 0.6)
+                self._image(sub.ref, x + col * cell_w, y, cell_w - 8, cell_w * 0.6)
             y += cell_w * 0.65 + 24
             caption = self.plan.caption(block)
             if caption:
-                y = self._text(self._resolve(caption), 28, y, width, "figure_caption")
-            return self._text(self._resolve(block.note), 28, y, width, "note") if block.note else y
+                y = self._text(self._resolve(caption), x, y, width, "figure_caption")
+            return self._text(self._resolve(block.note), x, y, width, "note") if block.note else y
         if block.type == "table":
             caption = self.plan.caption(block, self.resources.table(block.ref).caption)
             if caption:
-                y = self._text(self._resolve(caption), 28, y, width, "table_caption")
-            y = self._table(block.ref, 28, y, width, block=block)
-            return self._text(self._resolve(block.note), 28, y, width, "note") if block.note else y
+                y = self._text(self._resolve(caption), x, y, width, "table_caption")
+            y = self._table(block.ref, x, y, width, block=block)
+            return self._text(self._resolve(block.note), x, y, width, "note") if block.note else y
         if block.type == "blockquote":
             bq = self.profile.blockquote
             top = y
-            y = self._text(self._resolve(visible_text(block.text, block.markup, block.math)), 40, y + 4, width - 16, "blockquote")
+            y = self._text(
+                self._resolve(visible_text(block.text, block.markup, block.math)),
+                x + 12,
+                y + 4,
+                max(20, width - 16),
+                "blockquote",
+            )
             if block.attribution:
                 y = self._text(
                     self._resolve(visible_text(block.attribution, block.markup, block.math)),
-                    40,
+                    x + 12,
                     y - 4,
-                    width - 16,
+                    max(20, width - 16),
                     "blockquote_attribution",
                 )
-            rect = self.create_rectangle(30, top, 28 + width, y - 4, fill=bq.background_color or "", outline="")
-            bar = self.create_rectangle(30, top, 34, y - 4, fill=bq.border_color, outline="")
+            rect = self.create_rectangle(x + 2, top, x + width, y - 4, fill=bq.background_color or "", outline="")
+            bar = self.create_rectangle(x + 2, top, x + 6, y - 4, fill=bq.border_color, outline="")
             self.tag_lower(rect)
+            self.tag_raise(rect, self._paper)
             self.tag_raise(bar, rect)
             return y + 4
         if block.type == "callout":
@@ -476,27 +494,34 @@ class Preview(tk.Canvas):
             y += 4
             title = block.resolved_title()
             if title:
-                y = self._text(self._resolve(visible_text(title, block.markup)), 40, y, width - 16, "callout_title")
+                y = self._text(
+                    self._resolve(visible_text(title, block.markup)),
+                    x + 12,
+                    y,
+                    max(20, width - 16),
+                    "callout_title",
+                )
             if block.text is not None:
                 y = self._text(
                     self._resolve(visible_text(block.text, block.markup, block.math)),
-                    40,
+                    x + 12,
                     y - 4,
-                    width - 16,
+                    max(20, width - 16),
                     "callout",
                 )
             elif block.content:
                 for child in block.content:
-                    y = self._block(child, y - 4, width - 16)
-            rect = self.create_rectangle(30, top, 28 + width, y - 4, fill=co.background_color, outline="")
-            bar = self.create_rectangle(30, top, 35, y - 4, fill=co.border_color, outline="")
+                    y = self._block(child, y - 4, max(20, width - 16), x=x + 12)
+            rect = self.create_rectangle(x + 2, top, x + width, y - 4, fill=co.background_color, outline="")
+            bar = self.create_rectangle(x + 2, top, x + 7, y - 4, fill=co.border_color, outline="")
             self.tag_lower(rect)
+            self.tag_raise(rect, self._paper)
             self.tag_raise(bar, rect)
             return y + 4
         if block.type == "code":
             caption = self.plan.caption(block)
             if caption:
-                y = self._text(self._resolve(caption), 28, y, width, "listing_caption")
+                y = self._text(self._resolve(caption), x, y, width, "listing_caption")
             raw_lines = block.lines()
             if block.line_numbers and raw_lines:
                 pad = len(str(len(raw_lines)))
@@ -504,17 +529,18 @@ class Preview(tk.Canvas):
             else:
                 code_text = block.code or ""
             top = y
-            y = self._text(code_text, 34, y + 4, width - 12, "code")
+            y = self._text(code_text, x + 6, y + 4, max(20, width - 12), "code")
             code_cfg = self.profile.code
             if code_cfg.background_color or code_cfg.border_color:
+                has_border = bool(code_cfg.border_color and code_cfg.border_width_pt > 0)
                 rect = self.create_rectangle(
-                    28,
+                    x,
                     top,
-                    28 + width,
+                    x + width,
                     y - 4,
                     fill=code_cfg.background_color or "",
-                    outline=code_cfg.border_color or "",
-                    width=max(1, round(code_cfg.border_width_pt)) if code_cfg.border_color else 0,
+                    outline=code_cfg.border_color if has_border else "",
+                    width=max(1, round(code_cfg.border_width_pt)) if has_border else 0,
                 )
                 self.tag_lower(rect)
                 self.tag_raise(rect, self._paper)
@@ -551,4 +577,4 @@ class Preview(tk.Canvas):
                 value = f"{prefix} {value}"
         elif block.type == "formula":
             role = "formula"
-        return self._text(self._resolve(value), 28, y, width, role)
+        return self._text(self._resolve(value), x, y, width, role)

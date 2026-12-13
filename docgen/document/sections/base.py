@@ -31,10 +31,14 @@ class SectionRendererRegistry:
         elif section.page_break_before and (not context.text_only or section is not context.first_section):
             context.doc.add_page_break()
         before = len(context.doc.paragraphs)
+        before_tables = len(context.doc.tables)
         if renderer is None:
             from docgen.components import render
             render("section", section, context)
         else:
             renderer(section, context)
-        if section.id and section.id not in context.target_paragraphs and len(context.doc.paragraphs) > before:
-            context.register_target(section.id, context.doc.paragraphs[before])
+        if section.id and section.id not in context.target_paragraphs:
+            if len(context.doc.paragraphs) > before:
+                context.register_target(section.id, context.doc.paragraphs[before])
+            elif len(context.doc.tables) > before_tables:
+                context.register_target(section.id, context.doc.tables[before_tables].cell(0, 0).paragraphs[0])

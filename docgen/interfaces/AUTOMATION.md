@@ -94,7 +94,7 @@ docgen mcp --root ./projects
 | | `build_document(path)` / `build_presentation(path)` | Build DOCX or PPTX targets |
 | **Structured editing** | `read_collection(collection, path, target, parent)` | Read raw editable items, source file path, and current `revision` |
 | | `edit_collection(collection, operation, path, target, parent, index, item, destination, revision)` | Insert, update, replace, move, or remove an item |
-| | `read_config_field(field, path, target, key_path)` | Read `variables`, `datasets`, `metrics`, `units`, `footnotes`, `style_profile`, or `rules` (including nested `key_path` and external JSON files) with `revision` |
+| | `read_config_field(field, path, target, key_path)` | Read `variables`, `datasets`, `metrics`, `units`, `footnotes`, `style_profile`, `rules`, or `profiles` (including nested `key_path` and external JSON files) with `revision` |
 | | `edit_config_field(field, value, operation, path, target, key_path, revision)` | `set`, `merge`, or `delete` a config field or nested path with `revision` check |
 | | `batch_edit(operations, path, revisions)` | Transactionally apply a sequence of collection and config-field edits across one or more files with single whole-project validation and atomic `staged_outputs` |
 | | `add_section`, `add_block`, `update_block`, `add_chart`, `add_slide` | Convenience write helpers with optimistic `revision` checks and optional `target` |

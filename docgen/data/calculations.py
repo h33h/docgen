@@ -73,6 +73,12 @@ def _cell_equals(cell: Cell, target: Cell) -> bool:
 
 
 def _matches_predicate(cell: Cell, predicate: FilterPredicate) -> bool:
+    if predicate.ne is not None and _cell_equals(cell, predicate.ne):
+        return False
+    if predicate.in_ is not None and not any(_cell_equals(cell, candidate) for candidate in predicate.in_):
+        return False
+    if predicate.contains is not None and predicate.contains not in display(cell):
+        return False
     if (
         predicate.gt is not None
         or predicate.gte is not None
@@ -88,30 +94,18 @@ def _matches_predicate(cell: Cell, predicate: FilterPredicate) -> bool:
             return False
         if predicate.lte is not None and not (value <= predicate.lte):
             return False
-    if predicate.ne is not None and _cell_equals(cell, predicate.ne):
-        return False
-    if predicate.in_ is not None and not any(_cell_equals(cell, candidate) for candidate in predicate.in_):
-        return False
-    if predicate.contains is not None and predicate.contains not in display(cell):
-        return False
     return True
 
 
 def _filtered(dataset: Dataset, where: Where) -> list:
-    checks = []
-    for name, expected in where.items():
-        idx = column_index(dataset, name)
-        if isinstance(expected, FilterPredicate):
-            checks.append((idx, expected))
-        else:
-            checks.append((idx, display(expected)))
+    checks = [(column_index(dataset, name), expected) for name, expected in where.items()]
     return [
         row
         for row in dataset.rows
         if all(
             _matches_predicate(row[index], target)
             if isinstance(target, FilterPredicate)
-            else display(row[index]) == target
+            else _cell_equals(row[index], target)
             for index, target in checks
         )
     ]
@@ -136,10 +130,10 @@ def _percentile(values: list[float], p: float) -> float:
     pos = (p / 100.0) * (len(ordered) - 1)
     lo = math.floor(pos)
     hi = math.ceil(pos)
-    if lo == hi:
+    if lo == hi or ordered[lo] == ordered[hi]:
         return ordered[lo]
     frac = pos - lo
-    return ordered[lo] + frac * (ordered[hi] - ordered[lo])
+    return (1.0 - frac) * ordered[lo] + frac * ordered[hi]
 
 
 def _aggregate(

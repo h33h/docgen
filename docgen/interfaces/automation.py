@@ -194,7 +194,7 @@ def create_server(root: Path):
         target: Target | None = None,
         key_path: str | None = None,
     ) -> Result:
-        """Read variables, datasets, metrics, units, footnotes, style_profile, or rules with revision tracking.
+        """Read variables, datasets, metrics, units, footnotes, style_profile, rules, or profiles with revision tracking.
         Supports dot-separated nested key_path and external linked JSON files."""
         selected = ConfigField.open(workspace_path(path), field, target, key_path)
         return {
@@ -216,7 +216,7 @@ def create_server(root: Path):
         key_path: str | None = None,
         revision: str | None = None,
     ) -> Result:
-        """Edit variables, datasets, metrics, units, footnotes, style_profile, or rules with revision verification.
+        """Edit variables, datasets, metrics, units, footnotes, style_profile, rules, or profiles with revision verification.
         Validates the entire project before atomic save."""
         selected = ConfigField.open(workspace_path(path), field, target, key_path)
         selected.apply(operation, value, revision=revision)

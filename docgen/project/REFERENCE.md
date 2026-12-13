@@ -285,7 +285,7 @@ Passing `--release-manifest` (or including `"manifest"` in `exports`) atomically
 - Drafts with **editorial warnings or rule violations** (`docgen check`) can still be built; invalid JSON, missing files, or broken references (`docgen validate`) stop the build before writing anything.
 
 > [!WARNING]
-> **`docgen check ./report --fix` edits your source JSON files in place** to normalize spacing in paragraphs and lists (add `--typography` for Russian quotes, dashes, and number formatting). Review `git diff` before keeping changes. See [Validation, Rules & Layout Checks](../checks/REFERENCE.md) for details.
+> **`docgen check ./report --fix` edits your source JSON and connected `.md` files in place** to normalize spacing in paragraphs, lists, `blockquote`, and `callout` blocks (add `--typography` for Russian quotes, dashes, non-breaking spaces, and number formatting while leaving fenced code, math blocks, tables, and URLs untouched). Review `git diff` before keeping changes. See [Validation, Rules & Layout Checks](../checks/REFERENCE.md) for details.
 
 ---
 

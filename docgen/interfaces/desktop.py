@@ -148,6 +148,10 @@ class Desktop:
         try:
             lines = self.state.set_profile(chosen)
         except ERRORS as error:
+            profile_map = self.state.profiles
+            active_key = self.state.profile or ""
+            active_idx = list(profile_map).index(active_key) if active_key in profile_map else 0
+            self.profile_selector.current(active_idx)
             self._message("Ошибка", str(error))
             return
         self._refresh_view()

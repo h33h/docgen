@@ -85,6 +85,30 @@ def _data(resource):
     return data
 
 
+def _insert_sp_pr(ser) -> etree._Element:
+    """Return existing <c:spPr> or insert it at the schema-valid CT_BarSer/CT_LineSer position."""
+    sp_pr = ser.find(_c("spPr"))
+    if sp_pr is not None:
+        return sp_pr
+    sp_pr = etree.Element(_c("spPr"))
+    # CT_BarSer / CT_LineSer order: idx, order, tx?, spPr?, ...
+    insert_at = 0
+    for idx, child in enumerate(ser):
+        if child.tag in {_c("idx"), _c("order"), _c("tx")}:
+            insert_at = idx + 1
+    ser.insert(insert_at, sp_pr)
+    return sp_pr
+
+
+def _num_format_code(options) -> str | None:
+    if options.value_decimals is None and not options.value_suffix:
+        return None
+    digits = options.value_decimals
+    base = "General" if digits is None else ("0." + "0" * digits if digits else "0")
+    suffix = options.value_suffix.replace('"', '""')
+    return base + (f'"{suffix}"' if suffix else "")
+
+
 def _apply_combo_xml(chart, resource: ComboFigure) -> None:
     from docgen.diagrams.base import palette
 
@@ -101,10 +125,7 @@ def _apply_combo_xml(chart, resource: ComboFigure) -> None:
     hex_colors = [to_hex(color)[1:].upper() for color in colors]
     for idx, ser in enumerate(bar_sers):
         if hex_colors:
-            sp_pr = ser.find(_c("spPr"))
-            if sp_pr is None:
-                sp_pr = etree.Element(_c("spPr"))
-                ser.append(sp_pr)
+            sp_pr = _insert_sp_pr(ser)
             for old in list(sp_pr):
                 sp_pr.remove(old)
             fill = etree.SubElement(sp_pr, _a("solidFill"))
@@ -133,10 +154,7 @@ def _apply_combo_xml(chart, resource: ComboFigure) -> None:
         bar_chart.remove(ser)
         if hex_colors:
             color_hex = hex_colors[(bar_count + l_idx) % len(hex_colors)]
-            sp_pr = ser.find(_c("spPr"))
-            if sp_pr is None:
-                sp_pr = etree.Element(_c("spPr"))
-                ser.insert(min(3, len(ser)), sp_pr)
+            sp_pr = _insert_sp_pr(ser)
             for old in list(sp_pr):
                 sp_pr.remove(old)
             ln = etree.SubElement(sp_pr, _a("ln"), w="25400")
@@ -145,6 +163,9 @@ def _apply_combo_xml(chart, resource: ComboFigure) -> None:
         line_chart.append(ser)
     if opts.show_values:
         dlbls = etree.SubElement(line_chart, _c("dLbls"))
+        fmt_code = _num_format_code(opts)
+        if fmt_code is not None:
+            etree.SubElement(dlbls, _c("numFmt"), formatCode=fmt_code, sourceLinked="0")
         etree.SubElement(dlbls, _c("dLblPos"), val="t")
         etree.SubElement(dlbls, _c("showLegendKey"), val="0")
         etree.SubElement(dlbls, _c("showVal"), val="1")

@@ -13,6 +13,14 @@ _ALERT = re.compile(r"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+(.+))?$
 _INLINE_TOKEN = re.compile(r"\{\{(?:cite|footnote|ref|pageref|field):[^{}]+\}\}")
 
 
+def _inside_bare_url(src: str, pos: int) -> bool:
+    start = pos
+    while start > 0 and not src[start - 1].isspace() and src[start - 1] not in "<([\"'":
+        start -= 1
+    token = src[start:pos].lower()
+    return token.startswith(("http://", "https://"))
+
+
 def _make_script_rule(marker: str, tag: str):
     def rule(state, silent: bool) -> bool:
         src = state.src
@@ -24,19 +32,26 @@ def _make_script_rule(marker: str, tag: str):
             return False
         if pos + 2 >= maximum:
             return False
-        if silent:
+        if _inside_bare_url(src, pos):
             return False
         i = pos + 1
         found = False
         while i < maximum:
             ch = src[i]
             if ch == "\\" and i + 1 < maximum:
+                if src[i + 1] in ("\n", "\r"):
+                    return False
                 i += 2
                 continue
             if ch.isspace():
                 return False
             if ch == marker:
                 if i == pos + 1:
+                    return False
+                # Do not swallow the opening ~~ of a following strikethrough as a closing ~.
+                if marker == "~" and i + 1 < maximum and src[i + 1] == "~" and (
+                    i + 2 >= maximum or src[i + 2] != "~"
+                ):
                     return False
                 found = True
                 break
@@ -47,10 +62,11 @@ def _make_script_rule(marker: str, tag: str):
         content = re.sub(r"\\([ \t^~\\])", r"\1", raw_inner)
         if not content:
             return False
-        state.push(f"{tag}_open", tag, 1).markup = marker
-        tok = state.push("text", "", 0)
-        tok.content = content
-        state.push(f"{tag}_close", tag, -1).markup = marker
+        if not silent:
+            state.push(f"{tag}_open", tag, 1).markup = marker
+            tok = state.push("text", "", 0)
+            tok.content = content
+            state.push(f"{tag}_close", tag, -1).markup = marker
         state.pos = i + 1
         return True
 
@@ -276,6 +292,8 @@ def _blockquote_block(inner_blocks: list[dict]) -> dict:
                     if child.get("type") not in allowed:
                         raise ValueError(f"unsupported block inside Markdown callout: {child.get('type')}")
                 result["content"] = remaining
+                if custom_title:
+                    result["markup"] = "markdown"
             return result
     if any(b.get("type") != "paragraph" for b in inner_blocks):
         raise ValueError("Markdown blockquotes support paragraphs or GitHub alert syntax")

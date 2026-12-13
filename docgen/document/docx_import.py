@@ -47,7 +47,6 @@ _PIL_EXTENSIONS = {
     "GIF": ".gif",
     "BMP": ".bmp",
     "TIFF": ".tiff",
-    "WEBP": ".webp",
 }
 _HEADING_RE = re.compile(r"^heading\s*([1-6])$", re.IGNORECASE)
 _LIST_BULLET_RE = re.compile(r"^list\s+bullet(?:\s+(\d+))?$", re.IGNORECASE)
@@ -294,17 +293,38 @@ def _extract_paragraph_images(
         ext: str | None = None
         out_bytes = blob
         content_type = (getattr(part, "content_type", "") or "").lower()
-        if "svg" in content_type or blob.lstrip().startswith(b"<svg"):
-            ext = ".svg"
+        head = blob.lstrip()[:512]
+        if "svg" in content_type or head.startswith(b"<svg") or (head.startswith(b"<?xml") and b"<svg" in head):
+            from docgen.config.svg import sanitize_svg
+
+            try:
+                out_bytes = sanitize_svg(blob)
+                ext = ".svg"
+            except ValueError:
+                continue
         else:
+            from docx.image.image import Image as DocumentImage
+
             try:
                 with Image.open(BytesIO(blob)) as pic:
+                    pic.verify()
+                with Image.open(BytesIO(blob)) as pic:
+                    pic.load()
                     fmt = (pic.format or "").upper()
-                    if fmt in _PIL_EXTENSIONS:
+                    needs_transcode = fmt not in _PIL_EXTENSIONS
+                    if not needs_transcode:
+                        try:
+                            doc_img = DocumentImage.from_file(BytesIO(blob))
+                            if doc_img.horz_dpi <= 0 or doc_img.vert_dpi <= 0:
+                                needs_transcode = True
+                            _ = doc_img.width, doc_img.height
+                        except Exception:
+                            needs_transcode = True
+                    if not needs_transcode:
                         ext = _PIL_EXTENSIONS[fmt]
                     else:
                         buf = BytesIO()
-                        pic.convert("RGBA").save(buf, format="PNG")
+                        pic.convert("RGBA").save(buf, format="PNG", dpi=(96, 96))
                         out_bytes = buf.getvalue()
                         ext = ".png"
             except Exception:
@@ -433,13 +453,16 @@ def import_docx(source: Path, output_dir: Path) -> Path:
     resolved = Path(source).resolve()
     if not resolved.is_file():
         raise ValueError(f"DOCX file not found: {source}")
-    target_dir = Path(output_dir).resolve(strict=False)
+    raw_output = Path(output_dir)
+    if raw_output.is_symlink():
+        raise ValueError(f"target directory cannot be a symlink: {output_dir}")
+    target_dir = raw_output.resolve(strict=False)
     if target_dir.exists() and (not target_dir.is_dir() or any(target_dir.iterdir())):
         raise ValueError(f"target directory is not empty: {output_dir}")
 
     try:
         doc = Document(BytesIO(resolved.read_bytes()))
-    except (OSError, KeyError, ValueError, BadZipFile, XMLSyntaxError, AttributeError, TypeError) as error:
+    except (OSError, KeyError, ValueError, RuntimeError, BadZipFile, XMLSyntaxError, AttributeError, TypeError) as error:
         raise ValueError(f"invalid DOCX file {source}: {error}") from error
 
     style_profile = extract_docx_style(resolved)

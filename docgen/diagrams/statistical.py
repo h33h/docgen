@@ -144,18 +144,30 @@ def render_multi_scatter(resource: MultiScatterFigure, axes) -> None:
         if resource.trendline:
             xs = np.array(series.x, dtype=float)
             ys = np.array(series.y, dtype=float)
-            slope, intercept = np.polyfit(xs, ys, 1)
+            x_mean = float(np.mean(xs))
+            y_mean = float(np.mean(ys))
+            dx = xs - x_mean
+            dy = ys - y_mean
+            scale = float(np.max(np.abs(dx))) or 1.0
+            dx_scaled = dx / scale
+            denom = float(np.dot(dx_scaled, dx_scaled))
+            slope_scaled = float(np.dot(dx_scaled, dy)) / denom if denom > 0 else 0.0
             x_line = np.linspace(float(xs.min()), float(xs.max()), 50)
-            y_line = slope * x_line + intercept
-            axes.plot(
-                x_line,
-                y_line,
-                color=resolved_color,
-                linestyle="--",
-                linewidth=1.5,
-                alpha=0.85,
-                zorder=2.5,
-            )
+            y_line = y_mean + slope_scaled * ((x_line - x_mean) / scale)
+            if resource.options.yscale == "log":
+                mask = y_line > 0
+                x_line = x_line[mask]
+                y_line = y_line[mask]
+            if len(x_line) >= 2:
+                axes.plot(
+                    x_line,
+                    y_line,
+                    color=resolved_color,
+                    linestyle="--",
+                    linewidth=1.5,
+                    alpha=0.85,
+                    zorder=2.5,
+                )
         if resource.options.show_values:
             for x_val, y_val in zip(series.x, series.y):
                 axes.annotate(

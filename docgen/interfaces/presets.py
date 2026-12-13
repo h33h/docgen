@@ -111,6 +111,7 @@ def presets(collection, items):
                 "title": "Название статьи",
                 "journal": "Журнал",
                 "year": 2026,
+                "issue": "1",
                 "pages": "10–18",
             },
             "Веб-ресурс": {

@@ -93,9 +93,10 @@ def _is_valid_cached_file(path: Path, fmt: str) -> bool:
                 image.verify()
             return True
         if fmt == "svg":
-            text = path.read_text(encoding="utf-8")
-            root = ET.fromstring(text)
-            return root.tag == "svg" or root.tag.endswith("}svg")
+            from docgen.config.svg import sanitize_svg
+
+            sanitize_svg(path.read_bytes())
+            return True
         return False
     except Exception:
         return False

@@ -855,6 +855,7 @@ def apply_batch(
                     ("footnotes",),
                     ("style_profile",),
                     ("rules",),
+                    ("profiles",),
                 ):
                     valid.add(_revision_token(rev_path, key_tuple, orig_bytes))
                 if rev_path.suffix.lower() == ".json":
@@ -866,6 +867,7 @@ def apply_batch(
                         if isinstance(parsed_orig.get("sections"), list):
                             for idx in range(len(parsed_orig["sections"])):
                                 valid.add(_revision_token(rev_path, ("sections", idx, "content"), orig_bytes))
+                                valid.add(_revision_token(rev_path, ("sections", idx, "entries"), orig_bytes))
                         if isinstance(parsed_orig.get("slides"), list):
                             for idx in range(len(parsed_orig["slides"])):
                                 valid.add(_revision_token(rev_path, ("slides", idx, "components"), orig_bytes))

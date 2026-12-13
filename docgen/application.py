@@ -184,6 +184,18 @@ def generate(project: LoadedProject, target: Path):
     return PresentationGenerator(project).generate(target)
 
 
+def _cache_ctx(no_cache: bool):
+    from contextlib import nullcontext
+
+    if not no_cache:
+        return nullcontext()
+    try:
+        from .diagrams.cache import use_chart_cache
+    except ModuleNotFoundError:
+        return nullcontext()
+    return use_chart_cache(False)
+
+
 def build(
     source: Path,
     only: str | None = None,
@@ -200,17 +212,18 @@ def build(
     options: BuildOptions | None = None,
 ) -> list[Path]:
     projects = load_targets(source, only, tool=tool, options=options)
-    return build_loaded(
-        projects,
-        output,
-        pdf=pdf,
-        html=html,
-        report=report,
-        charts=charts,
-        speech=speech,
-        release_manifest=release_manifest,
-        engine=engine,
-    )
+    with _cache_ctx(bool(options and options.no_cache)):
+        return build_loaded(
+            projects,
+            output,
+            pdf=pdf,
+            html=html,
+            report=report,
+            charts=charts,
+            speech=speech,
+            release_manifest=release_manifest,
+            engine=engine,
+        )
 
 
 def build_loaded(
@@ -349,11 +362,23 @@ def _build_extras(projects, targets, pdf, html, report, charts, speech, manifest
             labels = {source: renderer.label for source, renderer in renderers.items()}
             staged[report_path].write_text(report_html(issues, projects, pages, labels), encoding="utf-8")
         if manifest_path is not None:
+            import os
             from .bundle import build_release_manifest
 
             file_pairs = [(out, staged[out]) for out in outputs if out != manifest_path]
+            if configured_first:
+                roots = [p.root.resolve(strict=False) for p in projects]
+                try:
+                    base_root = Path(os.path.commonpath([str(r) for r in roots]))
+                except ValueError:
+                    base_root = projects[0].root
+            else:
+                base_root = root
             manifest_data = build_release_manifest(
-                projects, file_pairs, projects[0].root if configured_first else root
+                projects,
+                file_pairs,
+                base_root,
+                target_outputs=targets,
             )
             staged[manifest_path].write_text(
                 json.dumps(manifest_data, ensure_ascii=False, indent=2) + "\n",

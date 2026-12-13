@@ -52,6 +52,17 @@ class RenderContext:
 
     def __post_init__(self):
         self.plan = plan_document(self.config)
+        existing_names = set(self.doc._element.xpath(".//w:bookmarkStart/@w:name"))
+        if existing_names:
+            used = set(existing_names)
+            next_idx = 1
+            for key, bm in list(self.plan.targets.items()):
+                if bm in used:
+                    while f"_DocgenRef{next_idx}" in used:
+                        next_idx += 1
+                    bm = f"_DocgenRef{next_idx}"
+                    self.plan.targets[key] = bm
+                used.add(bm)
         self.resources = ResourceRegistry(self.config.resources)
         self.footnotes = Footnotes(self.doc)
         self._list_section_kinds = frozenset(
@@ -80,7 +91,7 @@ class RenderContext:
         node_id = getattr(node, "id", None)
         if node_id:
             self.register_target(node_id, paragraph)
-        elif implicit_ref:
+        elif implicit_ref and implicit_ref not in self.plan.explicit_ids:
             self.register_target(implicit_ref, paragraph)
 
     def resolve(self, text: str) -> str:

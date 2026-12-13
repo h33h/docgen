@@ -31,12 +31,14 @@ def render_table(block: TableBlock, context: RenderContext) -> None:
     for part in parts:
         cap_para = None
         if part.caption or part.continued:
-            resolved_caption = context.resolve(part.caption)
-            cap_para = context.doc.add_paragraph(resolved_caption, style=STYLE_NAMES["table_caption"])
+            cap_para = context.doc.add_paragraph(style=STYLE_NAMES["table_caption"])
+            if part.caption:
+                context.inline(cap_para, part.caption)
             if part.continued:
                 cap_para.paragraph_format.page_break_before = True
-            elif resolved_caption:
-                context.record_list_entry("tables", cap_para, resolved_caption)
+            elif part.caption:
+                list_label = context.resolve(context.plan.strip_pagerefs(part.caption))
+                context.record_list_entry("tables", cap_para, list_label)
         last_table = _render_part(part, block, context, resource)
         if not part.continued:
             anchor = cap_para if cap_para is not None else last_table.cell(0, 0).paragraphs[0]
@@ -157,13 +159,17 @@ def _render_part(part: TablePart, block: TableBlock, context: RenderContext, res
     if resource.column_widths_cm:
         for column, width in zip(table.columns, resource.column_widths_cm):
             column.width = Cm(width)
+    merge_origin_row: dict[tuple[int, int], int] = {}
+    for merge in part.merges:
+        for rr in range(merge.row, merge.row + merge.row_span):
+            for cc in range(merge.column, merge.column + merge.column_span):
+                merge_origin_row[(rr, cc)] = merge.row
     for row_index, values_row in enumerate(part.rows):
         row = table.rows[row_index]
         _prevent_row_split(row)
         is_header = row_index < part.header_rows
         is_last_header = part.header_rows > 0 and row_index == part.header_rows - 1
         is_col_numbers = row_index == part.column_number_row
-        is_zebra = (not is_header) and appearance.zebra_fill_color is not None and ((row_index - part.header_rows) % 2 == 1)
         if is_header:
             _repeat_header(row)
         for column_index, value in enumerate(values_row):
@@ -180,6 +186,13 @@ def _render_part(part: TablePart, block: TableBlock, context: RenderContext, res
                     paragraph.add_run(value)
                 else:
                     context.inline(paragraph, value, markup=markup, math=math)
+            eff_row = merge_origin_row.get((row_index, column_index), row_index)
+            is_zebra = (
+                (not is_header)
+                and eff_row >= part.header_rows
+                and appearance.zebra_fill_color is not None
+                and ((eff_row - part.header_rows) % 2 == 1)
+            )
             fill_color = (
                 appearance.header_fill_color
                 if is_header and appearance.header_fill_color

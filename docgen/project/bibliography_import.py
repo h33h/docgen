@@ -44,7 +44,9 @@ _COMBINING_ACCENTS = {
     "c": "\u0327",
     "r": "\u030a",
 }
-_TEX_SYMBOL_ACCENT = re.compile(r"\\([\"'`^~=.]|\b[uvHcr])(?:\{([A-Za-z])\}|\s+([A-Za-z])|([A-Za-z]))")
+_TEX_SYMBOL_ACCENT = re.compile(
+    r"\\(?:([\"'`^~=.])(?:\{([A-Za-z])\}|\s+([A-Za-z])|([A-Za-z]))|([uvHcr])(?:\{([A-Za-z])\}|\s+([A-Za-z])))"
+)
 _TEX_SPECIAL = {
     r"\ss": "ß",
     r"\ae": "æ",
@@ -63,8 +65,8 @@ _TEX_SPECIAL_RE = re.compile(r"\\(?:ss|AE|ae|OE|oe|AA|aa|O|o|L|l)(?![A-Za-z])")
 
 def _decode_tex_accents(text: str) -> str:
     def accent(match: re.Match[str]) -> str:
-        cmd = match[1]
-        letter = match[2] or match[3] or match[4]
+        cmd = match[1] or match[5]
+        letter = match[2] or match[3] or match[4] or match[6] or match[7]
         return unicodedata.normalize("NFC", letter + _COMBINING_ACCENTS[cmd])
 
     text = _TEX_SYMBOL_ACCENT.sub(accent, text)
@@ -421,7 +423,9 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
         language = _clean_tex(lang_raw) if lang_raw else None
         url = _valid_url(fields.get("url"))
         accessed = _parse_date(fields.get("urldate") or fields.get("accessed"))
-        doi = _clean_tex(fields["doi"]) if fields.get("doi") else None
+        doi_raw = fields.get("doi")
+        doi = re.sub(r"\s+", " ", doi_raw.strip().strip("{}")).strip() if doi_raw else None
+        doi = doi or None
         volume = _clean_tex(fields["volume"]) if fields.get("volume") else None
         edition = _clean_tex(fields["edition"]) if fields.get("edition") else None
         isbn = _clean_tex(fields["isbn"]) if fields.get("isbn") else None
@@ -452,8 +456,7 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
                 **({"isbn": isbn} if isbn else {}),
             }
         elif entry_type == "article":
-            number_val = _clean_tex(fields.get("number", "")) or None
-            issue = number_val or volume or None
+            issue = _clean_tex(fields.get("number", "")) or None
             candidate = {
                 **common,
                 **structured_extra,
@@ -461,7 +464,7 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
                 "authors": authors,
                 "title": title,
                 "journal": journal,
-                "issue": issue,
+                **({"issue": issue} if issue else {}),
                 "pages": _parse_page_range(fields.get("pages")),
                 "year": year,
                 **({"volume": volume} if volume else {}),
@@ -615,7 +618,7 @@ def parse_ris(text: str) -> list[dict[str, Any]]:
         publisher = _first(record, "PB")
         year = _parse_year(_first(record, "PY", "Y1"))
         volume = _first(record, "VL")
-        issue = _first(record, "IS") or volume
+        issue = _first(record, "IS")
         edition = _first(record, "ET")
         doi = _first(record, "DO")
         sn = _first(record, "SN")
@@ -672,7 +675,7 @@ def parse_ris(text: str) -> list[dict[str, Any]]:
                 "authors": authors,
                 "title": title,
                 "journal": container,
-                "issue": issue,
+                **({"issue": issue} if issue else {}),
                 "pages": _parse_page_range(page_raw),
                 "year": year,
                 **({"volume": volume} if volume else {}),
@@ -715,7 +718,7 @@ def parse_ris(text: str) -> list[dict[str, Any]]:
                 "type": "thesis",
                 "authors": authors,
                 "title": title,
-                "degree": (record.get("M3") or ["Thesis"])[0],
+                "degree": _first(record, "M3") or "Thesis",
                 "institution": publisher,
                 "city": city,
                 "year": year,
@@ -728,10 +731,10 @@ def parse_ris(text: str) -> list[dict[str, Any]]:
                 "type": "patent",
                 "authors": authors,
                 "title": title,
-                "number": (record.get("SN") or record.get("M1") or [None])[0],
+                "number": _first(record, "SN", "M1"),
                 "country": city,
                 "year": year,
-                "ipc": (record.get("M3") or [None])[0],
+                "ipc": _first(record, "M3"),
             }
         elif ris_type in {"ELEC", "WEB"} and url and accessed:
             candidate = {
@@ -833,7 +836,7 @@ def parse_csl_json(text: str) -> list[dict[str, Any]]:
         )
         year = _csl_year(item.get("issued"))
         volume = str(item.get("volume") or "").strip() or None
-        issue = str(item.get("issue") or "").strip() or volume
+        issue = str(item.get("issue") or "").strip() or None
         edition = str(item.get("edition") or "").strip() or None
         doi = str(item.get("DOI") or item.get("doi") or "").strip() or None
         isbn = str(item.get("ISBN") or item.get("isbn") or "").strip() or None
@@ -877,7 +880,7 @@ def parse_csl_json(text: str) -> list[dict[str, Any]]:
                 "authors": authors,
                 "title": title,
                 "journal": container,
-                "issue": issue,
+                **({"issue": issue} if issue else {}),
                 "pages": _parse_page_range(pages_raw),
                 "year": year,
                 **({"volume": volume} if volume else {}),

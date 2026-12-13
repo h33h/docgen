@@ -114,6 +114,8 @@ def build_release_manifest(
     projects,
     file_pairs: list[tuple[Path, Path]],
     base_root: Path,
+    *,
+    target_outputs: list[Path] | None = None,
 ) -> dict:
     """Construct release-manifest.json payload from staged build outputs."""
     resolved_root = base_root.resolve(strict=False)
@@ -135,17 +137,34 @@ def build_release_manifest(
 
     targets_info: list[dict] = []
     metrics_by_target: dict[str, dict] = {}
-    for p in projects:
+    all_include: list[str] = []
+    all_exclude: list[str] = []
+    resolved_targets = target_outputs or [None] * len(projects)
+    for p, actual_out in zip(projects, resolved_targets):
         try:
             src_rel = p.source.resolve(strict=False).relative_to(resolved_root).as_posix()
         except ValueError:
             src_rel = p.source.name
+        if actual_out is not None:
+            resolved_out = actual_out.resolve(strict=False)
+            try:
+                out_rel = resolved_out.relative_to(resolved_root).as_posix()
+            except ValueError:
+                out_rel = resolved_out.name
+        else:
+            out_rel = p.config.output.as_posix()
+        all_include.extend(p.include_tags)
+        all_exclude.extend(p.exclude_tags)
         targets_info.append(
             {
                 "name": p.target_name,
                 "kind": p.config.kind,
                 "source": src_rel,
-                "output": p.config.output.as_posix(),
+                "output": out_rel,
+                "tags": {
+                    "include": list(p.include_tags),
+                    "exclude": list(p.exclude_tags),
+                },
                 "metrics": p.metrics,
                 "metric_units": p.metric_units,
             }
@@ -158,8 +177,8 @@ def build_release_manifest(
         "docgen_version": __version__,
         "profile": first.active_profile,
         "tags": {
-            "include": list(first.include_tags),
-            "exclude": list(first.exclude_tags),
+            "include": list(dict.fromkeys(all_include)),
+            "exclude": list(dict.fromkeys(all_exclude)),
         },
         "targets": targets_info,
         "metrics": metrics_by_target,

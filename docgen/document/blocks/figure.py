@@ -110,9 +110,10 @@ def render_figure(block: FigureBlock, context: RenderContext) -> None:
     anchor = paragraph
     if caption:
         paragraph.paragraph_format.keep_with_next = True
-        resolved_caption = context.resolve(caption)
-        anchor = context.doc.add_paragraph(resolved_caption, style=STYLE_NAMES["figure_caption"])
-        context.record_list_entry("figures", anchor, resolved_caption)
+        anchor = context.doc.add_paragraph(style=STYLE_NAMES["figure_caption"])
+        context.inline(anchor, caption)
+        list_label = context.resolve(context.plan.strip_pagerefs(caption))
+        context.record_list_entry("figures", anchor, list_label)
     context.register_node(block, anchor, implicit_ref=block.ref)
     if block.note:
         anchor.paragraph_format.keep_with_next = True

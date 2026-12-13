@@ -14,7 +14,7 @@ from docgen.config.paths import ConfigLoadError, resolve_project_path
 from docgen.config.style_common import PROFILE_DIR
 from docgen.io import atomic_save
 
-_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_FENCE_RE = re.compile(r"^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$")
 _H1_RE = re.compile(r"^ {0,3}#(?:\s+)(.+?)(?:\s+#+\s*)?$")
 _MD_IMAGE_RE = re.compile(r"^!\[([^\]]*)\]\(([^)\s]+)(?:\s+[\"'][^\"']*[\"'])?\)$")
 
@@ -48,7 +48,7 @@ def _split_by_h1(text: str) -> list[tuple[str | None, list[str]]]:
 
         fence_match = _FENCE_RE.match(line)
         if fence_match:
-            marker = fence_match[1]
+            marker = fence_match[1] or fence_match[2]
             fence_char = marker[0]
             fence_len = len(marker)
             current_lines.append(line)
@@ -72,15 +72,20 @@ def _rewrite_chapter_images(
     lines: list[str],
     source_root: Path,
     assets_dir: Path,
-    seen_files: dict[Path, str],
+    seen_files: dict[tuple[Path, str | None], str],
     figures: list[dict],
 ) -> str:
     """Copy local images safely inside source_root into assets/ and emit {{figure:...}} directives."""
     rewritten: list[str] = []
     fence_char: str | None = None
     fence_len = 0
+    need_blank_after = False
 
     for line in lines:
+        if need_blank_after and line.strip():
+            rewritten.append("")
+        need_blank_after = False
+
         if fence_char is not None:
             stripped = line.lstrip(" ")
             if stripped.startswith(fence_char * fence_len) and stripped.strip(fence_char).strip() == "":
@@ -91,7 +96,7 @@ def _rewrite_chapter_images(
 
         fence_match = _FENCE_RE.match(line)
         if fence_match:
-            marker = fence_match[1]
+            marker = fence_match[1] or fence_match[2]
             fence_char = marker[0]
             fence_len = len(marker)
             rewritten.append(line)
@@ -113,8 +118,13 @@ def _rewrite_chapter_images(
             raise ConfigLoadError(f"image not found: {raw_target}")
         validate_image(img_path, "document")
 
-        if img_path in seen_files:
-            fig_id = seen_files[img_path]
+        unsafe_alt = bool(alt and any(ch in alt for ch in "{}|\r\n"))
+        resource_caption = (
+            alt.replace("{{", "{ {").replace("}}", "} }") if unsafe_alt else None
+        )
+        cache_key = (img_path, resource_caption)
+        if cache_key in seen_files:
+            fig_id = seen_files[cache_key]
         else:
             fig_id = f"fig-{len(figures) + 1:03d}"
             ext = img_path.suffix.lower() or ".png"
@@ -122,11 +132,16 @@ def _rewrite_chapter_images(
             assets_dir.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(img_path, assets_dir / dest_name)
             entry: dict = {"id": fig_id, "type": "image", "path": f"assets/{dest_name}"}
+            if resource_caption:
+                entry["caption"] = resource_caption
             figures.append(entry)
-            seen_files[img_path] = fig_id
+            seen_files[cache_key] = fig_id
 
-        directive = f"{{{{figure:{fig_id}|{alt}}}}}" if alt else f"{{{{figure:{fig_id}}}}}"
+        directive = f"{{{{figure:{fig_id}|{alt}}}}}" if (alt and not unsafe_alt) else f"{{{{figure:{fig_id}}}}}"
+        if rewritten and rewritten[-1].strip():
+            rewritten.append("")
         rewritten.append(directive)
+        need_blank_after = True
 
     return "\n".join(rewritten).strip() + "\n"
 
@@ -138,7 +153,10 @@ def import_markdown(source: Path, output_dir: Path) -> Path:
     resolved = Path(source).resolve()
     if not resolved.is_file():
         raise ValueError(f"Markdown file not found: {source}")
-    target_dir = Path(output_dir).resolve(strict=False)
+    raw_output = Path(output_dir)
+    if raw_output.is_symlink():
+        raise ValueError(f"target directory cannot be a symlink: {output_dir}")
+    target_dir = raw_output.resolve(strict=False)
     if target_dir.exists() and (not target_dir.is_dir() or any(target_dir.iterdir())):
         raise ValueError(f"target directory is not empty: {output_dir}")
 
@@ -162,7 +180,7 @@ def import_markdown(source: Path, output_dir: Path) -> Path:
         shutil.copyfile(PROFILE_DIR / "document.json", styles_dir / "document.json")
 
         figures: list[dict] = []
-        seen_files: dict[Path, str] = {}
+        seen_files: dict[tuple[Path, str | None], str] = {}
         sections: list[dict] = []
         used_filenames: set[str] = set()
 

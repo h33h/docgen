@@ -43,7 +43,7 @@ class FilterPredicate(StrictModel):
 
     @model_validator(mode="after")
     def non_empty_predicate(self):
-        if not self.model_fields_set:
+        if all(getattr(self, name) is None for name in type(self).model_fields):
             raise ValueError("filter predicate must specify at least one operator")
         return self
 

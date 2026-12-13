@@ -59,7 +59,7 @@ _CLASS_MEMBER_LINE = re.compile(r"^([\w-]+)\s*:\s*(.+)$")
 _CLASS_REL = re.compile(
     r"^([\w-]+)\s+"
     r'(?:"([^"<>]+)"\s+)?'
-    r"(<\|--|--\|>|<\|\.\.|\.\.\|>|\*--|--\*|o--|--o|-->|<--|\.\.>|\.\.<|--|\.\.)"
+    r"(<\|--|--\|>|<\|\.\.|\.\.\|>|\*--|--\*|o--|--o|-->|<--|\.\.>|\.\.<|<\.\.|--|\.\.)"
     r'(?:\s+"([^"<>]+)")?'
     r"\s+([\w-]+)"
     r"(?:\s*:\s*(.*))?$"
@@ -286,7 +286,7 @@ def _parse_sequence(lines: list[str], spec: MermaidFigure) -> dict:
             frame_stack[-1]["target"] = branch["events"]
             continue
         if match := _SEQ_PARTICIPANT.fullmatch(line):
-            kind, pid, alias = match[1], match[2], (match[3] or pid).strip()
+            kind, pid, alias = match[1], match[2], (match[3] or match[2]).strip()
             _reject_html(alias, "sequence participant")
             participants[pid] = {"id": pid, "label": alias, "kind": kind}
         elif match := _SEQ_ACTIVATE.fullmatch(line):
@@ -475,6 +475,7 @@ _CLASS_ARROWS = {
     "<--": ("association", True),
     "--": ("association", False),
     "..>": ("dependency", False),
+    "<..": ("dependency", True),
     "..<": ("dependency", True),
     "..": ("dependency", False),
 }
@@ -575,6 +576,8 @@ def _parse_state(lines: list[str], spec: MermaidFigure) -> dict:
                 states[sid]["label"] = label
             if kind == "composite":
                 states[sid]["kind"] = "composite"
+            if parent is not None and "parent" not in states[sid]:
+                states[sid]["parent"] = parent
         return states[sid]
 
     def pseudostate_id(role: str) -> str:

@@ -257,8 +257,10 @@ def fix_tables(
                         table_coords.append((s_idx, b_idx))
 
             for idx, (s_idx, b_idx) in enumerate(table_coords):
+                raw_s_idx = current.section_index_map.get(s_idx, s_idx)
+                raw_b_idx = current.block_index_map.get((s_idx, b_idx), b_idx)
                 collection = Collection.open(
-                    manifest, "blocks", current.target_name, s_idx, tool=tool
+                    manifest, "blocks", current.target_name, raw_s_idx, tool=tool
                 )
                 if collection.markdown:
                     continue
@@ -275,10 +277,14 @@ def fix_tables(
                     continue
                 raw = json.loads(collection.original)
                 items = _items(raw, collection.keys)
-                block_dict = dict(items[b_idx])
+                if not (0 <= raw_b_idx < len(items)) or not isinstance(items[raw_b_idx], dict):
+                    continue
+                if items[raw_b_idx].get("type") != "table":
+                    continue
+                block_dict = dict(items[raw_b_idx])
                 block_dict.pop("rows_per_page", None)
                 block_dict["break_before_rows"] = breaks
-                items[b_idx] = block_dict
+                items[raw_b_idx] = block_dict
                 save_candidate(manifest, tool, collection.path, collection.original, json_text(raw))
                 if collection.path not in updated_files:
                     updated_files.append(collection.path)

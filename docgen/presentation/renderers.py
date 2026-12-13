@@ -56,7 +56,12 @@ class RenderContext:
 
     def compose(self, model):
         self.factory.template_layout = model.template_layout
-        self.factory.active_profile = self.config.style_profile.for_variant(getattr(model, "variant", None))
+        variant_name = getattr(model, "variant", None)
+        variant = (
+            self.config.style_profile.variants.get(variant_name) if variant_name is not None else None
+        )
+        self.factory.active_profile = self.config.style_profile.for_variant(variant_name)
+        self.factory.explicit_background = bool(variant is not None and variant.background_color is not None)
         if model._bindings:
             return render_regions(model, self)
         return render_slide(model, self)

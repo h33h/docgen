@@ -104,9 +104,12 @@ def _discover_profiles(source: Path, projects: list[LoadedProject]) -> dict[str,
                     names.append(key)
     except Exception:
         pass
-    for project in projects:
-        for key in project.config.profiles:
-            if key not in names:
+    if projects:
+        shared = set(projects[0].config.profiles)
+        for project in projects[1:]:
+            shared &= set(project.config.profiles)
+        for key in projects[0].config.profiles:
+            if key in shared and key not in names:
                 names.append(key)
     result = {"": "Профиль · по умолчанию"}
     for key in names:

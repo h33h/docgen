@@ -602,7 +602,13 @@ def resolve_slides(
     )
     resolved = PresentationConfig.model_validate({**dict(config), "slides": slides})
     if not charts_only and (config.base_template is not None or any(s.template_layout for s in slides)):
-        from docgen.presentation.template import validate_template
+        try:
+            from docgen.presentation.template import validate_template
+        except ModuleNotFoundError as error:
+            raise ValueError(
+                "base_template/template_layout requires the presentation engine "
+                f"(pip install 'docgen[presentation]'): {error}"
+            ) from error
 
         return validate_template(resolved)
     return resolved

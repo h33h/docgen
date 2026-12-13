@@ -126,6 +126,7 @@ class SlideFactory:
         self.prs = presentation
         self.profile = profile
         self.active_profile = profile
+        self.explicit_background = False
         self.template = template
         self.template_layout: str | None = None
         self.default_layout = select_layout(presentation)
@@ -146,7 +147,11 @@ class SlideFactory:
             select_layout(self.prs, self.template_layout) if self.template_layout else self.default_layout
         )
         slide = self.prs.slides.add_slide(layout)
-        if not self.template or self.active_profile.background_color != self.profile.background_color:
+        if (
+            not self.template
+            or self.explicit_background
+            or self.active_profile.background_color != self.profile.background_color
+        ):
             slide.background.fill.solid()
             slide.background.fill.fore_color.rgb = _color(self.active_profile.background_color)
         return slide

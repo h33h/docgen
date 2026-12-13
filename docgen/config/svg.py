@@ -13,6 +13,13 @@ from xml.etree import ElementTree as ET
 from PIL import Image, ImageColor, ImageDraw
 
 SVG_NS = "http://www.w3.org/2000/svg"
+_ALLOWED_METADATA_NS = frozenset(
+    {
+        "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+        "http://purl.org/dc/elements/1.1/",
+        "http://creativecommons.org/ns#",
+    }
+)
 ASVG_NS = "http://schemas.microsoft.com/office/drawing/2016/SVG/main"
 ASVG_URI = "{96DAC541-7B7A-43D3-8B79-37D633B846F1}"
 SVG_CONTENT_TYPE = "image/svg+xml"
@@ -29,14 +36,21 @@ _FORBIDDEN_TAGS = frozenset(
         "handler",
         "listener",
         "animate",
+        "animatecolor",
         "animatemotion",
         "animatetransform",
         "set",
     }
 )
-_URI_ATTRS = frozenset({"href", "src", "action", "formaction", "poster", "background"})
-_URL_FUNC = re.compile(r"url\(\s*(['\"]?)(.*?)\1\s*\)", re.IGNORECASE | re.DOTALL)
-_DANGEROUS_CSS = re.compile(r"(?:javascript|vbscript|data)\s*:|expression\s*\(|@import\b", re.IGNORECASE)
+_URI_ATTRS = frozenset({"href", "src", "action", "formaction", "poster", "background", "base"})
+_URL_FUNC = re.compile(r"url\s*\(\s*(['\"]?)(.*?)\1\s*\)", re.IGNORECASE | re.DOTALL)
+_CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
+_CSS_HEX_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?")
+_CSS_CHAR_ESCAPE = re.compile(r"\\([^\r\n\f0-9a-fA-F])")
+_DANGEROUS_CSS = re.compile(
+    r"(?:javascript|vbscript|data)\s*:|expression\s*\(|@import\b|image-set\s*\(",
+    re.IGNORECASE,
+)
 _LENGTH_RE = re.compile(r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(px|pt|pc|in|cm|mm|%)?\s*$")
 
 _UNIT_TO_PX = {
@@ -71,9 +85,22 @@ def _check_uri(value: str, context: str) -> None:
     raise ValueError(f"unsafe external or active SVG URI in {context}: {value!r}")
 
 
+def _decode_css(value: str) -> str:
+    """Strip CSS comments and decode backslash escapes before security inspection."""
+    stripped = _CSS_COMMENT.sub("", value)
+
+    def _hex_sub(match: re.Match[str]) -> str:
+        code = int(match.group(1), 16)
+        return chr(code) if 1 <= code <= 0x10FFFF else ""
+
+    decoded = _CSS_HEX_ESCAPE.sub(_hex_sub, stripped)
+    return _CSS_CHAR_ESCAPE.sub(r"\1", decoded)
+
+
 def _check_url_functions(value: str, context: str) -> None:
-    for match in _URL_FUNC.finditer(value):
-        _check_uri(match.group(2), context)
+    for candidate in (value, _decode_css(value)):
+        for match in _URL_FUNC.finditer(candidate):
+            _check_uri(match.group(2), context)
 
 
 def _parse_length(value: str | None) -> float | None:
@@ -139,26 +166,45 @@ def sanitize_svg(raw: bytes | str) -> bytes:
     if root_ns and root_ns != SVG_NS:
         raise ValueError(f"unsupported SVG namespace: {root_ns!r}")
 
-    for elem in root.iter():
+    def _walk(elem: ET.Element, *, in_metadata: bool = False) -> None:
         local_tag = _local_name(elem.tag).lower()
+        ns = _namespace(elem.tag)
         if local_tag in _FORBIDDEN_TAGS:
             raise ValueError(f"forbidden SVG element <{local_tag}>")
-        if local_tag == "style" and elem.text:
-            if _DANGEROUS_CSS.search(elem.text):
-                raise ValueError("unsafe CSS directive in SVG <style>")
-            _check_url_functions(elem.text, "<style>")
+        if ns and ns != SVG_NS:
+            if not (in_metadata and ns in _ALLOWED_METADATA_NS):
+                raise ValueError(f"unsupported SVG element namespace: {ns!r}")
+        if local_tag == "style":
+            css_text = "".join(elem.itertext())
+            if css_text:
+                decoded = _decode_css(css_text)
+                if _DANGEROUS_CSS.search(css_text) or _DANGEROUS_CSS.search(decoded):
+                    raise ValueError("unsafe CSS directive in SVG <style>")
+                _check_url_functions(css_text, "<style>")
         for attr_key, attr_val in elem.attrib.items():
             local_attr = _local_name(attr_key).lower()
             if local_attr.startswith("on"):
                 raise ValueError(f"forbidden SVG event handler attribute {local_attr!r}")
             if local_attr in _URI_ATTRS:
                 _check_uri(attr_val, f"<{local_tag} {local_attr}>")
-            if local_attr == "style" and _DANGEROUS_CSS.search(attr_val):
+            decoded_val = _decode_css(attr_val)
+            if local_attr == "style" and (
+                _DANGEROUS_CSS.search(attr_val) or _DANGEROUS_CSS.search(decoded_val)
+            ):
                 raise ValueError(f"unsafe CSS in <{local_tag} style>")
-            if "url(" in attr_val.lower():
+            if "url(" in attr_val.lower() or "url(" in decoded_val.lower() or "url (" in decoded_val.lower():
                 _check_url_functions(attr_val, f"<{local_tag} {local_attr}>")
-            if re.search(r"(?:javascript|vbscript)\s*:", re.sub(r"[\x00-\x20]+", "", attr_val), re.IGNORECASE):
+            if re.search(
+                r"(?:javascript|vbscript)\s*:",
+                re.sub(r"[\x00-\x20]+", "", decoded_val),
+                re.IGNORECASE,
+            ):
                 raise ValueError(f"unsafe script URI in <{local_tag} {local_attr}>")
+        child_meta = in_metadata or (local_tag == "metadata" and (not ns or ns == SVG_NS))
+        for child in elem:
+            _walk(child, in_metadata=child_meta)
+
+    _walk(root)
 
     _extract_dimensions(root)
     return text.encode("utf-8")
@@ -247,24 +293,33 @@ def _pillow_fallback(svg_bytes: bytes, output_path: Path, dpi: int) -> Path:
         stroke = _parse_color(st.get("stroke"))
         sw = max(1, round((_parse_length(st.get("stroke-width")) or 1.0) * min(sx, sy))) if stroke else 0
         try:
+            def _num(attr: str, default: float = 0.0) -> float:
+                raw_val = elem.get(attr)
+                if raw_val is None:
+                    return default
+                parsed = _parse_length(raw_val)
+                if parsed is None:
+                    raise ValueError(raw_val)
+                return parsed
+
             if tag == "rect":
-                x = float(elem.get("x", "0"))
-                y = float(elem.get("y", "0"))
-                w = float(elem.get("width", "0"))
-                h = float(elem.get("height", "0"))
+                x = _num("x")
+                y = _num("y")
+                w = _num("width")
+                h = _num("height")
                 if w > 0 and h > 0:
                     draw.rectangle([tx(x), ty(y), tx(x + w), ty(y + h)], fill=fill, outline=stroke, width=sw)
             elif tag == "circle":
-                cx = float(elem.get("cx", "0"))
-                cy = float(elem.get("cy", "0"))
-                r = float(elem.get("r", "0"))
+                cx = _num("cx")
+                cy = _num("cy")
+                r = _num("r")
                 if r > 0:
                     draw.ellipse([tx(cx - r), ty(cy - r), tx(cx + r), ty(cy + r)], fill=fill, outline=stroke, width=sw)
             elif tag == "ellipse":
-                cx = float(elem.get("cx", "0"))
-                cy = float(elem.get("cy", "0"))
-                rx = float(elem.get("rx", "0"))
-                ry = float(elem.get("ry", "0"))
+                cx = _num("cx")
+                cy = _num("cy")
+                rx = _num("rx")
+                ry = _num("ry")
                 if rx > 0 and ry > 0:
                     draw.ellipse(
                         [tx(cx - rx), ty(cy - ry), tx(cx + rx), ty(cy + ry)],
@@ -273,8 +328,8 @@ def _pillow_fallback(svg_bytes: bytes, output_path: Path, dpi: int) -> Path:
                         width=sw,
                     )
             elif tag == "line":
-                x1, y1 = float(elem.get("x1", "0")), float(elem.get("y1", "0"))
-                x2, y2 = float(elem.get("x2", "0")), float(elem.get("y2", "0"))
+                x1, y1 = _num("x1"), _num("y1")
+                x2, y2 = _num("x2"), _num("y2")
                 if stroke:
                     draw.line([tx(x1), ty(y1), tx(x2), ty(y2)], fill=stroke, width=max(1, sw))
             elif tag in {"polygon", "polyline"}:
@@ -316,9 +371,14 @@ def rasterize_svg_to_png(
                 cmd = [backend, "--dpi", str(dpi), str(src), str(output_path)]
             else:
                 cmd = [backend, str(src), f"--export-dpi={dpi}", f"--export-filename={output_path}"]
-            subprocess.run(cmd, check=True, timeout=30, capture_output=True)
-            if output_path.is_file() and output_path.stat().st_size > 0:
-                return output_path
+            try:
+                subprocess.run(cmd, check=True, timeout=30, capture_output=True)
+            except (OSError, subprocess.SubprocessError) as error:
+                if strict:
+                    raise ValueError(f"SVG rasterizer {backend!r} failed: {error}") from error
+            else:
+                if output_path.is_file() and output_path.stat().st_size > 0:
+                    return output_path
     if strict:
         raise ValueError(
             "SVG rasterizer required for external .svg fallback: install cairosvg or rsvg-convert/resvg/inkscape"

@@ -8,7 +8,7 @@ from docgen.io import staged_outputs
 from docgen.project.files import read_json, read_text
 
 _PROTECTED = re.compile(
-    r"\\\(.*?\\\)|\{\{.*?\}\}|\[[^\]\n]*\]\([^)\n]*\)|<https?://[^>\s]+>|https?://\S+|(`+).*?\1",
+    r"\\\(.*?\\\)|\{\{(?:[^{}]|\{\{[^{}]*\}\})*\}\}|\[[^\]\n]*\]\([^)\n]*\)|<https?://[^>\s]+>|https?://\S+|(`+).*?\1",
     re.DOTALL,
 )
 _MEASUREMENT = re.compile(r"(?<![\w.,])(\d+)(?:[.,](\d+))?[ \u00a0]+(?=(?:кг|г|мс|мм|см|км|м|мл|л|пт)\b|%)")
@@ -20,7 +20,8 @@ _COMPOUND_ABBR = re.compile(r"(?<!\w)([Тт]\.)[ ]+(е\.|д\.|п\.)")
 _AND_ABBR = re.compile(r"(?<!\w)([Ии])[ ]+(др\.|пр\.|т\.[ \u00a0]+(?:д\.|п\.))")
 _LIST_LEAD = re.compile(r"^[ \t]*(?:>[ \t]*)*(?:(?:[-+*]|\d+[.)])[ \t]+)+")
 _QUOTE_OR_INDENT_LEAD = re.compile(r"^[ \t]*(?:>[ \t]*)+|^[ \t]+")
-_ALERT_LINE = re.compile(r"^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+.*)?$", re.IGNORECASE)
+_ALERT_LINE = re.compile(r"^(\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\])([ \t]+)(.+?)(\r?\n?)$", re.IGNORECASE)
+_ALERT_BARE = re.compile(r"^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]$", re.IGNORECASE)
 
 
 def _quantity(match):
@@ -130,9 +131,16 @@ def normalize_markdown(text: str, typography: bool = False) -> str:
             body = line[len(lead) :]
             leads.append(lead)
             bodies.append(body)
-            alert_mask.append(offset == 0 and bool(_ALERT_LINE.fullmatch(body.strip())))
+            alert_mask.append(
+                offset == 0 and bool(_ALERT_BARE.fullmatch(body.strip()) or _ALERT_LINE.fullmatch(body))
+            )
         if any(alert_mask):
-            # Keep the [!NOTE]/[!WARNING] alert line intact, normalize remaining lines.
+            # Preserve [!NOTE]/[!WARNING] marker, normalize custom alert title and remaining lines.
+            title_match = _ALERT_LINE.fullmatch(bodies[0])
+            if title_match:
+                marker, sep, raw_title, eol = title_match.groups()
+                norm_title = normalize(raw_title, typography)
+                lines[start] = leads[0] + marker + sep + norm_title + eol
             rest_bodies = bodies[1:]
             if rest_bodies:
                 updated_rest = normalize("".join(rest_bodies), typography).splitlines(keepends=True)

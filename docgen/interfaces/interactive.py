@@ -312,6 +312,11 @@ class DocgenApp(App):
                 self._refresh_view()
             self._status(title, *lines)
         except ERRORS as error:
+            if refresh and self.state.projects:
+                profile = self.query_one("#profile", Select)
+                active_profile = self.state.profile or ""
+                with profile.prevent(Select.Changed):
+                    profile.value = active_profile if active_profile in self.state.profiles else ""
             self._status("Ошибка", str(error), error=True)
         finally:
             self._toggle(False)

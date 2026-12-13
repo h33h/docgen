@@ -12,7 +12,7 @@ from docgen.config.citations import (
     iter_citation_text,
 )
 from docgen.config.common import StrictModel
-from docgen.config.document import DocumentConfig, section_blocks
+from docgen.config.document import DocumentConfig, iter_blocks, section_blocks
 from docgen.config.loader import LoadedProject
 from docgen.config.presentation import presentation_warnings
 from docgen.config.rules import Severity
@@ -54,7 +54,7 @@ def _count(config, limit):
     sections = [s for s in config.sections if not limit.role or _role(s) == limit.role]
     if limit.measure == "sections":
         return len(sections)
-    blocks = [b for s in sections for b in section_blocks(s)]
+    blocks = [b for s in sections for b in iter_blocks(section_blocks(s))]
     if limit.block_role:
         blocks = [b for b in blocks if b.role == limit.block_role]
     if limit.measure == "figures":
@@ -64,7 +64,7 @@ def _count(config, limit):
     if limit.measure == "listings":
         return sum(block.type == "code" for block in blocks)
     texts = []
-    def _collect_text(block):
+    for block in blocks:
         if block.type == "paragraph":
             texts.append(FOOTNOTE_PATTERN.sub("", visible_text(block.text, block.markup, block.math)))
         elif block.type == "blockquote":
@@ -76,14 +76,8 @@ def _count(config, limit):
                 texts.append(visible_text(block.title, block.markup))
             if block.text is not None:
                 texts.append(FOOTNOTE_PATTERN.sub("", visible_text(block.text, block.markup, block.math)))
-            elif block.content:
-                for child in block.content:
-                    _collect_text(child)
         elif block.type in ("bullet_list", "numbered_list"):
             texts.extend(FOOTNOTE_PATTERN.sub("", visible_text(value, block.markup)) for value in block.items)
-
-    for block in blocks:
-        _collect_text(block)
     text = " ".join(texts)
     if limit.measure == "characters":
         return len(text)
@@ -229,11 +223,11 @@ def _rules(
 
         refs = referenced_ids(config)
         for i, section in enumerate(config.sections):
-            for j, block in enumerate(section_blocks(section)):
+            def _check_mention(block, bpath: str, ordinal: int) -> None:
                 if block.type in {"figure", "table"} and (block.id or block.ref) not in refs:
                     emit(
                         "missing_mention",
-                        f"sections.{i}.content.{j}",
+                        bpath,
                         f"No reference to {block.type} {block.id or block.ref}",
                         "error",
                     )
@@ -242,22 +236,28 @@ def _rules(
                     group_mentioned = bool(block.id and block.id in refs)
                     sub_mentioned = any(name in refs for name in sub_names)
                     if not group_mentioned and not sub_mentioned:
-                        label = block.id or f"#{j + 1}"
+                        label = block.id or f"#{ordinal + 1}"
                         emit(
                             "missing_mention",
-                            f"sections.{i}.content.{j}",
+                            bpath,
                             f"No reference to figure group {label}",
                             "error",
                         )
                 elif block.type == "code":
                     if config.numbering.listings != "off" and (not block.id or block.id not in refs):
-                        label = block.id or f"#{j + 1}"
+                        label = block.id or f"#{ordinal + 1}"
                         emit(
                             "missing_mention",
-                            f"sections.{i}.content.{j}",
+                            bpath,
                             f"No reference to listing {label}",
                             "error",
                         )
+                elif block.type == "callout" and block.content:
+                    for c_idx, child in enumerate(block.content):
+                        _check_mention(child, f"{bpath}.content.{c_idx}", c_idx)
+
+            for j, block in enumerate(section_blocks(section)):
+                _check_mention(block, f"sections.{i}.content.{j}", j)
 
 
 def _document(

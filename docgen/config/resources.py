@@ -227,7 +227,7 @@ def _validate_chart_options(
                 raise ValueError("annotation x must be positive for log xscale")
         elif x_kind == "polar":
             raise ValueError(f"annotations are not supported for {chart_type}")
-        if y_kind == "numeric" and options.yscale == "log" and ann.y <= 0:
+        if y_kind in {"numeric", "counts"} and options.yscale == "log" and ann.y <= 0:
             raise ValueError("annotation y must be positive for log yscale")
 
 
@@ -296,6 +296,8 @@ class BarFigure(CategoryFigure):
         if self.options.error_bars is not None:
             if not isinstance(self.options.error_bars, list) or len(self.options.error_bars) != len(self.values):
                 raise ValueError("bar error_bars must be a list matching values length")
+            if self.options.yscale == "log" and any(v - e <= 0 for v, e in zip(self.values, self.options.error_bars)):
+                raise ValueError("log yscale requires strictly positive lower error bar bounds")
         _validate_chart_options(
             self.type, self.options, x_kind="category", y_kind="numeric", y_values=self.values, labels=self.labels
         )
@@ -311,6 +313,8 @@ class HorizontalBarFigure(CategoryFigure):
         if self.options.error_bars is not None:
             if not isinstance(self.options.error_bars, list) or len(self.options.error_bars) != len(self.values):
                 raise ValueError("horizontal_bar error_bars must be a list matching values length")
+            if self.options.xscale == "log" and any(v - e <= 0 for v, e in zip(self.values, self.options.error_bars)):
+                raise ValueError("log xscale requires strictly positive lower error bar bounds")
         _validate_chart_options(
             self.type, self.options, x_kind="numeric", y_kind="category", x_values=self.values, labels=self.labels
         )
@@ -326,6 +330,8 @@ class LineFigure(CategoryFigure):
         if self.options.error_bars is not None:
             if not isinstance(self.options.error_bars, list) or len(self.options.error_bars) != len(self.values):
                 raise ValueError("line error_bars must be a list matching values length")
+            if self.options.yscale == "log" and any(v - e <= 0 for v, e in zip(self.values, self.options.error_bars)):
+                raise ValueError("log yscale requires strictly positive lower error bar bounds")
         _validate_chart_options(
             self.type, self.options, x_kind="category", y_kind="numeric", y_values=self.values, labels=self.labels
         )
@@ -428,6 +434,13 @@ class MultiSeriesFigure(ChartBase):
                         if not isfinite(neg[index]):
                             raise ValueError("stacked bar totals must be finite")
             _require_finite_span([*pos, *neg])
+        if self.type == "stacked_bar_100" and self.options.yscale == "log":
+            raise ValueError("yscale='log' is not supported for stacked_bar_100")
+        if self.options.error_bars is not None and isinstance(self.options.error_bars, dict):
+            if self.options.yscale == "log":
+                for key, errs in self.options.error_bars.items():
+                    if any(v - e <= 0 for v, e in zip(self.series[key], errs)):
+                        raise ValueError(f"log yscale requires strictly positive lower error bar bounds for {key!r}")
         if self.type == "stacked_horizontal_bar":
             _validate_chart_options(
                 self.type,
@@ -505,6 +518,17 @@ class ComboFigure(ChartBase):
             or self.options.secondary_ylabel is not None
             or self.options.secondary_ylim is not None
         )
+        if self.options.error_bars is not None and self.options.yscale == "log":
+            if isinstance(self.options.error_bars, list):
+                first_bars = next(iter(bars.values()))
+                if any(v - e <= 0 for v, e in zip(first_bars, self.options.error_bars)):
+                    raise ValueError("log yscale requires strictly positive lower error bar bounds")
+            else:
+                for key, errs in self.options.error_bars.items():
+                    if key in bars or (not use_secondary and key in lines):
+                        vals = bars[key] if key in bars else lines[key]
+                        if any(v - e <= 0 for v, e in zip(vals, errs)):
+                            raise ValueError(f"log yscale requires strictly positive lower error bar bounds for {key!r}")
         y_vals = bar_vals if use_secondary else [*bar_vals, *line_vals]
         _validate_chart_options(
             self.type, self.options, x_kind="category", y_kind="numeric", y_values=y_vals, labels=self.labels

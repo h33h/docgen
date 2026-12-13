@@ -57,6 +57,11 @@ def resolve_issue_location(state: Workspace, issue) -> tuple[str, str, str, int 
             project = candidate
             break
     if project is None:
+        for candidate in state.projects:
+            if any(dep.resolve(strict=False) == issue_source for dep in candidate.dependencies):
+                project = candidate
+                break
+    if project is None:
         # Infer by path prefix if source wasn't matched directly
         if issue.path.startswith("slides."):
             project = next((p for p in state.projects if p.config.kind == "presentation"), state.projects[0])
@@ -76,14 +81,17 @@ def resolve_issue_location(state: Workspace, issue) -> tuple[str, str, str, int 
     if project.config.kind == "document":
         if match := _SECTION_BLOCK_RE.match(path):
             sec_idx, blk_idx = int(match[1]), int(match[2])
+            raw_sec = project.section_index_map.get(sec_idx, sec_idx)
+            raw_blk = project.block_index_map.get((sec_idx, blk_idx), blk_idx)
             try:
-                col = state.collection("blocks", target, sec_idx)
-                idx = 0 if col.markdown else min(blk_idx, max(0, len(col.items) - 1))
-                return ("structure", target, f"blocks.{sec_idx}", idx)
+                col = state.collection("blocks", target, raw_sec)
+                idx = 0 if col.markdown else min(raw_blk, max(0, len(col.items) - 1))
+                return ("structure", target, f"blocks.{raw_sec}", idx)
             except ValueError:
-                return ("structure", target, "sections", sec_idx)
+                return ("structure", target, "sections", raw_sec)
         if match := _SECTION_RE.match(path):
-            return ("structure", target, "sections", int(match[1]))
+            raw_sec = project.section_index_map.get(int(match[1]), int(match[1]))
+            return ("structure", target, "sections", raw_sec)
         if path == "sections":
             return ("structure", target, "sections", 0)
         if match := _REF_RE.match(path):
@@ -91,13 +99,15 @@ def resolve_issue_location(state: Workspace, issue) -> tuple[str, str, str, int 
     else:
         if match := _SLIDE_COMP_RE.match(path):
             slide_idx, comp_idx = int(match[1]), int(match[2])
+            raw_slide = project.slide_index_map.get(slide_idx, slide_idx)
             try:
-                col = state.collection("components", target, slide_idx)
-                return ("structure", target, f"components.{slide_idx}", min(comp_idx, max(0, len(col.items) - 1)))
+                col = state.collection("components", target, raw_slide)
+                return ("structure", target, f"components.{raw_slide}", min(comp_idx, max(0, len(col.items) - 1)))
             except ValueError:
-                return ("structure", target, "slides", slide_idx)
+                return ("structure", target, "slides", raw_slide)
         if match := _SLIDE_RE.match(path):
-            return ("structure", target, "slides", int(match[1]))
+            raw_slide = project.slide_index_map.get(int(match[1]), int(match[1]))
+            return ("structure", target, "slides", raw_slide)
 
     if match := _TABLE_RE.match(path):
         return ("structure", target, "tables", int(match[1]))

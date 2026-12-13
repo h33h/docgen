@@ -105,14 +105,21 @@ def render_form(block: FormBlock, context: RenderContext) -> None:
 
     styles = {}
     for row_index, col_index, value in block.layout_cells():
+        bottom_row = row_index + value.row_span - 1
+        bottom_tc = table.cell(bottom_row, col_index)._tc
         cell = table.cell(row_index, col_index)
         if value.column_span > 1 or value.row_span > 1:
-            end_cell = table.cell(row_index + value.row_span - 1, col_index + value.column_span - 1)
+            end_cell = table.cell(bottom_row, col_index + value.column_span - 1)
             cell = cell.merge(end_cell)
         if value.vertical_alignment:
             cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT[value.vertical_alignment.upper()]
         if value.signature_line:
-            _signature(cell)
+            borders = OxmlElement("w:tcBorders")
+            edge = OxmlElement("w:bottom")
+            edge.set(qn("w:val"), "single")
+            edge.set(qn("w:sz"), "4")
+            borders.append(edge)
+            bottom_tc.get_or_add_tcPr().insert_element_before(borders, "w:shd", "w:tcMar", "w:vAlign")
         style_name = _cell_style(value, context, styles)
         paragraph = cell.paragraphs[0]
         paragraph.style = style_name

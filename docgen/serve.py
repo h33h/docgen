@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import queue
+import socket
+import sys
 import threading
 import time
 import webbrowser
@@ -124,7 +127,12 @@ def _metrics_html(projects, issues, options: BuildOptions | None) -> str:
 
 
 def _shell_html(initial: PreviewSnapshot) -> str:
-    status_json = json.dumps(initial.status_dict(), ensure_ascii=False).replace("</", "<\\/")
+    status_json = (
+        json.dumps(initial.status_dict(), ensure_ascii=False)
+        .replace("<", "\\u003c")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
     return f"""<!doctype html>
 <html>
 <head>
@@ -243,6 +251,27 @@ class _ThreadingServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
 
+class _ThreadingServerV6(_ThreadingServer):
+    address_family = socket.AF_INET6
+
+
+def _is_ipv6(host: str) -> bool:
+    try:
+        return isinstance(ipaddress.ip_address(host.strip("[]")), ipaddress.IPv6Address)
+    except ValueError:
+        return False
+
+
+def _is_loopback(host: str) -> bool:
+    cleaned = host.strip().strip("[]").lower()
+    if cleaned == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(cleaned).is_loopback
+    except ValueError:
+        return False
+
+
 class PreviewServer:
     """In-memory live-reload HTML preview server backed by Watcher and SSE."""
 
@@ -295,7 +324,8 @@ class PreviewServer:
 
     @property
     def url(self) -> str:
-        return f"http://{self.host}:{self.port}/"
+        host = f"[{self.host.strip('[]')}]" if _is_ipv6(self.host) else self.host
+        return f"http://{host}:{self.port}/"
 
     @property
     def snapshot(self) -> PreviewSnapshot:
@@ -320,8 +350,23 @@ class PreviewServer:
         pres_projects = [p for p in projects if p.config.kind == "presentation"]
 
         with self._cache_ctx():
+            reserved = {"report", "metrics"}
+            if include_speech and pres_projects:
+                if len(pres_projects) == 1:
+                    reserved.add("speech")
+                else:
+                    reserved.update(f"{p.target_name}-speech" for p in pres_projects)
+
+            def _alloc_tab(base: str, prefix: str = "target:") -> str:
+                candidate = base if base not in reserved and base not in pages else f"{prefix}{base}"
+                suffix = 2
+                while candidate in pages:
+                    candidate = f"{prefix}{base}-{suffix}"
+                    suffix += 1
+                return candidate
+
             for p in projects:
-                tab_id = p.target_name
+                tab_id = _alloc_tab(p.target_name)
                 label = (
                     f"{p.target_name} (DOCX)"
                     if p.config.kind == "document"
@@ -334,7 +379,8 @@ class PreviewServer:
                 from .speech import speech_document_project
 
                 for p in pres_projects:
-                    tab_id = "speech" if len(pres_projects) == 1 else f"{p.target_name}-speech"
+                    base_speech = "speech" if len(pres_projects) == 1 else f"{p.target_name}-speech"
+                    tab_id = base_speech if base_speech not in pages else _alloc_tab(base_speech, "speech:")
                     label = "Speech" if len(pres_projects) == 1 else f"{p.target_name} speech"
                     speech_docx = p.config.output.with_name(f"{p.config.output.stem}-speech.docx")
                     speech_proj = speech_document_project(p, speech_docx, documents=documents)
@@ -446,6 +492,7 @@ class PreviewServer:
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            timeout = 10.0
 
             def log_message(self, format: str, *args) -> None:  # noqa: A002
                 return
@@ -530,10 +577,12 @@ class PreviewServer:
                     return
 
                 if route == "/events" and not head_only:
+                    self.close_connection = True
+                    self.connection.settimeout(None)
                     self.send_response(HTTPStatus.OK)
                     self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                     self.send_header("Cache-Control", "no-cache")
-                    self.send_header("Connection", "keep-alive")
+                    self.send_header("Connection", "close")
                     self.send_header("X-Content-Type-Options", "nosniff")
                     self.send_header("Content-Security-Policy", _API_CSP)
                     self.end_headers()
@@ -543,11 +592,18 @@ class PreviewServer:
                         frame = f"event: status\ndata: {json.dumps(initial, ensure_ascii=False)}\n\n"
                         self.wfile.write(frame.encode("utf-8"))
                         self.wfile.flush()
+                        idle_ticks = 0
                         while not server_ref._stop_event.is_set():
                             try:
                                 msg = q.get(timeout=0.5)
                             except queue.Empty:
+                                idle_ticks += 1
+                                if idle_ticks >= 10:
+                                    idle_ticks = 0
+                                    self.wfile.write(b": keepalive\n\n")
+                                    self.wfile.flush()
                                 continue
+                            idle_ticks = 0
                             if msg is None:
                                 break
                             self.wfile.write(msg.encode("utf-8"))
@@ -576,7 +632,9 @@ class PreviewServer:
 
     def start(self) -> PreviewServer:
         self.refresh()
-        self._httpd = _ThreadingServer((self.host, self.requested_port), self._make_handler())
+        bind_host = self.host.strip("[]")
+        server_cls = _ThreadingServerV6 if _is_ipv6(bind_host) else _ThreadingServer
+        self._httpd = server_cls((bind_host, self.requested_port), self._make_handler())
         self.port = int(self._httpd.server_address[1])
         self._http_thread = threading.Thread(
             target=self._httpd.serve_forever,
@@ -627,6 +685,12 @@ def serve(
     options: BuildOptions | None = None,
 ) -> int:
     """Run the local preview server until interrupted with Ctrl+C."""
+    if not _is_loopback(host):
+        print(
+            f"docgen: warning: binding preview server to non-loopback address {host!r} exposes local previews without authentication",
+            file=sys.stderr,
+            flush=True,
+        )
     with PreviewServer(
         source,
         only=only,

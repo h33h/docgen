@@ -288,12 +288,12 @@ Insert native Office Math equations (block or inline) and Excel-backed editable 
 - **Formula punctuation & explanations:** Set `punctuation` (`","`, `"."`, `";"`), `explanations_prefix` (e.g. `"where "` — aligns all explanation symbols vertically via hanging indent and tab stops), `explanations_markup`, and `explanations_math`. Explanations use the `formula_explanation` style and support `{{ref:...}}`, `{{cite:...}}`, and `{{footnote:...}}`.
 - **Code listings (`code` block) & syntax highlighting:** Provide inline `code` or a project-local `content_file`, plus optional `language`, `caption`, `line_numbers: true`, and pagination via `lines_per_page` or `break_before_lines`. Styled via `code` and `listing_caption`, and numbered via `numbering.listings`. Set `style_profile.code.syntax_highlight: true` (with `syntax_theme: "light" | "dark" | "monochrome"`, `background_color`, `border_color`) and install `.[highlight]` (`Pygments`, included in `.[all]`) for colored runs in DOCX and `<span>` tokens in HTML — without `Pygments` or for unknown languages, `docgen` falls back deterministically to monochrome plain text.
 
-### Editable charts (`"native": true`)
+### Editable charts (`"native": true`) & vector SVG (`"vector": true`)
 
-Set `"native": true` on a `figure` block to embed a native Word chart with an editable spreadsheet workbook instead of a static PNG.
-- **Supported native types:** `bar`, `horizontal_bar`, `line`, `multi_line`, `pie`, `donut`, `grouped_bar`, `stacked_bar`, `scatter`.
-- Preserves data, axis labels, palette, value/percentage labels, and aspect ratio from `options.figsize`.
-- Omit `"native"` (default PNG) for Matplotlib-specific rendering or chart types outside the native set (such as `combo`, `heatmap`, `waterfall`, `pareto`, `gantt`, `sequence`, `er`, or `mermaid`).
+Set `"native": true` on a `figure` block to embed a native Word chart with an editable spreadsheet workbook instead of a static PNG, or set `"vector": true` (or `chart_style.vector: true`, or point an image figure to a `.svg` file) to embed sanitized SVG (`<asvg:svgBlip>`) with an automatic PNG fallback.
+- **Supported native types:** `bar`, `horizontal_bar`, `line`, `multi_line`, `area`, `pie`, `donut`, `grouped_bar`, `stacked_bar`, `combo` (with secondary axis), `scatter`.
+- Preserves data, axis labels, `xlim`/`ylim`, gridlines, palette, value/percentage labels (`value_decimals`, `value_suffix`), `legend: "off"`, and aspect ratio from `options.figsize`.
+- Omit `"native"` (default PNG, or `"vector": true` for SVG+PNG) for Matplotlib-specific rendering (`reference_lines`, `error_bars`, `bands`, `annotations`, `xscale`/`yscale`) or chart types outside the native set (such as `radar`, `stacked_horizontal_bar`, `stacked_bar_100`, `multi_scatter`, `heatmap`, `waterfall`, `pareto`, `gantt`, `sequence`, `er`, `class`, `state`, or `mermaid`).
 
 ---
 
@@ -334,7 +334,7 @@ Point a `content` section's `content_file` to a local `.md` or `.markdown` file 
 | Fenced code blocks (` ```python `, ` ``` `, etc.) | `code` block styled with `style_profile.styles.code` (never executed) |
 
 > [!TIP]
-> **Inline Markdown inside JSON:** Add `"markup": "markdown"` to any JSON `paragraph`, `heading`, list, table resource/block, or formula `explanations_markup` for bold, italic, inline code, and HTTP(S) links. Keep each `{{var}}`, `{{ref:...}}`, or `{{cite:...}}` inside a single formatting span. Raw HTML is treated as plain text and links are never fetched during builds.
+> **Inline Markdown inside JSON:** Add `"markup": "markdown"` to any JSON `paragraph`, `heading`, list, `blockquote`, `callout`, `form`, table resource/block, or formula `explanations_markup` for bold, italic, strikethrough (`~~`), superscript (`^`), subscript (`~`), inline code, and HTTP(S) links. Keep each `{{var}}`, `{{ref:...}}`, or `{{cite:...}}` inside a single formatting span. Raw HTML is treated as plain text and links are never fetched during builds.
 
 ---
 
@@ -493,7 +493,7 @@ An unstructured entry `{"id": "a", "text": "Ready-made description."}` is render
 |---|---|
 | `book` | `authors`, `title`, `city`, `publisher`, `year`, `pages` (optional: `volume`, `edition`, `isbn`, `doi`) |
 | `web` | `title`, `url`, `accessed` (optional: `authors`, `year`, `site`, `doi`) |
-| `article` | `authors`, `title`, `journal`, `year`, `issue`, `pages` (optional: `volume`, `issn`, `doi`) |
+| `article` | `authors`, `title`, `journal`, `year`, `pages`, plus `issue` and/or `volume` (optional: `issn`, `doi`) |
 | `conference` | `authors`, `title`, `proceedings`, `city`, `year`, `pages` (optional: `volume`, `isbn`, `issn`, `doi`) |
 | `chapter` | `authors`, `title`, `book_title`, `city`, `publisher`, `year`, `pages` (optional: `volume`, `edition`, `isbn`, `doi`) |
 | `thesis` | `authors`, `title`, `degree`, `institution`, `city`, `year`, `pages` (optional: `doi`) |
@@ -502,7 +502,7 @@ An unstructured entry `{"id": "a", "text": "Ready-made description."}` is render
 | `patent` | `authors`, `title`, `number`, `country`, `year` (optional: `ipc`, `doi`) |
 
 > [!NOTE]
-> `authors` is a string array joined by `author_separator` (truncated after `max_authors` with `et_al_label`). `accessed` (and ISO `adopted` dates) use ISO format (`"2025-01-21"`) and render as `DD.MM.YYYY`. `pages` is a string range (`"21–23"`) for `article`, `conference`, and `chapter`, and a positive integer for other types. Always review bibliography formatting against your organization's specific guidelines before submission.
+> `authors` is a string array joined by `author_separator` (truncated after `max_authors` with `et_al_label`). `accessed` (and ISO `adopted` dates) use ISO format (`"2025-01-21"`) and render according to `date_format` (`DD.MM.YYYY` by default / GOST; `YYYY-MM-DD` in `apa7`/`ieee`/`harvard`/`vancouver` presets, overridable per locale). `pages` is a string range (`"21–23"`) for `article`, `conference`, and `chapter`, and a positive integer for other types. Always review bibliography formatting against your organization's specific guidelines before submission.
 
 ---
 

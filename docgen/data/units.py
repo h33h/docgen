@@ -56,17 +56,30 @@ def metric_units(
     base_dataset_units: dict[str, str] | None = None,
     dataset_units_out: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    units = dict(base_dataset_units or {})
+    overridden_datasets = set(spec.datasets)
+    units = {
+        key: value
+        for key, value in (base_dataset_units or {}).items()
+        if key.split(".", 1)[0] not in overridden_datasets
+    }
     units.update(spec.units)
     for key in spec.units:
         dataset, column = key.split(".", 1)
         if dataset not in datasets:
             raise ValueError(f"unknown dataset in units: {key}")
         column_index(datasets[dataset], column)
-    for name, dataset in datasets.items():
-        view = spec.datasets.get(name)
+    view_graph: dict[str, list[str]] = {}
+    for name, item in spec.datasets.items():
+        if isinstance(item, DatasetView):
+            deps = [item.source]
+            if item.join is not None:
+                deps.append(item.join.right)
+            view_graph[name] = deps
+    for name in _ordered(view_graph, "dataset", set(datasets)):
+        view = spec.datasets[name]
         if not isinstance(view, DatasetView):
             continue
+        dataset = datasets[name]
         source_ds = datasets[view.source]
         base_cols = list(source_ds.columns)
         col_units: dict[str, str] = {}

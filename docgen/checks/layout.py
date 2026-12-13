@@ -60,9 +60,16 @@ def _slide_issues(config, pages, warn):
         for region in slide_regions(config, slide, resources):
             if (
                 region.name == "custom"
-                or region.role in {"figure", "table", "rule", "logo"}
+                or region.role in {"figure", "table", "rule", "logo", "card", "progress_bar", "progress_track"}
                 or (region.role == "formula" and region.math == "latex")
             ):
+                continue
+            if region.role == "code" and region.line_numbers:
+                raw_lines = region.value.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+                if any(_compact(line) and _compact(line) not in text for line in raw_lines):
+                    yield warn(
+                        "missing_text", f"slides.{i}.{region.name}", "Cannot find region text in rendered slide"
+                    )
                 continue
             expected = visible_text(region.value, region.markup)
             if _compact(expected) not in text:

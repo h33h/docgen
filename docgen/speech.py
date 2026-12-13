@@ -56,11 +56,26 @@ def resolve_speech_style(
             doc_project = documents[doc_path]
             if isinstance(doc_project.config, DocumentConfig):
                 return doc_project.config.style_profile
-        raw = read_json(doc_path)
-        if isinstance(raw, dict):
-            raw = inherit(doc_path.parent, raw, "template", (doc_path,))
-            if "style_profile" in raw:
-                return profile(raw["style_profile"], doc_path.parent, doc_path, DocumentStyleProfile)
+        from docgen.config.loader import _resolve_header_footer_logos, load_project
+
+        try:
+            loaded_doc = load_project(doc_path)
+            if isinstance(loaded_doc.config, DocumentConfig):
+                return loaded_doc.config.style_profile
+        except Exception:
+            raw = read_json(doc_path)
+            if isinstance(raw, dict):
+                raw = inherit(doc_path.parent, raw, "template", (doc_path,))
+                if "style_profile" in raw:
+                    sp = profile(raw["style_profile"], doc_path.parent, doc_path, DocumentStyleProfile)
+                    updates = {}
+                    nh = _resolve_header_footer_logos(sp.header, doc_path.parent, "document", "style_profile.header")
+                    if nh is not sp.header:
+                        updates["header"] = nh
+                    nf = _resolve_header_footer_logos(sp.footer, doc_path.parent, "document", "style_profile.footer")
+                    if nf is not sp.footer:
+                        updates["footer"] = nf
+                    return sp.model_copy(update=updates) if updates else sp
     return DocumentStyleProfile(kind="document_style")
 
 

@@ -241,8 +241,10 @@ class CitationRegistry:
                 else:
                     parts.append(author)
         else:
-            for ref_id, page in raw_items:
-                num = self._number(ref_id)
+            resolved_num = [(self._number(ref_id), ref_id, page) for ref_id, page in raw_items]
+            if self._style.sort_citations:
+                resolved_num.sort(key=lambda item: (item[0], item[2] is not None, item[2] or ""))
+            for num, ref_id, page in resolved_num:
                 entry = self._references[ref_id]
                 inner = f"{num}, {self._page_label(ref_id)}{page}" if page else str(num)
                 bracketed = f"{self._style.citation_open}{inner}{self._style.citation_close}"
@@ -251,7 +253,10 @@ class CitationRegistry:
                     parts.append(f"{author} {bracketed}")
                 else:
                     parts.append(bracketed)
-        return self._style.citation_separator.join(parts)
+        sep = self._style.citation_separator
+        if sep and not sep[-1].isspace():
+            sep = f"{sep} "
+        return sep.join(parts)
 
     def replace(self, text: str) -> str:
         def replacement(match: re.Match[str]) -> str:

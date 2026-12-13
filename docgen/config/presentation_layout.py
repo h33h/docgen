@@ -223,6 +223,11 @@ def slide_regions(
         if region.name in slide._bindings:
             index, box = slide._bindings[region.name]
             region = replace(region, box=box, placeholder=index)
+        elif region.role == "card" and region.name.endswith(".card"):
+            owner = region.name.removesuffix(".card")
+            if owner in slide._bindings:
+                _, box = slide._bindings[owner]
+                region = replace(region, box=box)
         yield region
 
 

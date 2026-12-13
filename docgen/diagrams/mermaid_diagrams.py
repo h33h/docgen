@@ -132,10 +132,30 @@ def render_sequence(resource: SequenceFigure, axes) -> None:
     # Collect activation intervals (participant, start_y, end_y, nesting_depth).
     active_stacks: dict[str, list[tuple[float, int]]] = {p.id: [] for p in resource.participants}
     activation_spans: list[tuple[str, float, float, int]] = []
+    block_entry_stacks: list[dict[str, list[tuple[float, int]]]] = []
     last_y = top_y - box_h / 2 - 0.1
     for idx, (kind, payload) in enumerate(visual_rows):
         cy = row_y(idx)
-        if kind == "activation":
+        if kind == "block_start":
+            block_entry_stacks.append({pid: list(stk) for pid, stk in active_stacks.items()})
+        elif kind == "block_else":
+            if block_entry_stacks:
+                entry = block_entry_stacks[-1]
+                for pid, stk in active_stacks.items():
+                    base_len = len(entry[pid])
+                    while len(stk) > base_len:
+                        start_y, lvl = stk.pop()
+                        activation_spans.append((pid, start_y, max(cy, bottom_y + box_h / 2), lvl))
+                    # Re-open any pre-block activation that the previous branch closed, starting at the else divider.
+                    if len(stk) < base_len:
+                        for _, lvl in entry[pid][len(stk) :]:
+                            stk.append((cy, lvl))
+            last_y = cy
+        elif kind == "block_end":
+            if block_entry_stacks:
+                block_entry_stacks.pop()
+            last_y = cy
+        elif kind == "activation":
             act: SequenceActivation = payload  # type: ignore[assignment]
             if act.active:
                 active_stacks[act.participant].append((last_y, len(active_stacks[act.participant])))
@@ -767,11 +787,50 @@ def render_class(resource: ClassFigure, axes) -> None:
                 zorder=4,
             )
 
+    extra_xs: list[float] = []
+    extra_ys: list[float] = []
     for rel in resource.relations:
         sx, sy, sw, sh = boxes[rel.source]
         tx, ty, tw, th = boxes[rel.target]
         dashed = rel.kind in {"dependency", "realization"}
         linestyle = "--" if dashed else "-"
+        arrowstyle = "->" if rel.kind in {"association", "dependency"} else "-"
+
+        if rel.source == rel.target:
+            loop_w = 0.55
+            p1 = (sx + sw / 2, sy + sh * 0.22)
+            p2 = (sx + sw / 2 + loop_w, sy + sh * 0.22)
+            p3 = (sx + sw / 2 + loop_w, sy - sh * 0.22)
+            p4 = (sx + sw / 2, sy - sh * 0.22)
+            axes.plot([p1[0], p2[0], p3[0]], [p1[1], p2[1], p3[1]], linestyle=linestyle, linewidth=1.3, color=edge, zorder=1.5)
+            conn = patches.FancyArrowPatch(
+                p3, p4, arrowstyle=arrowstyle, mutation_scale=13, linestyle=linestyle, linewidth=1.3, color=edge, zorder=1.5
+            )
+            axes.add_patch(conn)
+            if rel.kind in {"inheritance", "realization"}:
+                _draw_hollow_triangle(axes, p4[0], p4[1], -1.0, 0.0, edge=edge)
+            elif rel.kind in {"composition", "aggregation"}:
+                _draw_diamond(axes, p1[0], p1[1], 1.0, 0.0, filled=rel.kind == "composition", edge=edge)
+            extra_xs.append(p2[0] + 0.4)
+            extra_ys.extend([p1[1], p4[1]])
+            if rel.source_cardinality:
+                axes.text(p1[0] + 0.14, p1[1] + 0.12, rel.source_cardinality, ha="left", va="bottom", fontsize=max(6.5, font_size - 2), color=edge, zorder=5)
+            if rel.target_cardinality:
+                axes.text(p4[0] + 0.14, p4[1] - 0.12, rel.target_cardinality, ha="left", va="top", fontsize=max(6.5, font_size - 2), color=edge, zorder=5)
+            if rel.label:
+                axes.text(
+                    p2[0] + 0.08,
+                    sy,
+                    rel.label,
+                    ha="left",
+                    va="center",
+                    fontsize=max(7, font_size - 1),
+                    color=edge,
+                    bbox={"facecolor": axes.get_facecolor(), "edgecolor": "none", "pad": 1.2},
+                    zorder=5,
+                )
+            continue
+
         dx, dy = tx - sx, ty - sy
         dist = math.hypot(dx, dy) or 1.0
         ux, uy = dx / dist, dy / dist
@@ -780,7 +839,6 @@ def render_class(resource: ClassFigure, axes) -> None:
         start_pt = (sx + dx * t_s, sy + dy * t_s)
         end_pt = (tx - dx * t_t, ty - dy * t_t)
 
-        arrowstyle = "->" if rel.kind in {"association", "dependency"} else "-"
         conn = patches.FancyArrowPatch(
             start_pt,
             end_pt,
@@ -797,6 +855,32 @@ def render_class(resource: ClassFigure, axes) -> None:
         elif rel.kind in {"composition", "aggregation"}:
             _draw_diamond(axes, start_pt[0], start_pt[1], ux, uy, filled=rel.kind == "composition", edge=edge)
 
+        nx, ny = -uy * 0.16, ux * 0.16
+        if rel.source_cardinality:
+            axes.text(
+                start_pt[0] + ux * 0.22 + nx,
+                start_pt[1] + uy * 0.22 + ny,
+                rel.source_cardinality,
+                ha="center",
+                va="center",
+                fontsize=max(6.5, font_size - 2),
+                color=edge,
+                bbox={"facecolor": axes.get_facecolor(), "edgecolor": "none", "pad": 0.6},
+                zorder=5,
+            )
+        if rel.target_cardinality:
+            axes.text(
+                end_pt[0] - ux * 0.22 + nx,
+                end_pt[1] - uy * 0.22 + ny,
+                rel.target_cardinality,
+                ha="center",
+                va="center",
+                fontsize=max(6.5, font_size - 2),
+                color=edge,
+                bbox={"facecolor": axes.get_facecolor(), "edgecolor": "none", "pad": 0.6},
+                zorder=5,
+            )
+
         if rel.label:
             axes.text(
                 (start_pt[0] + end_pt[0]) / 2,
@@ -810,8 +894,8 @@ def render_class(resource: ClassFigure, axes) -> None:
                 zorder=5,
             )
 
-    xs = [cx - w / 2 for cx, _, w, _ in boxes.values()] + [cx + w / 2 for cx, _, w, _ in boxes.values()]
-    ys = [cy - h / 2 for _, cy, _, h in boxes.values()] + [cy + h / 2 for _, cy, _, h in boxes.values()]
+    xs = [cx - w / 2 for cx, _, w, _ in boxes.values()] + [cx + w / 2 for cx, _, w, _ in boxes.values()] + extra_xs
+    ys = [cy - h / 2 for _, cy, _, h in boxes.values()] + [cy + h / 2 for _, cy, _, h in boxes.values()] + extra_ys
     axes.set_xlim(min(xs) - 0.55, max(xs) + 0.55)
     axes.set_ylim(min(ys) - 0.55, max(ys) + 0.55)
     axes.axis("off")
@@ -913,17 +997,14 @@ def render_state(resource: StateFigure, axes) -> None:
     compute_layout(None)
 
     # Convert relative child coordinates inside composite states to global coordinates.
-    def shift_descendants(parent_id: str, dx: float, dy: float) -> None:
-        for cid in children_map.get(parent_id, ()):
-            px, py = positions[cid]
-            positions[cid] = (px + dx, py + dy)
-            shift_descendants(cid, dx, dy)
-
+    # Shift only direct children before recursing so nested composites are shifted once per ancestor.
     def finalize_composites(parent_id: str | None) -> None:
         for cid in children_map.get(parent_id, ()):
             if by_id[cid].kind == "composite":
                 px, py = positions[cid]
-                shift_descendants(cid, px, py - 0.14)
+                for child_id in children_map.get(cid, ()):
+                    cx, cy = positions[child_id]
+                    positions[child_id] = (cx + px, cy + py - 0.14)
                 finalize_composites(cid)
 
     finalize_composites(None)

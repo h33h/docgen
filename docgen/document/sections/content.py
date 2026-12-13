@@ -33,11 +33,9 @@ def render_content(section: ContentSection, context: RenderContext) -> None:
                 context.doc.add_paragraph(appendix_label, style=STYLE_NAMES["appendix_label"])
             )
         if section.appendix_status:
-            leading_paragraphs.append(
-                context.doc.add_paragraph(
-                    context.resolve(section.appendix_status), style=STYLE_NAMES["appendix_label"]
-                )
-            )
+            status_para = context.doc.add_paragraph(style=STYLE_NAMES["appendix_label"])
+            context.inline(status_para, section.appendix_status)
+            leading_paragraphs.append(status_para)
         heading_breaks = bool(
             leading_paragraphs
             and context.config.style_profile.styles.resolved(f"heading_{section.level}").page_break_before
@@ -66,8 +64,7 @@ def render_content(section: ContentSection, context: RenderContext) -> None:
             _add_tc_field(heading, toc_text, section.level)
             context.headings.append((section.level, heading, toc_text))
     elif section.appendix_status:
-        context.doc.add_paragraph(
-            context.resolve(section.appendix_status), style=STYLE_NAMES["appendix_label"]
-        )
+        status_para = context.doc.add_paragraph(style=STYLE_NAMES["appendix_label"])
+        context.inline(status_para, section.appendix_status)
     for block in section.content or []:
         BlockRendererRegistry.render(block, context)

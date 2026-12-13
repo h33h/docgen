@@ -39,7 +39,7 @@ def _render_object_list(section, kind: str, context: RenderContext) -> None:
     page = doc.sections[-1]
     paragraph = doc.add_paragraph(style=STYLE_NAMES["toc_entry"])
     context.object_lists.append((kind, paragraph, page.page_width - page.left_margin - page.right_margin))
-    switches = f"TOC \\f {_TC_FLAGS[kind]} \\h \\z \\u"
+    switches = f"TOC \\f {_TC_FLAGS[kind]} \\h \\z"
     begin_field(paragraph.add_run(style=_FIELD_STYLE), switches)
     paragraph.add_run(style=_FIELD_STYLE)._r.append(field_mark("end"))
     enable_updates(doc)

@@ -70,10 +70,16 @@ class WebReference(StructuredSource):
 class ArticleReference(AuthoredSource):
     type: Literal["article"]
     journal: NonEmptyText
-    issue: NonEmptyText | PositiveInt
+    issue: NonEmptyText | PositiveInt | None = None
     pages: PageRange
     volume: NonEmptyText | PositiveInt | None = None
     issn: NonEmptyText | None = None
+
+    @model_validator(mode="after")
+    def issue_or_volume_required(self):
+        if self.issue is None and self.volume is None:
+            raise ValueError("article reference requires issue or volume")
+        return self
 
 
 class ConferenceReference(AuthoredSource):
@@ -250,6 +256,11 @@ def _validate_templates(templates: dict[StructuredKind, NonEmptyText]) -> None:
             raise ValueError(f"invalid {kind} template, use simple fields from {valid}")
 
 
+def _sentence(value: object) -> str:
+    text = str(value)
+    return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
 def _join_label(label: str, value: object) -> str:
     return f"{label.rstrip()} {value}"
 
@@ -381,7 +392,7 @@ class BibliographyStyle(StrictModel):
             "%Y-%m-%d" if self.preset in {"apa7", "ieee", "harvard", "vancouver"} else "%d.%m.%Y"
         )
         fields = entry.model_dump(include=_FIELDS[entry.type])
-        for opt in ("doi", "volume", "edition", "isbn", "issn"):
+        for opt in ("doi", "volume", "issue", "edition", "isbn", "issn"):
             if opt in fields and fields[opt] is None:
                 fields[opt] = ""
         if isinstance(entry, AuthoredSource):
@@ -407,8 +418,9 @@ class BibliographyStyle(StrictModel):
         if entry.type in self.templates:
             return self.templates[entry.type].format_map(fields)
 
-        # Strip trailing periods before applying preset punctuation.
-        for key in ("authors", "title", "site", "source", "journal", "proceedings", "book_title", "designation"):
+        # Strip trailing periods on titles/containers before applying preset punctuation,
+        # while preserving author initials and "et al." periods for APA7/IEEE/Harvard.
+        for key in ("title", "site", "source", "journal", "proceedings", "book_title", "designation"):
             if isinstance(fields.get(key), str):
                 fields[key] = fields[key].rstrip(".")
 
@@ -445,49 +457,50 @@ class BibliographyStyle(StrictModel):
         if isinstance(entry, BookReference):
             mid_parts = []
             if entry.edition:
-                mid_parts.append(f"– {entry.edition}.")
+                mid_parts.append(f"– {_sentence(entry.edition)}")
             if entry.volume:
-                mid_parts.append(f"– {_join_label(volume_label, entry.volume)}.")
+                mid_parts.append(f"– {_sentence(_join_label(volume_label, entry.volume))}")
             mid = (" " + " ".join(mid_parts)) if mid_parts else ""
             return (
-                f"{fields['authors']}. {fields['title']}.{mid} – {fields['city']} : "
+                f"{_sentence(fields['authors'])} {fields['title']}.{mid} – {fields['city']} : "
                 f"{fields['publisher']}, {fields['year']}. – {_join_suffix(fields['pages'], pages_suffix)}{suffix}"
             )
         if isinstance(entry, ArticleReference):
-            vol_issue = (
-                f"{_join_label(volume_label, entry.volume)}, {_join_label(issue_label, fields['issue'])}"
-                if entry.volume
-                else _join_label(issue_label, fields["issue"])
-            )
+            parts_vi = []
+            if entry.volume is not None:
+                parts_vi.append(_join_label(volume_label, entry.volume))
+            if entry.issue is not None:
+                parts_vi.append(_join_label(issue_label, fields["issue"]))
+            vol_issue = ", ".join(parts_vi)
             return (
-                f"{fields['authors']}. {fields['title']} // {fields['journal']}. – {fields['year']}. "
+                f"{_sentence(fields['authors'])} {fields['title']} // {fields['journal']}. – {fields['year']}. "
                 f"– {vol_issue}. – {_join_label(pages_prefix, fields['pages'])}.{suffix}"
             )
         if isinstance(entry, ConferenceReference):
-            vol = f" – {_join_label(volume_label, entry.volume)}." if entry.volume else ""
+            vol = f" – {_sentence(_join_label(volume_label, entry.volume))}" if entry.volume else ""
             return (
-                f"{fields['authors']}. {fields['title']} // {fields['proceedings']}. – "
+                f"{_sentence(fields['authors'])} {fields['title']} // {fields['proceedings']}. – "
                 f"{fields['city']}, {fields['year']}.{vol} – {_join_label(pages_prefix, fields['pages'])}.{suffix}"
             )
         if isinstance(entry, ChapterReference):
             mid_parts = []
             if entry.edition:
-                mid_parts.append(f"– {entry.edition}.")
+                mid_parts.append(f"– {_sentence(entry.edition)}")
             if entry.volume:
-                mid_parts.append(f"– {_join_label(volume_label, entry.volume)}.")
+                mid_parts.append(f"– {_sentence(_join_label(volume_label, entry.volume))}")
             mid = (" " + " ".join(mid_parts)) if mid_parts else ""
             return (
-                f"{fields['authors']}. {fields['title']} // {fields['book_title']}.{mid} – "
+                f"{_sentence(fields['authors'])} {fields['title']} // {fields['book_title']}.{mid} – "
                 f"{fields['city']} : {fields['publisher']}, {fields['year']}. – "
                 f"{_join_label(pages_prefix, fields['pages'])}.{suffix}"
             )
         if isinstance(entry, ThesisReference):
             return (
-                f"{fields['authors']}. {fields['title']} : {fields['degree']} / {fields['institution']}. "
+                f"{_sentence(fields['authors'])} {fields['title']} : {fields['degree']} / {fields['institution']}. "
                 f"– {fields['city']}, {fields['year']}. – {_join_suffix(fields['pages'], pages_suffix)}{suffix}"
             )
         if isinstance(entry, StandardReference):
-            ed = f" – {entry.edition}." if entry.edition else ""
+            ed = f" – {_sentence(entry.edition)}" if entry.edition else ""
             return (
                 f"{fields['designation']}. {fields['title']}.{ed} – {fields['city']} : "
                 f"{fields['publisher']}, {fields['year']}. – {_join_suffix(fields['pages'], pages_suffix)}{suffix}"
@@ -495,7 +508,7 @@ class BibliographyStyle(StrictModel):
         if isinstance(entry, WebReference):
             parts = []
             if entry.authors:
-                parts.append(f"{fields['authors']}.")
+                parts.append(_sentence(fields["authors"]))
             title_part = fields["title"]
             if entry.site:
                 title_part = f"{title_part} // {fields['site']}"
@@ -519,31 +532,45 @@ class BibliographyStyle(StrictModel):
                 ipc_text = ipc if ipc.upper().startswith(ipc_prefix.upper()) else _join_label(ipc_label, ipc)
                 return (
                     f"{fields['title']} : {_join_label(patent_label, fields['number'])} {fields['country']} : "
-                    f"{ipc_text} / {fields['authors']}. – {fields['year']}.{suffix}"
+                    f"{ipc_text} / {_sentence(fields['authors'])} – {fields['year']}.{suffix}"
                 )
-            return f"{fields['title']} : {_join_label(patent_label, fields['number'])} {fields['country']} / {fields['authors']}. – {fields['year']}.{suffix}"
+            return f"{fields['title']} : {_join_label(patent_label, fields['number'])} {fields['country']} / {_sentence(fields['authors'])} – {fields['year']}.{suffix}"
         return str(entry.title)
 
     @staticmethod
     def _format_apa7(entry: Reference, fields: dict, locale: BibliographyLocaleStyle | None) -> str:
         doi_part = f" {_format_doi_url(entry.doi)}" if entry.doi else ""
         pages_prefix = (locale.pages_prefix if locale and locale.pages_prefix is not None else None) or "pp. "
+        vol_label = (locale.volume_label if locale and locale.volume_label is not None else None) or "Vol. "
         accessed_label = (locale.accessed_label if locale and locale.accessed_label is not None else None) or "Retrieved "
         if isinstance(entry, BookReference):
-            meta = ", ".join(filter(None, (str(entry.edition) if entry.edition else "", f"Vol. {entry.volume}" if entry.volume else "")))
+            meta = ", ".join(
+                filter(
+                    None,
+                    (
+                        str(entry.edition) if entry.edition else "",
+                        _join_label(vol_label, entry.volume) if entry.volume else "",
+                    ),
+                )
+            )
             meta_str = f" ({meta})" if meta else ""
-            return f"{fields['authors']} ({fields['year']}). {fields['title']}{meta_str}. {fields['publisher']}.{doi_part}"
+            return f"{fields['authors']} ({fields['year']}). {fields['title']}{meta_str}. {_sentence(fields['publisher'])}{doi_part}"
         if isinstance(entry, ArticleReference):
-            vol_issue = f"{entry.volume}({fields['issue']})" if entry.volume else f"({fields['issue']})"
+            if entry.volume is not None and entry.issue is not None:
+                vol_issue = f"{entry.volume}({fields['issue']})"
+            elif entry.volume is not None:
+                vol_issue = str(entry.volume)
+            else:
+                vol_issue = f"({fields['issue']})"
             return f"{fields['authors']} ({fields['year']}). {fields['title']}. {fields['journal']}, {vol_issue}, {fields['pages']}.{doi_part}"
         if isinstance(entry, ConferenceReference):
-            return f"{fields['authors']} ({fields['year']}). {fields['title']}. In {fields['proceedings']} ({_join_label(pages_prefix, fields['pages'])}). {fields['city']}.{doi_part}"
+            return f"{fields['authors']} ({fields['year']}). {fields['title']}. In {fields['proceedings']} ({_join_label(pages_prefix, fields['pages'])}). {_sentence(fields['city'])}{doi_part}"
         if isinstance(entry, ChapterReference):
-            return f"{fields['authors']} ({fields['year']}). {fields['title']}. In {fields['book_title']} ({_join_label(pages_prefix, fields['pages'])}). {fields['publisher']}.{doi_part}"
+            return f"{fields['authors']} ({fields['year']}). {fields['title']}. In {fields['book_title']} ({_join_label(pages_prefix, fields['pages'])}). {_sentence(fields['publisher'])}{doi_part}"
         if isinstance(entry, ThesisReference):
             return f"{fields['authors']} ({fields['year']}). {fields['title']} [{fields['degree']}, {fields['institution']}].{doi_part}"
         if isinstance(entry, StandardReference):
-            return f"{fields['designation']} ({fields['year']}). {fields['title']}. {fields['publisher']}.{doi_part}"
+            return f"{fields['designation']} ({fields['year']}). {fields['title']}. {_sentence(fields['publisher'])}{doi_part}"
         if isinstance(entry, WebReference):
             who = f"{fields['authors']} " if entry.authors else ""
             yr = f"({fields['year']}). " if fields["year"] != "" else ""
@@ -567,8 +594,13 @@ class BibliographyStyle(StrictModel):
             vol = f", {_join_label(vol_label, entry.volume)}" if entry.volume else ""
             return f"{fields['authors']}, {fields['title']}{ed}{vol}. {fields['city']}: {fields['publisher']}, {fields['year']}.{doi_part}"
         if isinstance(entry, ArticleReference):
-            vol = f"{_join_label(vol_label, entry.volume)}, " if entry.volume else ""
-            return f'{fields["authors"]}, "{fields["title"]}," {fields["journal"]}, {vol}{_join_label(issue_label, fields["issue"])}, {_join_label(pages_prefix, fields["pages"])}, {fields["year"]}.{doi_part}'
+            parts_vi = []
+            if entry.volume is not None:
+                parts_vi.append(_join_label(vol_label, entry.volume))
+            if entry.issue is not None:
+                parts_vi.append(_join_label(issue_label, fields["issue"]))
+            vol_issue = ", ".join(parts_vi)
+            return f'{fields["authors"]}, "{fields["title"]}," {fields["journal"]}, {vol_issue}, {_join_label(pages_prefix, fields["pages"])}, {fields["year"]}.{doi_part}'
         if isinstance(entry, ConferenceReference):
             return f'{fields["authors"]}, "{fields["title"]}," in {fields["proceedings"]}, {fields["city"]}, {fields["year"]}, {_join_label(pages_prefix, fields["pages"])}.{doi_part}'
         if isinstance(entry, ChapterReference):
@@ -594,10 +626,15 @@ class BibliographyStyle(StrictModel):
         pages_prefix = (locale.pages_prefix if locale and locale.pages_prefix is not None else None) or "pp. "
         accessed_label = (locale.accessed_label if locale and locale.accessed_label is not None else None) or "Accessed: "
         if isinstance(entry, BookReference):
-            ed = f" {entry.edition}." if entry.edition else ""
-            return f"{fields['authors']} ({fields['year']}) {fields['title']}.{ed} {fields['city']}: {fields['publisher']}.{doi_part}"
+            ed = f" {_sentence(entry.edition)}" if entry.edition else ""
+            return f"{fields['authors']} ({fields['year']}) {fields['title']}.{ed} {fields['city']}: {_sentence(fields['publisher'])}{doi_part}"
         if isinstance(entry, ArticleReference):
-            vol_issue = f"{entry.volume}({fields['issue']})" if entry.volume else f"({fields['issue']})"
+            if entry.volume is not None and entry.issue is not None:
+                vol_issue = f"{entry.volume}({fields['issue']})"
+            elif entry.volume is not None:
+                vol_issue = str(entry.volume)
+            else:
+                vol_issue = f"({fields['issue']})"
             return f"{fields['authors']} ({fields['year']}) '{fields['title']}', {fields['journal']}, {vol_issue}, {_join_label(pages_prefix, fields['pages'])}.{doi_part}"
         if isinstance(entry, ConferenceReference):
             return f"{fields['authors']} ({fields['year']}) '{fields['title']}', in {fields['proceedings']}. {fields['city']}, {_join_label(pages_prefix, fields['pages'])}.{doi_part}"
@@ -606,7 +643,7 @@ class BibliographyStyle(StrictModel):
         if isinstance(entry, ThesisReference):
             return f"{fields['authors']} ({fields['year']}) {fields['title']}. {fields['degree']}. {fields['institution']}, {fields['city']}.{doi_part}"
         if isinstance(entry, StandardReference):
-            return f"{fields['designation']} ({fields['year']}) {fields['title']}. {fields['city']}: {fields['publisher']}.{doi_part}"
+            return f"{fields['designation']} ({fields['year']}) {fields['title']}. {fields['city']}: {_sentence(fields['publisher'])}{doi_part}"
         if isinstance(entry, WebReference):
             who = f"{fields['authors']} " if entry.authors else ""
             yr = f"({fields['year']}) " if fields["year"] != "" else ""
@@ -624,26 +661,31 @@ class BibliographyStyle(StrictModel):
         pages_suffix = (locale.pages_suffix if locale and locale.pages_suffix is not None else None) or " p."
         accessed_label = (locale.accessed_label if locale and locale.accessed_label is not None else None) or "cited "
         if isinstance(entry, BookReference):
-            ed = f" {entry.edition}." if entry.edition else ""
-            return f"{fields['authors']}. {fields['title']}.{ed} {fields['city']}: {fields['publisher']}; {fields['year']}. {_join_suffix(fields['pages'], pages_suffix)}{doi_part}"
+            ed = f" {_sentence(entry.edition)}" if entry.edition else ""
+            return f"{_sentence(fields['authors'])} {fields['title']}.{ed} {fields['city']}: {fields['publisher']}; {fields['year']}. {_join_suffix(fields['pages'], pages_suffix)}{doi_part}"
         if isinstance(entry, ArticleReference):
-            vol_issue = f"{entry.volume}({fields['issue']})" if entry.volume else f"({fields['issue']})"
-            return f"{fields['authors']}. {fields['title']}. {fields['journal']}. {fields['year']};{vol_issue}:{fields['pages']}.{doi_part}"
+            if entry.volume is not None and entry.issue is not None:
+                vol_issue = f"{entry.volume}({fields['issue']})"
+            elif entry.volume is not None:
+                vol_issue = str(entry.volume)
+            else:
+                vol_issue = f"({fields['issue']})"
+            return f"{_sentence(fields['authors'])} {fields['title']}. {fields['journal']}. {fields['year']};{vol_issue}:{fields['pages']}.{doi_part}"
         if isinstance(entry, ConferenceReference):
-            return f"{fields['authors']}. {fields['title']}. In: {fields['proceedings']}; {fields['year']}; {fields['city']}. {_join_label(pages_prefix, fields['pages'])}.{doi_part}"
+            return f"{_sentence(fields['authors'])} {fields['title']}. In: {fields['proceedings']}; {fields['year']}; {fields['city']}. {_join_label(pages_prefix, fields['pages'])}.{doi_part}"
         if isinstance(entry, ChapterReference):
-            return f"{fields['authors']}. {fields['title']}. In: {fields['book_title']}. {fields['city']}: {fields['publisher']}; {fields['year']}. {_join_label(pages_prefix, fields['pages'])}.{doi_part}"
+            return f"{_sentence(fields['authors'])} {fields['title']}. In: {fields['book_title']}. {fields['city']}: {fields['publisher']}; {fields['year']}. {_join_label(pages_prefix, fields['pages'])}.{doi_part}"
         if isinstance(entry, ThesisReference):
-            return f"{fields['authors']}. {fields['title']} [{fields['degree']}]. {fields['city']}: {fields['institution']}; {fields['year']}.{doi_part}"
+            return f"{_sentence(fields['authors'])} {fields['title']} [{fields['degree']}]. {fields['city']}: {fields['institution']}; {fields['year']}.{doi_part}"
         if isinstance(entry, StandardReference):
             return f"{fields['designation']}. {fields['title']}. {fields['city']}: {fields['publisher']}; {fields['year']}.{doi_part}"
         if isinstance(entry, WebReference):
-            who = f"{fields['authors']}. " if entry.authors else ""
+            who = f"{_sentence(fields['authors'])} " if entry.authors else ""
             site = f" {fields['site']};" if entry.site else ""
             yr = f" {fields['year']}" if fields["year"] != "" else ""
             return f"{who}{fields['title']} [Internet].{site}{yr} [{_join_label(accessed_label, fields['accessed'])}]. Available from: {fields['url']}{doi_part}"
         if isinstance(entry, LawReference):
             return f"{fields['title']}, {fields['kind']} {fields['number']} ({fields['adopted']}). {fields['source']}.{doi_part}"
         if isinstance(entry, PatentReference):
-            return f"{fields['authors']}. {fields['title']}. {fields['country']} patent {fields['number']}. {fields['year']}.{doi_part}"
+            return f"{_sentence(fields['authors'])} {fields['title']}. {fields['country']} patent {fields['number']}. {fields['year']}.{doi_part}"
         return str(entry.title)

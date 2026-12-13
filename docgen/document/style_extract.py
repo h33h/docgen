@@ -163,14 +163,16 @@ def _extract_text_style(style, base_font_pt: float) -> dict:
     if pf.alignment in _ALIGN_MAP:
         out["alignment"] = _ALIGN_MAP[pf.alignment]
     if pf.line_spacing is not None:
-        if isinstance(pf.line_spacing, (int, float)):
-            if pf.line_spacing > 0:
-                out["line_spacing"] = round(float(pf.line_spacing), 3)
-        elif hasattr(pf.line_spacing, "pt") and pf.line_spacing.pt > 0:
-            ref_pt = size_pt or base_font_pt or 11.0
-            ratio = float(pf.line_spacing.pt) / max(ref_pt, 1.0)
-            if ratio > 0:
-                out["line_spacing"] = round(ratio, 3)
+        if hasattr(pf.line_spacing, "pt"):
+            if pf.line_spacing.pt > 0:
+                ref_pt = size_pt or base_font_pt or 11.0
+                ratio = round(float(pf.line_spacing.pt) / max(ref_pt, 1.0), 3)
+                if ratio > 0:
+                    out["line_spacing"] = ratio
+        elif isinstance(pf.line_spacing, (int, float)) and not isinstance(pf.line_spacing, bool):
+            val = round(float(pf.line_spacing), 3)
+            if val > 0:
+                out["line_spacing"] = val
     if pf.first_line_indent is not None:
         out["first_line_indent_cm"] = round(float(pf.first_line_indent.cm), 3)
     if pf.space_before is not None and pf.space_before.pt >= 0:
@@ -279,10 +281,32 @@ def _field_token(instr: str) -> str | None:
     return None
 
 
+_VALID_HEADER_FIELD = re.compile(r"\{\{field:(page|page_count|pages)\}\}")
+_ANY_HEADER_FIELD = re.compile(r"\{\{field:")
+
+
+def _sanitize_band_text(text: str) -> str:
+    """Keep supported header/footer fields and neutralize unrecognized literal {{field:...}}."""
+    if "{{field:" not in text:
+        return text
+    placeholders: list[str] = []
+
+    def _keep(match: re.Match[str]) -> str:
+        idx = len(placeholders)
+        placeholders.append(match[0])
+        return f"\x00DOCGEN_FIELD_{idx}\x00"
+
+    protected = _VALID_HEADER_FIELD.sub(_keep, text)
+    protected = _ANY_HEADER_FIELD.sub("{ {field:", protected)
+    for idx, token in enumerate(placeholders):
+        protected = protected.replace(f"\x00DOCGEN_FIELD_{idx}\x00", token)
+    return protected
+
+
 def _paragraph_band_text(paragraph) -> str:
     pieces: list[str] = []
-    in_field = False
-    field_instr: list[str] = []
+    # Stack frames: [phase ("instr"|"result"), instr_parts, skip_result]
+    field_stack: list[list] = []
     for elem in paragraph._p.iter():
         tag = elem.tag
         if tag == qn("w:fldSimple"):
@@ -292,34 +316,36 @@ def _paragraph_band_text(paragraph) -> str:
         elif tag == qn("w:fldChar"):
             ftype = elem.get(qn("w:fldCharType"))
             if ftype == "begin":
-                in_field = True
-                field_instr = []
+                field_stack.append(["instr", [], False])
             elif ftype == "separate":
-                token = _field_token("".join(field_instr))
-                if token:
-                    pieces.append(token)
-                in_field = False
-            elif ftype == "end":
-                if in_field:
-                    token = _field_token("".join(field_instr))
+                if field_stack:
+                    top = field_stack[-1]
+                    token = _field_token("".join(top[1])) if len(field_stack) == 1 else None
                     if token:
                         pieces.append(token)
-                in_field = False
-                field_instr = []
+                        top[2] = True
+                    top[0] = "result"
+            elif ftype == "end":
+                if field_stack:
+                    top = field_stack.pop()
+                    if top[0] == "instr" and not field_stack:
+                        token = _field_token("".join(top[1]))
+                        if token:
+                            pieces.append(token)
         elif tag == qn("w:instrText"):
-            if in_field and elem.text:
-                field_instr.append(elem.text)
+            if field_stack and field_stack[-1][0] == "instr" and elem.text:
+                field_stack[-1][1].append(elem.text)
         elif tag == qn("w:t"):
-            if not in_field and elem.text:
+            if elem.text and not any(frame[0] == "instr" or frame[2] for frame in field_stack):
                 # Skip cached field display text inside fldSimple
                 parent = elem.getparent()
                 if parent is not None and parent.getparent() is not None and parent.getparent().tag == qn("w:fldSimple"):
                     continue
                 pieces.append(elem.text)
         elif tag == qn("w:tab"):
-            if not in_field:
+            if not any(frame[0] == "instr" or frame[2] for frame in field_stack):
                 pieces.append("\t")
-    return "".join(pieces)
+    return _sanitize_band_text("".join(pieces))
 
 
 def _extract_band(container, kind: str) -> tuple[dict, bool]:
@@ -390,7 +416,7 @@ def extract_docx_style(path: Path) -> DocumentStyleProfile:
         raise ValueError(f"template file not found: {path}")
     try:
         doc = Document(BytesIO(resolved.read_bytes()))
-    except (OSError, KeyError, ValueError, BadZipFile, XMLSyntaxError, AttributeError, TypeError) as error:
+    except (OSError, KeyError, ValueError, RuntimeError, BadZipFile, XMLSyntaxError, AttributeError, TypeError) as error:
         raise ValueError(f"invalid DOCX template {path}: {error}") from error
 
     defaults = json.loads((PROFILE_DIR / "document.json").read_text(encoding="utf-8"))

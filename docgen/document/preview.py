@@ -86,7 +86,12 @@ class _Preview:
         node_id = getattr(node, "id", None)
         if node_id and node_id in self.plan.html_anchors:
             return self.plan.html_anchors[node_id]
-        if not node_id and implicit_ref and implicit_ref in self.plan.html_anchors:
+        if (
+            not node_id
+            and implicit_ref
+            and implicit_ref not in self.plan.explicit_ids
+            and implicit_ref in self.plan.html_anchors
+        ):
             return self.plan.html_anchors[implicit_ref]
         return None
 
@@ -426,6 +431,8 @@ class _Preview:
             return self.heading(node, node.text, node.level, node.include_in_toc)
         if isinstance(node, (BulletListBlock, NumberedListBlock)):
             lists = self.profile.lists
+            key = self._target_anchor(node)
+            id_attr = f' id="{key}"' if key else ""
             indent = (
                 f' style="margin-left:{node.level * lists.level_indent_cm:g}cm"'
                 if node.level
@@ -444,11 +451,11 @@ class _Preview:
                         for offset, item in enumerate(node.items)
                         for marker in (f"{alphabet[node.start - 1 + offset]}{suffix}",)
                     )
-                    return f'<ol class="letter-list" start="{node.start}"{level_attr}{indent}>{items}</ol>'
+                    return f'<ol class="letter-list"{id_attr} start="{node.start}"{level_attr}{indent}>{items}</ol>'
                 items = "".join(f"<li>{self.inline(item, node.markup)}</li>" for item in node.items)
-                return f'<ol start="{node.start}"{level_attr}{indent}>{items}</ol>'
+                return f'<ol{id_attr} start="{node.start}"{level_attr}{indent}>{items}</ol>'
             items = "".join(f"<li>{self.inline(item, node.markup)}</li>" for item in node.items)
-            return f"<ul{level_attr}{indent}>{items}</ul>"
+            return f"<ul{id_attr}{level_attr}{indent}>{items}</ul>"
         if isinstance(node, FigureBlock):
             resource = self.resources.figure(node.ref)
             raw_caption = self.plan.caption(node, resource.caption)
@@ -530,7 +537,9 @@ class _Preview:
         if isinstance(node, CodeBlock):
             return self.code(node)
         if isinstance(node, PageBreakBlock):
-            return "<hr>"
+            key = self._target_anchor(node)
+            id_attr = f' id="{key}"' if key else ""
+            return f"<hr{id_attr}>"
         from docgen.components import preview_text
 
         return f"<p>{escape(preview_text('block', node) or '')}</p>"

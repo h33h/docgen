@@ -96,7 +96,7 @@ def _formula_html(expression: str, math_format: str | None) -> str:
 def _text_style(profile: PresentationStyleProfile, role: str) -> str:
     style = getattr(profile.styles, role)
     color = profile.color(role)
-    font = css_string(style.font_name or profile.font_name)
+    font = css_string(style.font_name or ("Courier New" if role == "code" else profile.font_name))
     size = 100 * style.font_size_pt / (72 * profile.slide_width_inches)
     return (
         f"font-family:{font},sans-serif;font-size:{size:g}cqw;"
@@ -195,7 +195,8 @@ def _table(profile: PresentationStyleProfile, table, options=None):
                 bg = profile.table_cell_fill_color
                 hl_attr = ""
             align_css = f";text-align:{alignments[column].value}" if alignments is not None else ""
-            rendered = _inline_html(str(cell), eff_markup, eff_math)
+            cell_lines = str(cell).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+            rendered = "\n".join(_inline_html(line, eff_markup, eff_math) for line in cell_lines)
             parts.append(f'<{tag}{span}{hl_attr} style="{base_css}{align_css};background:{bg}">{rendered}</{tag}>')
         parts.append("</tr>")
 

@@ -37,7 +37,7 @@ docgen gui ./report   # Desktop window (requires Python with Tk)
 | `F5` | Build the selected format(s) |
 | `F6` | Run editorial rules and overflow checks (`check`) |
 | `F7` | Generate standalone HTML preview (or refresh unsaved preview inside desktop editor) |
-| `F8` | Open export dialog (HTML, PNG charts, validation report, PDF + engine choice) |
+| `F8` | Open export dialog (HTML, PNG charts, validation report, speech DOCX, `release-manifest.json`, PDF + engine choice) |
 | `Ctrl+S` | Validate open project and save edits |
 | `Esc` | Discard unsaved changes (press again to close editor/dialog) |
 | `Ctrl+Q` | Quit the terminal editor |

@@ -34,7 +34,21 @@ from .paths import (
     resolve_project_path,
     track_inputs,
 )
-from .presentation import CodeComponent, CodeSlide, CompositionSlide, PresentationConfig
+from .presentation import (
+    ChartComponent,
+    ChartSlide,
+    ChartsSlide,
+    CodeComponent,
+    CodeSlide,
+    CompositionSlide,
+    FigureComponent,
+    FigureSlide,
+    GallerySlide,
+    Panel,
+    PresentationConfig,
+    TableComponent,
+    TableSlide,
+)
 from .presentation_style import PresentationStyleProfile
 from .project import BuildOptions, BuildProfile
 from .resources import ImageFigure
@@ -67,6 +81,9 @@ class LoadedProject:
     include_tags: tuple[str, ...] = ()
     exclude_tags: tuple[str, ...] = ()
     filtered_ids: frozenset[str] = field(default_factory=frozenset, repr=False)
+    section_index_map: dict[int, int] = field(default_factory=dict, repr=False)
+    block_index_map: dict[tuple[int, int], int] = field(default_factory=dict, repr=False)
+    slide_index_map: dict[int, int] = field(default_factory=dict, repr=False)
 
     @property
     def target_name(self) -> str:
@@ -315,19 +332,60 @@ def _replace_slide_strings(value, replacer):
     return value
 
 
+def _document_resource_refs(document: DocumentConfig) -> tuple[set[str], set[str]]:
+    table_ids: set[str] = set()
+    figure_ids: set[str] = set()
+    for section in document.sections:
+        for block in iter_blocks(section_blocks(section)):
+            if isinstance(block, TableBlock):
+                table_ids.add(block.ref)
+            elif isinstance(block, FigureBlock):
+                figure_ids.add(block.ref)
+            elif isinstance(block, FigureGroupBlock):
+                figure_ids.update(sub.ref for sub in block.subfigures)
+    return table_ids, figure_ids
+
+
+def _presentation_resource_refs(config: PresentationConfig) -> tuple[set[str], set[str]]:
+    table_ids: set[str] = set()
+    figure_ids: set[str] = set()
+    for slide in config.slides:
+        if isinstance(slide, CompositionSlide):
+            elements = slide.components
+        elif isinstance(slide, (GallerySlide, ChartsSlide)):
+            elements = slide.items
+        else:
+            elements = [slide]
+        for item in elements:
+            if isinstance(item, (TableSlide, TableComponent)):
+                table_ids.add(item.ref)
+            elif isinstance(item, (FigureSlide, FigureComponent, ChartSlide, ChartComponent, Panel)):
+                figure_ids.add(item.ref)
+    return table_ids, figure_ids
+
+
 def _resolve_presentation_citations(
     config: PresentationConfig, parent_doc: DocumentConfig | None
-) -> tuple[PresentationConfig, list[str] | None]:
+):
+    if parent_doc is None:
+        return config, None, None
+
     raw_slides = [slide.model_dump(mode="python", by_alias=True, exclude_unset=True) for slide in config.slides]
     raw_tables = [table.model_dump(mode="python", by_alias=True, exclude_unset=True) for table in config.resources.tables]
     raw_figures = [fig.model_dump(mode="python", by_alias=True, exclude_unset=True) for fig in config.resources.figures]
+    slide_tables, slide_figures = _presentation_resource_refs(config)
+    doc_tables, doc_figures = _document_resource_refs(parent_doc)
+    active_tables = slide_tables | doc_tables
+    active_figures = slide_figures | doc_figures
+
     found: list[str] = []
     _walk_slide_strings(raw_slides, found)
-    _walk_slide_strings(raw_tables, found)
-    _walk_slide_strings(raw_figures, found)
-
-    if parent_doc is None:
-        return config, None
+    for item in raw_tables:
+        if item.get("id") in slide_tables:
+            _walk_slide_strings(item, found)
+    for item in raw_figures:
+        if item.get("id") in slide_figures:
+            _walk_slide_strings(item, found)
 
     from docgen.project.citations import CitationRegistry
 
@@ -336,18 +394,35 @@ def _resolve_presentation_citations(
         list(iter_citation_ids(text))
     registry = CitationRegistry.from_document_and_texts(parent_doc, found)
     sources_list = [registry.format_entry(entry) for _, entry in registry.used_entries()]
-    if not found:
-        return config, sources_list
+
+    has_active_cites = bool(found)
+    if not has_active_cites:
+        probe: list[str] = []
+        for item in raw_tables:
+            if item.get("id") in active_tables:
+                _walk_slide_strings(item, probe)
+        for item in raw_figures:
+            if item.get("id") in active_figures:
+                _walk_slide_strings(item, probe)
+        has_active_cites = bool(probe)
+    if not has_active_cites:
+        return config, registry, sources_list
 
     new_slides = _replace_slide_strings(raw_slides, registry.replace)
-    new_tables = _replace_slide_strings(raw_tables, registry.replace)
-    new_figures = _replace_slide_strings(raw_figures, registry.replace)
+    new_tables = [
+        _replace_slide_strings(item, registry.replace) if item.get("id") in active_tables else item
+        for item in raw_tables
+    ]
+    new_figures = [
+        _replace_slide_strings(item, registry.replace) if item.get("id") in active_figures else item
+        for item in raw_figures
+    ]
     updated_data = {
         **dict(config),
         "slides": new_slides,
         "resources": {"tables": new_tables, "figures": new_figures},
     }
-    return PresentationConfig.model_validate(updated_data), sources_list
+    return PresentationConfig.model_validate(updated_data), registry, sources_list
 
 
 _UNKNOWN_REF = re.compile(r"^unknown (?:or unnumbered |page )?reference: ([\w.-]+)$")
@@ -413,13 +488,15 @@ def _filter_document(
     include_tags: tuple[str, ...],
     exclude_tags: tuple[str, ...],
     origins: dict[int, Path],
-) -> tuple[DocumentConfig, frozenset[str]]:
+) -> tuple[DocumentConfig, frozenset[str], dict[int, int], dict[tuple[int, int], int]]:
     if not include_tags and not exclude_tags:
-        return config, frozenset()
+        return config, frozenset(), {}, {}
     inc = frozenset(include_tags)
     exc = frozenset(exclude_tags)
     kept_sections = []
     new_origins: dict[int, Path] = {}
+    section_index_map: dict[int, int] = {}
+    block_index_map: dict[tuple[int, int], int] = {}
     kept_ids: set[str] = set()
     dropped_ids: set[str] = set()
 
@@ -429,10 +506,11 @@ def _filter_document(
             for block in iter_blocks(section_blocks(section)):
                 dropped_ids.update(_node_ref_ids(block))
             continue
+        new_sec_idx = len(kept_sections)
         kept_ids.update(_node_ref_ids(section))
         if isinstance(section, ContentSection) and section.content is not None:
             kept_blocks = []
-            for block in section.content:
+            for old_b_idx, block in enumerate(section.content):
                 if not _matches_tags(block.tags, inc, exc):
                     for node in iter_blocks([block]):
                         dropped_ids.update(_node_ref_ids(node))
@@ -450,10 +528,12 @@ def _filter_document(
                         continue
                     block = block.model_copy(update={"content": kept_children})
                 kept_ids.update(_node_ref_ids(block))
+                block_index_map[(new_sec_idx, len(kept_blocks))] = old_b_idx
                 kept_blocks.append(block)
             section = section.model_copy(update={"content": kept_blocks})
         if old_idx in origins:
-            new_origins[len(kept_sections)] = origins[old_idx]
+            new_origins[new_sec_idx] = origins[old_idx]
+        section_index_map[new_sec_idx] = old_idx
         kept_sections.append(section)
 
     if not kept_sections:
@@ -461,22 +541,27 @@ def _filter_document(
     origins.clear()
     origins.update(new_origins)
     filtered_out = frozenset(dropped_ids - kept_ids)
-    return config.model_copy(update={"sections": kept_sections}), filtered_out
+    return config.model_copy(update={"sections": kept_sections}), filtered_out, section_index_map, block_index_map
 
 
 def _filter_presentation(
     config: PresentationConfig,
     include_tags: tuple[str, ...],
     exclude_tags: tuple[str, ...],
-) -> PresentationConfig:
+) -> tuple[PresentationConfig, dict[int, int]]:
     if not include_tags and not exclude_tags:
-        return config
+        return config, {}
     inc = frozenset(include_tags)
     exc = frozenset(exclude_tags)
-    kept_slides = [slide for slide in config.slides if _matches_tags(slide.tags, inc, exc)]
+    kept_slides = []
+    slide_index_map: dict[int, int] = {}
+    for old_idx, slide in enumerate(config.slides):
+        if _matches_tags(slide.tags, inc, exc):
+            slide_index_map[len(kept_slides)] = old_idx
+            kept_slides.append(slide)
     if not kept_slides:
         raise ConfigLoadError("all presentation slides were filtered out by tags")
-    return config.model_copy(update={"slides": kept_slides})
+    return config.model_copy(update={"slides": kept_slides}), slide_index_map
 
 
 def _validate_document(
@@ -501,15 +586,21 @@ def _validate_document(
             ) from error
         raise
     if config.base_template and not linked:
-        from docgen.document.templates import validate_template
+        try:
+            from docgen.document.templates import validate_template
+        except ModuleNotFoundError as error:
+            raise ConfigLoadError(
+                f"base_template requires the document engine (pip install 'docgen[document]'): {error}"
+            ) from error
 
         validate_template(config, metrics)
 
 
-def _document_resolver(document: DocumentConfig):
+def _document_resolver(document: DocumentConfig, citations=None):
     from docgen.project.citations import CitationRegistry
 
-    citations = CitationRegistry.from_document(document)
+    if citations is None:
+        citations = CitationRegistry.from_document(document)
     numbers = plan_document(document)
 
     def resolve(value: str) -> str:
@@ -521,28 +612,18 @@ def _document_resolver(document: DocumentConfig):
 
 
 def _resolve_resource_captions(document: DocumentConfig) -> DocumentConfig:
-    from docgen.project.citations import CitationRegistry
-
-    citations = CitationRegistry.from_document(document)
     numbers = plan_document(document)
-    known_refs = {ref.id for ref in document.references}
 
-    def resolve(value: str) -> str:
+    def resolve_non_cite(value: str) -> str:
         value = value.replace("{{field:page_count}}", "…").replace("{{field:pages}}", "…")
         value = numbers.strip_pagerefs(value)
-        return numbers.resolve(citations.replace(FOOTNOTE_PATTERN.sub("", value)))
+        return numbers.resolve(FOOTNOTE_PATTERN.sub("", value))
 
     def resolve_optional(value: str) -> str:
         text = FOOTNOTE_PATTERN.sub("", value).replace("{{field:page_count}}", "…").replace("{{field:pages}}", "…")
         if "{{pageref:" in text:
             try:
                 text = numbers.strip_pagerefs(text)
-            except ValueError:
-                pass
-        if "{{cite:" in text:
-            try:
-                if all(cid in known_refs for cid in iter_citation_ids(text)):
-                    text = citations.replace(text)
             except ValueError:
                 pass
         if "{{ref:" in text:
@@ -552,34 +633,32 @@ def _resolve_resource_captions(document: DocumentConfig) -> DocumentConfig:
                 pass
         return text
 
-    used_tables = {
-        block.ref
-        for section in document.sections
-        for block in section_blocks(section)
-        if block.type == "table"
-    }
+    used_tables, used_figures = _document_resource_refs(document)
     tables = []
     for table in document.resources.tables:
         updates = {}
+        resolver = resolve_non_cite if table.id in used_tables else resolve_optional
         if table.caption:
-            updates["caption"] = resolve(table.caption)
-        cell_resolve = resolve if table.id in used_tables else resolve_optional
+            updates["caption"] = resolver(table.caption)
         if table.headers is not None:
-            updates["headers"] = [cell_resolve(cell) for cell in table.headers]
-        updates["rows"] = [[cell_resolve(cell) for cell in row] for row in table.rows]
+            updates["headers"] = [resolver(cell) for cell in table.headers]
+        updates["rows"] = [[resolver(cell) for cell in row] for row in table.rows]
         tables.append(table.model_copy(update=updates) if updates else table)
-    figures = [
-        figure.model_copy(update={"caption": resolve(figure.caption)}) if figure.caption else figure
-        for figure in document.resources.figures
-    ]
+    figures = []
+    for figure in document.resources.figures:
+        if figure.caption:
+            resolver = resolve_non_cite if figure.id in used_figures else resolve_optional
+            figures.append(figure.model_copy(update={"caption": resolver(figure.caption)}))
+        else:
+            figures.append(figure)
     resources = document.resources.model_copy(update={"tables": tables, "figures": figures})
     return document.model_copy(update={"resources": resources})
 
 
-def _document_contents(document: DocumentConfig) -> list[str]:
+def _document_contents(document: DocumentConfig, *, citations=None) -> list[str]:
     from docgen.project.markdown import visible_text
 
-    resolve = _document_resolver(document)
+    resolve = _document_resolver(document, citations=citations)
     numbers = plan_document(document)
     items: list[str] = []
     for section in document.sections:
@@ -604,44 +683,63 @@ def _document_sources(document: DocumentConfig) -> list[str]:
     return [citations.format_entry(entry) for _, entry in citations.used_entries()]
 
 
-def _slide_sources(document: DocumentConfig):
+def _slide_sources(document: DocumentConfig, *, citations=None):
     from docgen.project.markdown import visible_text
 
-    resolve = _document_resolver(document)
+    resolve = _document_resolver(document, citations=citations)
     figure_captions = {f.id: f.caption for f in document.resources.figures}
     table_captions = {t.id: t.caption for t in document.resources.tables}
+
+    def _resolve_block(block: dict, out: list[dict]) -> None:
+        btype = block["type"]
+        if btype in ("paragraph", "heading", "blockquote"):
+            block["text"] = resolve(visible_text(block["text"], block.get("markup"), block.get("math")))
+            if btype == "blockquote" and block.get("attribution"):
+                block["attribution"] = resolve(
+                    visible_text(block["attribution"], block.get("markup"), block.get("math"))
+                )
+        elif btype == "callout":
+            if block.get("title"):
+                block["title"] = resolve(visible_text(block["title"], block.get("markup")))
+            if block.get("text"):
+                block["text"] = resolve(visible_text(block["text"], block.get("markup"), block.get("math")))
+            for child in block.get("content") or ():
+                _resolve_block(child, out)
+        elif btype == "figure":
+            caption = block.get("caption", figure_captions[block["ref"]])
+            if caption:
+                block["caption"] = resolve(caption)
+        elif btype == "figure_group":
+            if block.get("caption"):
+                block["caption"] = resolve(block["caption"])
+            for sub in block.get("subfigures") or ():
+                if sub.get("caption"):
+                    sub["caption"] = resolve(sub["caption"])
+        elif btype == "table":
+            caption = block.get("caption", table_captions[block["ref"]])
+            if caption:
+                block["caption"] = resolve(caption)
+        elif btype == "code":
+            if block.get("caption"):
+                block["caption"] = resolve(block["caption"])
+        elif btype == "formula":
+            if block.get("explanations"):
+                block["explanations"] = [resolve(s) for s in block["explanations"]]
+        elif btype in ("bullet_list", "numbered_list"):
+            block["items"] = [resolve(visible_text(s, block.get("markup"))) for s in block["items"]]
+        out.append(block)
+
     result = []
     for section in document.sections:
         item = section.model_dump(mode="json", exclude_none=True)
         if "title" in item:
             item["title"] = resolve(item["title"])
         blocks = item.get("content", []) if section.type == "content" else []
+        resolved_blocks: list[dict] = []
         for block in blocks:
-            if block["type"] in ("paragraph", "heading", "blockquote"):
-                block["text"] = resolve(visible_text(block["text"], block.get("markup"), block.get("math")))
-                if block["type"] == "blockquote" and block.get("attribution"):
-                    block["attribution"] = resolve(
-                        visible_text(block["attribution"], block.get("markup"), block.get("math"))
-                    )
-            if block["type"] == "callout":
-                if block.get("title"):
-                    block["title"] = resolve(visible_text(block["title"], block.get("markup")))
-                if block.get("text"):
-                    block["text"] = resolve(visible_text(block["text"], block.get("markup"), block.get("math")))
-            if block["type"] == "figure":
-                caption = block.get("caption", figure_captions[block["ref"]])
-                if caption:
-                    block["caption"] = resolve(caption)
-            if block["type"] == "figure_group" and block.get("caption"):
-                block["caption"] = resolve(block["caption"])
-            if block["type"] == "table":
-                caption = block.get("caption", table_captions[block["ref"]])
-                if caption:
-                    block["caption"] = resolve(caption)
-            if block["type"] in ("bullet_list", "numbered_list"):
-                block["items"] = [resolve(visible_text(s, block.get("markup"))) for s in block["items"]]
+            _resolve_block(block, resolved_blocks)
         result.append(item)
-        result.extend(blocks)
+        result.extend(resolved_blocks)
     return result
 
 
@@ -676,22 +774,39 @@ def _load(
         parent = None
         raw_parent = None
         if isinstance(raw.get("source_document"), str):
+            parent_path = resolve_project_path(root, Path(raw["source_document"]))
+            parent_profile = None
+            if (
+                options
+                and options.profile is not None
+                and parent_path not in (*source_chain, source)
+            ):
+                if workspace_profile is not None:
+                    parent_profile = options.profile
+                else:
+                    raw_p = read_json(parent_path)
+                    if isinstance(raw_p, dict):
+                        raw_p = inherit(parent_path.parent, raw_p, "template", (parent_path,))
+                        if isinstance(raw_p.get("profiles"), dict) and options.profile in raw_p["profiles"]:
+                            parent_profile = options.profile
             parent_options = (
                 BuildOptions(
+                    profile=parent_profile,
                     include_tags=include_tags,
                     exclude_tags=exclude_tags,
                     variables=variable_overrides,
                     no_cache=options.no_cache if options else False,
                 )
-                if (include_tags or exclude_tags or variable_overrides)
+                if (parent_profile is not None or include_tags or exclude_tags or variable_overrides)
                 else None
             )
             raw_parent = _load(
-                resolve_project_path(root, Path(raw["source_document"])),
+                parent_path,
                 linked=linked or kind,
                 charts_only=charts_only,
                 source_chain=(*source_chain, source),
                 options=parent_options,
+                workspace_profile=workspace_profile if parent_profile is not None else None,
             )
             parent = (
                 replace(raw_parent, config=_resolve_resource_captions(raw_parent.config))
@@ -734,27 +849,36 @@ def _load(
         target = linked or kind
         config = _resolve_images(config, root, "charts" if charts_only else target)
         filtered_ids: frozenset[str] = frozenset()
+        section_index_map: dict[int, int] = {}
+        block_index_map: dict[tuple[int, int], int] = {}
+        slide_index_map: dict[int, int] = {}
         if isinstance(config, DocumentConfig):
             from docgen.project.statistics import expand_counts
 
             config = _resolve_code_blocks(config, root)
-            config, filtered_ids = _filter_document(config, include_tags, exclude_tags, origins)
+            config, filtered_ids, section_index_map, block_index_map = _filter_document(
+                config, include_tags, exclude_tags, origins
+            )
             config = expand_counts(config)
             _validate_document(config, bool(linked) or charts_only, metrics, filtered_ids=filtered_ids)
         else:
             from .presentation import resolve_slides
 
             config = _resolve_slide_code(config, root)
-            config = _filter_presentation(config, include_tags, exclude_tags)
-            config, synced_sources = _resolve_presentation_citations(
+            config, slide_index_map = _filter_presentation(config, include_tags, exclude_tags)
+            config, synced_registry, synced_sources = _resolve_presentation_citations(
                 config, raw_parent.config if raw_parent else None
             )
             try:
                 config = resolve_slides(
                     config,
-                    _slide_sources(raw_parent.config) if raw_parent else [],
+                    _slide_sources(raw_parent.config, citations=synced_registry) if raw_parent else [],
                     charts_only=charts_only,
-                    document_contents=_document_contents(raw_parent.config) if raw_parent else None,
+                    document_contents=(
+                        _document_contents(raw_parent.config, citations=synced_registry)
+                        if raw_parent
+                        else None
+                    ),
                     document_sources=synced_sources,
                 )
             except ValueError as error:
@@ -785,6 +909,9 @@ def _load(
             include_tags=include_tags,
             exclude_tags=exclude_tags,
             filtered_ids=filtered_ids,
+            section_index_map=section_index_map,
+            block_index_map=block_index_map,
+            slide_index_map=slide_index_map,
         )
     except ValidationError as error:
         raise validation_error(source, error) from error

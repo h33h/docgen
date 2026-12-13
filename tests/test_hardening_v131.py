@@ -696,7 +696,8 @@ def test_bibliography_importers_edge_cases():
     assert bib[0]["id"] == "a1"
     assert bib[0]["type"] == "article"
     assert bib[0]["authors"] == ["Müller, A.\u00a0B.", "Petrov, P. P."]
-    assert bib[0]["issue"] == "7"
+    assert bib[0]["volume"] == "7"
+    assert "issue" not in bib[0]
     assert bib[0]["pages"] == "10–20"
 
     ris_text = (

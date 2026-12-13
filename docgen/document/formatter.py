@@ -156,18 +156,24 @@ class DocumentFormatter:
         ):
             self._set_start(section, start or config.start)
 
-        if not pn_on and not header_cfg.is_active and not footer_cfg.is_active and not header_disabled and not footer_disabled:
+        if first and not pn_on and not header_cfg.is_active and not footer_cfg.is_active and not header_disabled and not footer_disabled:
             return
 
+        explicit_hdr_first = bool(
+            overrides and overrides.header and "show_on_first_page" in overrides.header.model_fields_set
+        )
+        explicit_ftr_first = bool(
+            overrides and overrides.footer and "show_on_first_page" in overrides.footer.model_fields_set
+        )
         if header_cfg.is_active:
-            header_hide_first = first and not header_cfg.show_on_first_page
+            header_hide_first = (first or explicit_hdr_first) and not header_cfg.show_on_first_page
         elif config.position == "header":
             header_hide_first = first and not explicit_show and not config.show_on_first_page
         else:
             header_hide_first = False
 
         if footer_cfg.is_active:
-            footer_hide_first = first and not footer_cfg.show_on_first_page
+            footer_hide_first = (first or explicit_ftr_first) and not footer_cfg.show_on_first_page
         elif config.position == "footer":
             footer_hide_first = first and not explicit_show and not config.show_on_first_page
         else:
@@ -181,7 +187,7 @@ class DocumentFormatter:
             section,
             kind="header",
             cfg=header_cfg,
-            disabled=header_disabled,
+            disabled=header_disabled or (not first and not header_cfg.is_active and config.position != "header"),
             use_page_number=config.position == "header",
             show_page_number=show,
             diff_first=diff_first,
@@ -193,7 +199,7 @@ class DocumentFormatter:
             section,
             kind="footer",
             cfg=footer_cfg,
-            disabled=footer_disabled,
+            disabled=footer_disabled or (not first and not footer_cfg.is_active and config.position != "footer"),
             use_page_number=config.position == "footer",
             show_page_number=show,
             diff_first=diff_first,
@@ -276,14 +282,31 @@ class DocumentFormatter:
                 if odd_even:
                     even_container.is_linked_to_previous = False
                     self._add_page_field(even_container)
+            else:
+                self._clear_container(primary)
+                if diff_first:
+                    first_container.is_linked_to_previous = False
+                    self._clear_container(first_container)
+                if odd_even:
+                    even_container.is_linked_to_previous = False
+                    self._clear_container(even_container)
 
     @staticmethod
     def _clear_container(container) -> None:
+        for table in list(container.tables):
+            table._element.getparent().remove(table._element)
         paragraphs = list(container.paragraphs)
         for extra in paragraphs[1:]:
             extra._element.getparent().remove(extra._element)
         if paragraphs:
-            paragraphs[0].clear()
+            p = paragraphs[0]
+            p.clear()
+            p_pr = p._p.find(qn("w:pPr"))
+            if p_pr is not None:
+                for tag in ("w:pBdr", "w:shd", "w:tabs"):
+                    stale = p_pr.find(qn(tag))
+                    if stale is not None:
+                        p_pr.remove(stale)
 
     @classmethod
     def _render_band(

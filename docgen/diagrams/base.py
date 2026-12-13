@@ -128,8 +128,18 @@ def apply_axes_options(axes, resource) -> None:
                         zorder=5,
                     )
         labels = getattr(resource, "labels", None)
+        is_boxplot = getattr(resource, "type", None) == "boxplot"
+        if labels is None:
+            if is_boxplot and hasattr(resource, "series"):
+                labels = list(resource.series)
+            elif hasattr(resource, "columns"):
+                labels = list(resource.columns)
         for ann in options.annotations:
-            x_val = labels.index(ann.x) if isinstance(ann.x, str) and labels is not None else ann.x
+            if isinstance(ann.x, str) and labels is not None:
+                idx = labels.index(ann.x)
+                x_val = idx + 1 if is_boxplot else idx
+            else:
+                x_val = (ann.x + 1) if is_boxplot else ann.x
             color = "black" if options.monochrome else (ann.color or foreground(options))
             arrowprops = {"arrowstyle": "->", "color": color, "lw": 1.0} if ann.arrow else None
             axes.annotate(

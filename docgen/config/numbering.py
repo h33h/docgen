@@ -47,6 +47,7 @@ class NumberingPlan:
     numbers: dict[str, str] = field(default_factory=dict)
     targets: dict[str, str] = field(default_factory=dict)
     html_anchors: dict[str, str] = field(default_factory=dict)
+    explicit_ids: set[str] = field(default_factory=set)
     _nodes: dict[int, str] = field(default_factory=dict)
 
     def number(self, node: DocumentNode) -> str | None:
@@ -284,6 +285,7 @@ def plan_document(config: DocumentConfig) -> NumberingPlan:
     for key, count in implicit_target_counts.items():
         if count == 1 and key not in explicit:
             ordered_targets.append(key)
+    plan.explicit_ids.update(explicit)
     for idx, key in enumerate(ordered_targets, start=1):
         plan.targets[key] = f"_DocgenRef{idx}"
         plan.html_anchors[key] = f"doc-ref-{idx}"

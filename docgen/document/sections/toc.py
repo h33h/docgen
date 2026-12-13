@@ -33,7 +33,7 @@ def render_toc(section: TocSection, context: RenderContext) -> None:
     context.contents.append((section, paragraph, page.page_width - page.left_margin - page.right_margin))
     switches = f'TOC \\o "{section.min_level}-{section.max_level}" \\h \\z \\u'
     if context.config.numbering.appendix_in_toc:
-        switches += " \\f"
+        switches += " \\f C"
     begin_field(paragraph.add_run(style=_FIELD_STYLE), switches)
     paragraph.add_run(style=_FIELD_STYLE)._r.append(field_mark("end"))
     enable_updates(doc)

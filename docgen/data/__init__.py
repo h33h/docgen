@@ -1,5 +1,6 @@
 """Resolve bound resources to ordinary tables and figures shared by both generators."""
 
+import math
 from pathlib import Path
 
 from docgen.config.data import DataConfig, Dataset
@@ -31,10 +32,11 @@ def _format_table_cell(value, fmt: ColumnFormat) -> str:
         return display(value)
     numeric: int | float | None = None
     if isinstance(value, (int, float)):
-        numeric = value
+        if math.isfinite(value):
+            numeric = value
     elif isinstance(value, str):
         stripped = value.strip()
-        if stripped:
+        if stripped and "_" not in stripped:
             try:
                 numeric = int(stripped) if stripped.lstrip("+-").isdigit() else number(stripped)
             except ValueError:

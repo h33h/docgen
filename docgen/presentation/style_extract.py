@@ -249,6 +249,7 @@ def extract_pptx_style(path: Path) -> PresentationStyleProfile:
         BadZipFile,
         KeyError,
         ValueError,
+        RuntimeError,
         OSError,
         SyntaxError,
         TypeError,
@@ -259,7 +260,24 @@ def extract_pptx_style(path: Path) -> PresentationStyleProfile:
     defaults = json.loads((PROFILE_DIR / "presentation.json").read_text(encoding="utf-8"))
     width_in = min(56.0, max(1.0, round(float(prs.slide_width.inches), 4))) if prs.slide_width else defaults["slide_width_inches"]
     height_in = min(56.0, max(1.0, round(float(prs.slide_height.inches), 4))) if prs.slide_height else defaults["slide_height_inches"]
-    margin_in = defaults["text_margin_inches"]
+    slide_w = int(prs.slide_width) if prs.slide_width else round(width_in * 914400)
+    slide_h = int(prs.slide_height) if prs.slide_height else round(height_in * 914400)
+    margin_in = float(defaults["text_margin_inches"])
+    default_layout = defaults["layout"]
+    min_dim = min(
+        min(box["width"] * width_in, box["height"] * height_in)
+        for box in default_layout.values()
+        if isinstance(box, dict) and {"x", "y", "width", "height"} <= set(box)
+    )
+    content_box = default_layout["content"]
+    col_dims = (
+        (content_box["width"] - default_layout["column_gap"]) / 2 * width_in,
+        (content_box["height"] - default_layout["column_title_height"] - default_layout["column_title_gap"]) * height_in,
+        default_layout["column_title_height"] * height_in,
+    )
+    min_dim = min(min_dim, *col_dims)
+    if 2 * margin_in >= min_dim:
+        margin_in = max(0.0, round(min_dim / 2.0 - 0.005, 4))
 
     scheme_colors: dict[str, str] = {}
     major_font: str | None = None
@@ -329,8 +347,8 @@ def extract_pptx_style(path: Path) -> PresentationStyleProfile:
                     continue
                 box = _clamp_box(
                     shape,
-                    int(prs.slide_width),
-                    int(prs.slide_height),
+                    slide_w,
+                    slide_h,
                     width_in,
                     height_in,
                     margin_in,
@@ -362,6 +380,7 @@ def extract_pptx_style(path: Path) -> PresentationStyleProfile:
         "kind": "presentation_style",
         "slide_width_inches": width_in,
         "slide_height_inches": height_in,
+        "text_margin_inches": margin_in,
         "font_name": base_font,
         "background_color": bg_color,
         "text_color": text_color,

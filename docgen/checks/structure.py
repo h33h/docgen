@@ -8,7 +8,7 @@ from docgen.config.citations import (
     note_fragments,
     used_footnote_ids,
 )
-from docgen.config.document import GlossarySection, section_blocks
+from docgen.config.document import GlossarySection, iter_blocks, section_blocks
 from docgen.config.numbering import PAGEREF_PATTERN, REF_PATTERN
 from docgen.config.rules import ListPunctuationRules
 from docgen.project.markdown import inline_spans, paragraph_inline_chunks, visible_text
@@ -132,7 +132,7 @@ def referenced_ids(config) -> set[str]:
                 for _, fragment in note_fragments(entry.definition, config.footnotes):
                     refs.update(_find_ref_keys(fragment))
             continue
-        for block in section_blocks(section):
+        for block in iter_blocks(section_blocks(section)):
             for text in _block_ref_texts(block, config.footnotes, tables):
                 refs.update(_find_ref_keys(text))
             if block.type == "table":
@@ -514,6 +514,21 @@ def structure_checks(
                     last_heading = None
                 if block.type in ("bullet_list", "numbered_list"):
                     _list_punctuation(blocks, j, path, rule.list_punctuation, emit)
+                elif block.type == "callout" and block.content:
+                    if rule.mentions_before:
+                        if block.title:
+                            mentioned.update(_find_ref_keys(block.title))
+                    for c_idx, child in enumerate(block.content):
+                        c_path = f"{path}.content.{c_idx}"
+                        if child.type in ("bullet_list", "numbered_list"):
+                            _list_punctuation(block.content, c_idx, c_path, rule.list_punctuation, emit)
+                        if child.type == "code":
+                            cname = child.id
+                            if cname and rule.mentions_before and cname in mentioned_anywhere and cname not in mentioned:
+                                emit("late_mention", c_path, f"Introduce {cname} before its placement", "error")
+                        if rule.mentions_before:
+                            for text in _block_ref_texts(child, config.footnotes, tables):
+                                mentioned.update(_find_ref_keys(text))
             if block.type in ("figure", "table", "code"):
                 name = block.id or getattr(block, "ref", None)
                 if name and rule.mentions_before and name in mentioned_anywhere and name not in mentioned:
@@ -533,7 +548,7 @@ def structure_checks(
                 if rule.require_figure_captions and not (block.caption or "").strip():
                     label = block.id or f"#{j + 1}"
                     emit("figure_caption", path, f"Figure group {label} needs a caption", "error")
-            if rule.mentions_before:
+            if rule.mentions_before and not (block.type == "callout" and block.content):
                 for text in _block_ref_texts(block, config.footnotes, tables):
                     mentioned.update(_find_ref_keys(text))
     if min_sub is not None:

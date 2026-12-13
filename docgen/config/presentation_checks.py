@@ -128,13 +128,13 @@ def _overflow(region: Region, profile: PresentationStyleProfile, resources: Reso
         levels: tuple[int, ...] = (),
     ) -> float:
         style = getattr(profile.styles, role)
-        family = style.font_name or profile.font_name
+        family = style.font_name or ("Courier New" if role == "code" else profile.font_name)
         base_font = _font(family, style.bold, style.italic)
         scale = style.font_size_pt / 100
         paragraphs = (
             content.replace("\r\n", "\n").replace("\r", "\n").split("\n")
             if isinstance(content, str)
-            else content
+            else tuple(item.replace("\r\n", "\n").replace("\r", "\n") for item in content)
         )
         if not paragraphs:
             return padding
