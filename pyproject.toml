@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "docgen"
-version = "1.4.0"
+version = "1.5.0"
 description = "Generate structured DOCX documents and PPTX presentations from validated JSON configurations."
 readme = "README.md"
 license = "MIT"
