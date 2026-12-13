@@ -211,13 +211,13 @@ class BibliographyStyle(StrictModel):
             return f"{shown}{self.et_al_label}"
         return self.author_separator.join(authors)
 
-    def format_entry(self, entry: Reference) -> str:
-        text = self._format_source(entry)
+    def format_entry(self, entry: Reference, *, year_suffix: str = "") -> str:
+        text = self._format_source(entry, year_suffix=year_suffix)
         if entry.repository_url and entry.repository_url not in text:
             return f"{text} – URL: {entry.repository_url}"
         return text
 
-    def _format_source(self, entry: Reference) -> str:
+    def _format_source(self, entry: Reference, *, year_suffix: str = "") -> str:
         if isinstance(entry, ReferenceConfig):
             return entry.text
         fields = entry.model_dump(include=_FIELDS[entry.type])
@@ -236,10 +236,12 @@ class BibliographyStyle(StrictModel):
             fields["accessed"] = entry.accessed.strftime("%d.%m.%Y") if entry.accessed else ""
         if isinstance(entry, PatentReference):
             fields["ipc"] = entry.ipc or ""
+        if year_suffix and fields.get("year") not in (None, ""):
+            fields["year"] = f"{fields['year']}{year_suffix}"
         if entry.type in self.templates:
             return self.templates[entry.type].format_map(fields)
         # Default labels supply their own end punctuation.
-        for key in ("authors", "title", "site", "source"):
+        for key in ("authors", "title", "site", "source", "journal", "proceedings", "book_title", "designation"):
             if isinstance(fields.get(key), str):
                 fields[key] = fields[key].rstrip(".")
         if isinstance(entry, WebReference):
@@ -251,7 +253,7 @@ class BibliographyStyle(StrictModel):
                 title_part = f"{title_part} // {fields['site']}"
             parts.append(f"{title_part}.")
             head = " ".join(parts)
-            year_part = f" – {entry.year}." if entry.year is not None else ""
+            year_part = f" – {fields['year']}." if fields["year"] != "" else ""
             return f"{head}{year_part} – URL: {fields['url']} (дата обращения: {fields['accessed']})."
         if isinstance(entry, LawReference):
             number = entry.number.strip()
@@ -264,9 +266,11 @@ class BibliographyStyle(StrictModel):
             return base
         if isinstance(entry, PatentReference):
             if entry.ipc:
+                ipc = fields["ipc"].strip()
+                ipc_label = ipc if ipc.upper().startswith("МПК") else f"МПК {ipc}"
                 return (
                     f"{fields['title']} : пат. {fields['number']} {fields['country']} : "
-                    f"МПК {fields['ipc']} / {fields['authors']}. – {fields['year']}."
+                    f"{ipc_label} / {fields['authors']}. – {fields['year']}."
                 )
             return _DEFAULTS["patent"].format_map(fields)
         return _DEFAULTS[entry.type].format_map(fields)

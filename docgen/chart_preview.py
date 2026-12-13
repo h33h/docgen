@@ -33,7 +33,10 @@ def _data(figure):
     if isinstance(figure, models.MultiSeriesFigure):
         return ["Категория", *figure.series], zip(figure.labels, *figure.series.values())
     if isinstance(figure, models.ComboFigure):
-        all_series = {**figure.bar_series(), **figure.line_series()}
+        all_series = dict(figure.bar_series())
+        for name, values in figure.line_series().items():
+            key = f"{name} (линия)" if name in all_series else name
+            all_series[key] = values
         return ["Категория", *all_series], zip(figure.labels, *all_series.values())
     if isinstance(figure, models.SequenceFigure):
         labels = {p.id: p.label for p in figure.participants}

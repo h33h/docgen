@@ -105,7 +105,7 @@ def template_catalog() -> dict[str, tuple[Path, str]]:
             raise ValueError(f"duplicate built-in template: {entry.name}")
         try:
             folder, description = _load_template_entry(entry)
-            label = description or f"{dist.metadata['Name']} ({folder})"
+            label = description or f"{dist.metadata['Name']} ({entry.name})"
             result[entry.name] = (folder, label)
         except Exception as error:
             raise ValueError(f"template plugin {entry.name!r} failed: {error}") from error

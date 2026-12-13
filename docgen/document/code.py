@@ -19,7 +19,7 @@ class CodePart:
 
 def code_parts(block: CodeBlock, plan: NumberingPlan) -> Iterator[CodePart]:
     caption = plan.caption(block)
-    continued = f"{plan.settings.listing_continuation_label} {plan.number(block) or ''}".strip()
+    continued = f"{plan.settings.listing_continuation_label} {plan.number(block) or ''}".strip() if caption else ""
     raw_lines = block.lines()
     total = len(raw_lines)
     width = len(str(max(1, total)))

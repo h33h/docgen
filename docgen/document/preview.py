@@ -92,13 +92,14 @@ class _Preview:
         markup = node.markup if isinstance(node, HeadingBlock) else None
         text = self.inline(value, markup)
         prefix = self.plan.heading_prefix(node) if isinstance(node, (ContentSection, HeadingBlock)) else ""
-        if prefix:
+        is_appendix = isinstance(node, ContentSection) and node.role == "appendix"
+        if prefix and not is_appendix:
             text = f"{escape(prefix)} {text}"
         anchor = ""
         if listed:
             key = f"doc-heading-{len(self.headings)}"
             label = self.text(visible_text(value, markup))
-            include_prefix = prefix and (node.role != "appendix" or self.plan.settings.appendix_in_toc)
+            include_prefix = prefix and (not is_appendix or self.plan.settings.appendix_in_toc)
             self.headings.append((level, key, f"{escape(prefix)} {label}" if include_prefix else label))
             anchor = f' id="{key}"'
         align = (
@@ -107,10 +108,12 @@ class _Preview:
             else (node.alignment if isinstance(node, HeadingBlock) else None)
         )
         style = f' style="text-align:{align.value}"' if align else ""
-        status = ""
+        leading = []
+        if is_appendix and prefix:
+            leading.append(f'<p class="appendix-label">{escape(prefix)}</p>')
         if isinstance(node, ContentSection) and node.appendix_status:
-            status = f'<p class="appendix-label">{self.text(node.appendix_status)}</p>'
-        return f"{status}<h{level}{anchor}{style}>{text}</h{level}>"
+            leading.append(f'<p class="appendix-label">{self.text(node.appendix_status)}</p>')
+        return f'{"".join(leading)}<h{level}{anchor}{style}>{text}</h{level}>'
 
     def toc(self, node: TocSection) -> str:
         links = "".join(
@@ -323,12 +326,14 @@ class _Preview:
                             isinstance(section, (BibliographySection, GlossarySection)),
                         )
                     )
+            elif isinstance(section, ContentSection) and section.appendix_status:
+                parts.append(f'<p class="appendix-label">{self.text(section.appendix_status)}</p>')
             if isinstance(section, TocSection):
                 parts.append(section)
             elif isinstance(section, BibliographySection):
                 for number, item in self.citations.used_entries():
                     prefix = section.prefix.format(number=number)
-                    entry = self.config.bibliography_style.format_entry(item)
+                    entry = self.citations.format_entry(item)
                     parts.append(f'<p class="bibliography">{escape(prefix + entry)}</p>')
             elif isinstance(section, GlossarySection):
                 entries = section.ordered_entries()

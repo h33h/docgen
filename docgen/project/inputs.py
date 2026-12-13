@@ -8,7 +8,7 @@ from docgen.config.document import ContentBlock
 from docgen.config.paths import ConfigLoadError, resolve_project_path
 from docgen.config.rules import RuleSet
 
-from .files import inherit, read_json, read_text, validation_error
+from .files import inherit, merge, read_json, read_text, validation_error
 from .variables import expand
 
 _BLOCKS = TypeAdapter(list[ContentBlock])
@@ -56,6 +56,7 @@ def prepare(
     units=None,
     datasets_out=None,
     dataset_units_out=None,
+    inherited_ids_out=None,
 ):
     root = source.parent
     data = raw.copy()
@@ -101,7 +102,7 @@ def prepare(
     if not isinstance(variables, dict):
         raise ConfigLoadError("variables must be an object")
     if inherited:
-        variables = inherited.config.variables | variables
+        variables = merge(inherited.config.variables, variables)
     metrics = dict(inherited.metrics) if inherited else {}
     if "style_profile" in data:
         data["style_profile"] = profile(data["style_profile"], root, source, style_type, style_sources)
@@ -149,15 +150,28 @@ def prepare(
                 ]
                 if extra:
                     data["resources"][bucket] = [*extra, *child_items]
+                    if inherited_ids_out is not None:
+                        inherited_ids_out.setdefault(bucket, set()).update(
+                            item["id"] for item in extra if "id" in item
+                        )
     elif inherited:
         data["resources"] = inherited.config.resources.model_dump(
             mode="json", by_alias=True, exclude_unset=True
         )
+        if inherited_ids_out is not None:
+            for bucket in ("tables", "figures"):
+                inherited_ids_out.setdefault(bucket, set()).update(
+                    item["id"] for item in data["resources"].get(bucket, []) if isinstance(item, dict) and "id" in item
+                )
     if inherited and data.get("kind") == "document" and "references" not in data and inherited.config.references:
         data["references"] = [
             ref.model_dump(mode="json", by_alias=True, exclude_unset=True)
             for ref in inherited.config.references
         ]
+        if inherited_ids_out is not None:
+            inherited_ids_out.setdefault("references", set()).update(
+                ref.id for ref in inherited.config.references
+            )
     data["variables"] = variables
     if isinstance(data.get("sections"), list):
         for i, section in enumerate(data["sections"]):

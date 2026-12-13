@@ -35,14 +35,15 @@ def metric_units(
         dataset_units_out.update(units)
     # calculate_metrics returns dependencies before consumers.
     known_units = dict(base_units or {})
+    overridden = set(spec.metrics)
     output = {}
     for name in metrics:
         item = spec.metrics[name]
         if isinstance(item, AggregateMetric):
             unit = units.get(item.source) if item.operation != "count" else None
         else:
-            left = output.get(item.source) if item.source in output else known_units.get(item.source)
-            right = output.get(item.other) if item.other in output else known_units.get(item.other)
+            left = output.get(item.source) if item.source in overridden else known_units.get(item.source)
+            right = output.get(item.other) if item.other in overridden else known_units.get(item.other)
             if item.operation in ("add", "subtract", "percent", "percent_change"):
                 if left and right and left != right:
                     raise ValueError(f"metric {name!r}: incompatible units {left!r} and {right!r}")

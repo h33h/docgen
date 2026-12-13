@@ -2,15 +2,39 @@
 
 from math import ceil
 
+from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.shared import Cm, Inches
 
+from docgen.config.common import Alignment
 from docgen.config.document import FigureGroupBlock
 from docgen.document.formatter import STYLE_NAMES, paragraph_alignment
 
 from .base import BlockRendererRegistry, RenderContext
 from .figure import add_figure_media
 from .table import apply_table_borders
+
+_TABLE_ALIGNMENTS = {
+    Alignment.LEFT: WD_TABLE_ALIGNMENT.LEFT,
+    Alignment.CENTER: WD_TABLE_ALIGNMENT.CENTER,
+    Alignment.RIGHT: WD_TABLE_ALIGNMENT.RIGHT,
+    Alignment.JUSTIFY: WD_TABLE_ALIGNMENT.CENTER,
+}
+
+
+def _set_cell_margins(table, lr_twips: int = 58) -> None:
+    tbl_pr = table._tbl.tblPr
+    existing = tbl_pr.find(qn("w:tblCellMar"))
+    if existing is not None:
+        tbl_pr.remove(existing)
+    mar = OxmlElement("w:tblCellMar")
+    for side, val in (("top", 0), ("bottom", 0), ("left", lr_twips), ("right", lr_twips)):
+        node = OxmlElement(f"w:{side}")
+        node.set(qn("w:w"), str(val))
+        node.set(qn("w:type"), "dxa")
+        mar.append(node)
+    tbl_pr.insert_element_before(mar, "w:tblLook")
 
 
 @BlockRendererRegistry.register("figure_group")
@@ -24,6 +48,9 @@ def render_figure_group(block: FigureGroupBlock, context: RenderContext) -> None
     table = context.doc.add_table(rows=row_count, cols=columns)
     apply_table_borders(table, context.doc, "none")
     table.autofit = False
+    table.alignment = _TABLE_ALIGNMENTS[profile.alignment]
+    _set_cell_margins(table)
+    usable_cell_in = max(0.1, cell_width_in - 0.08)
 
     caption = context.plan.caption(block)
     has_trailing = bool(caption or block.note)
@@ -47,7 +74,8 @@ def render_figure_group(block: FigureGroupBlock, context: RenderContext) -> None
             pic_para.paragraph_format.first_line_indent = Cm(0)
             pic_para.alignment = paragraph_alignment(profile.alignment)
             pic_para.paragraph_format.keep_with_next = True
-            media_width = Inches(min(sub.width_inches or (cell_width_in * 0.94), cell_width_in))
+            preferred = sub.width_inches or resource.width_inches or (usable_cell_in * 0.94)
+            media_width = Inches(min(preferred, usable_cell_in))
             add_figure_media(pic_para, resource, media_width, native=sub.native, context=context)
 
             sub_caption = context.plan.subfigure_caption(block, sub_index, resource.caption)

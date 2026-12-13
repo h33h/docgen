@@ -127,7 +127,11 @@ def _overflow(region: Region, profile: PresentationStyleProfile, resources: Reso
         family = style.font_name or profile.font_name
         base_font = _font(family, style.bold, style.italic)
         scale = style.font_size_pt / 100
-        paragraphs = content.split("\n") if isinstance(content, str) else content
+        paragraphs = (
+            content.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+            if isinstance(content, str)
+            else content
+        )
         if not markup:
             lines = sum(
                 _line_count(
@@ -167,6 +171,17 @@ def _overflow(region: Region, profile: PresentationStyleProfile, resources: Reso
             return "possible overflow: text wider than available area"
         return f"possible overflow: estimated height {needed:.1f} pt, available {available:.1f} pt"
 
+    if region.role == "formula" and region.math == "latex":
+        from xml.etree import ElementTree
+        from .math import latex_xml
+
+        try:
+            plain = "".join(ElementTree.fromstring(latex_xml(region.value)).itertext())
+        except Exception:
+            return None
+        needed = extent(plain, region.role, width)
+        return diagnostic(needed, height) if needed > height else None
+
     if region.role != "table":
         needed = extent(
             region.content,
@@ -178,6 +193,8 @@ def _overflow(region: Region, profile: PresentationStyleProfile, resources: Reso
         return diagnostic(needed, height) if needed > height else None
 
     table = resources.table(region.value)
+    from docgen.project.markdown import visible_text
+
     weights = table.column_widths_cm or [1] * len(table.rows[0])
     maximum = max(weights)
     weights = [value / maximum for value in weights]
@@ -194,7 +211,8 @@ def _overflow(region: Region, profile: PresentationStyleProfile, resources: Reso
             merge = merges.get((r, c))
             cell_width = sum(widths[c : c + merge.column_span]) if merge else widths[c]
             cell_height = row_height * merge.row_span if merge else row_height
-            needed = extent(value, role, cell_width, markup=table.markup)
+            cell_text = visible_text(value, table.markup, table.math) if table.math else value
+            needed = extent(cell_text, role, cell_width, markup=None if table.math else table.markup)
             if needed > cell_height:
                 return f"row {r + 1}, column {c + 1}: {diagnostic(needed, cell_height)}"
     return None
@@ -206,10 +224,11 @@ def layout_warnings(config: PresentationConfig):
     for index, slide in enumerate(config.slides):
         boxes = list(slide_regions(config, slide, resources))
         chrome = list(chrome_regions(config.style_profile, index + 1, total))
-        for region in (*boxes, *chrome):
+        all_regions = [*boxes, *chrome]
+        for region in all_regions:
             issue = _overflow(region, config.style_profile, resources)
             if issue:
                 yield f"slides.{index}.{region.name}", issue
-        for a, b in combinations(boxes, 2):
+        for a, b in combinations(all_regions, 2):
             if _overlap(a.box, b.box):
                 yield f"slides.{index}.{a.name}", f"slide region overlaps {b.name}"

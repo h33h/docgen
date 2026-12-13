@@ -6,11 +6,25 @@ import math
 import textwrap
 
 from matplotlib import patches
+from matplotlib.colors import to_rgb
 
 from docgen.config.resources import ErFigure, SequenceFigure, SequenceMessage
 
 from .base import foreground, palette
 from .registry import DiagramRegistry
+
+
+def _contrast_color(facecolor: str, preferred: str) -> str:
+    try:
+        r, g, b = to_rgb(facecolor)
+        luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        if luminance < 0.45:
+            return "#ffffff"
+        pr, pg, pb = to_rgb(preferred)
+        pref_lum = 0.2126 * pr + 0.7152 * pg + 0.0722 * pb
+        return preferred if abs(luminance - pref_lum) >= 0.35 else "#111111"
+    except ValueError:
+        return preferred
 
 _CARDINALITY_LABELS = {
     "||": "1",
@@ -29,7 +43,9 @@ def render_sequence(resource: SequenceFigure, axes) -> None:
     edge = foreground(options)
     colors = palette(resource)
     box_fill = "#e8e8e8" if options.monochrome else (colors[0] if colors else "#dcecf5")
+    box_text = _contrast_color(box_fill, edge)
     note_fill = "#f3f3f3" if options.monochrome else "#fff8d6"
+    note_text = _contrast_color(note_fill, edge)
     font_size = options.font_size_pt or 9
 
     n_participants = len(resource.participants)
@@ -84,7 +100,7 @@ def render_sequence(resource: SequenceFigure, axes) -> None:
                 va="center",
                 fontsize=font_size,
                 fontweight="bold",
-                color=edge,
+                color=box_text,
                 zorder=4,
             )
 
@@ -148,7 +164,7 @@ def render_sequence(resource: SequenceFigure, axes) -> None:
                     axes.text(
                         (sx + tx) / 2,
                         y + 0.12,
-                        event.text,
+                        textwrap.fill(event.text, width=24),
                         ha="center",
                         va="bottom",
                         fontsize=max(7, font_size - 1),
@@ -188,7 +204,7 @@ def render_sequence(resource: SequenceFigure, axes) -> None:
                 ha="center",
                 va="center",
                 fontsize=max(7, font_size - 1),
-                color=edge,
+                color=note_text,
                 zorder=4,
             )
 
@@ -203,34 +219,50 @@ def render_er(resource: ErFigure, axes) -> None:
     edge = foreground(options)
     colors = palette(resource)
     header_fill = "#d9d9d9" if options.monochrome else (colors[0] if colors else "#dcecf5")
+    header_text = _contrast_color(header_fill, edge)
     body_fill = "white"
+    body_text = _contrast_color(body_fill, edge)
     font_size = options.font_size_pt or 9
 
     n = len(resource.entities)
     cols = max(1, math.ceil(math.sqrt(n)))
     rows = math.ceil(n / cols)
-    col_step = 3.4
-    row_step = 2.6
 
-    boxes: dict[str, tuple[float, float, float, float]] = {}
-    patches_by_name: dict[str, patches.Rectangle] = {}
-
-    for idx, entity in enumerate(resource.entities):
-        col = idx % cols
-        row = idx // cols
-        cx = col * col_step
-        cy = (rows - 1 - row) * row_step
-
+    header_h = 0.42
+    line_h = 0.28
+    prepared = []
+    for entity in resource.entities:
         attr_lines = []
         for attr in entity.attributes:
             keys = f"[{'/'.join(attr.keys)}] " if attr.keys else ""
             attr_lines.append(f"{keys}{attr.name}: {attr.data_type}")
         max_chars = max([len(entity.name) + 2, *(len(line) for line in attr_lines)], default=10)
         box_w = min(2.75, max(1.65, max_chars * 0.095 + 0.35))
-        header_h = 0.42
-        line_h = 0.28
         body_h = max(0.32, len(attr_lines) * line_h + 0.16)
         total_h = header_h + body_h
+        prepared.append((entity, attr_lines, box_w, body_h, total_h))
+
+    max_box_w = max((item[2] for item in prepared), default=1.65)
+    col_step = max(3.6, max_box_w + 1.4)
+    row_heights = [
+        max(prepared[r * cols + c][4] for c in range(cols) if r * cols + c < n)
+        for r in range(rows)
+    ]
+    row_gap = 1.15
+    row_centers: list[float] = []
+    cursor_y = 0.0
+    for r in range(rows - 1, -1, -1):
+        row_centers.insert(0, cursor_y + row_heights[r] / 2)
+        cursor_y += row_heights[r] + row_gap
+
+    boxes: dict[str, tuple[float, float, float, float]] = {}
+    patches_by_name: dict[str, patches.Rectangle] = {}
+
+    for idx, (entity, attr_lines, box_w, body_h, total_h) in enumerate(prepared):
+        col = idx % cols
+        row = idx // cols
+        cx = col * col_step
+        cy = row_centers[row]
         x0 = cx - box_w / 2
         y0 = cy - total_h / 2
 
@@ -253,7 +285,7 @@ def render_er(resource: ErFigure, axes) -> None:
             va="center",
             fontsize=font_size,
             fontweight="bold",
-            color=edge,
+            color=header_text,
             zorder=4,
         )
         for line_idx, line in enumerate(attr_lines):
@@ -265,13 +297,20 @@ def render_er(resource: ErFigure, axes) -> None:
                 ha="left",
                 va="center",
                 fontsize=max(7, font_size - 1.5),
-                color=edge,
+                color=body_text,
                 zorder=4,
             )
 
+    extra_x: list[float] = []
+
+    def _box_exit_t(w: float, h: float, dx: float, dy: float) -> float:
+        tx = (w / 2) / abs(dx) if abs(dx) > 1e-9 else float("inf")
+        ty = (h / 2) / abs(dy) if abs(dy) > 1e-9 else float("inf")
+        return min(tx, ty, 0.45)
+
     for rel in resource.relations:
         lx, ly, lw, lh = boxes[rel.left]
-        rx, ry, _, _ = boxes[rel.right]
+        rx, ry, rw, rh = boxes[rel.right]
         linestyle = "--" if rel.style == "dashed" else "-"
         l_text = _CARDINALITY_LABELS[rel.left_cardinality]
         r_text = _CARDINALITY_LABELS[rel.right_cardinality]
@@ -287,17 +326,20 @@ def render_er(resource: ErFigure, axes) -> None:
                 color=edge,
                 zorder=1,
             )
+            extra_x.append(x_edge + loop_w + 0.25)
             if rel.label:
+                tag = f"{rel.label} ({l_text}:{r_text})"
                 axes.text(
                     x_edge + loop_w + 0.08,
                     ly,
-                    f"{rel.label} ({l_text}:{r_text})",
+                    tag,
                     ha="left",
                     va="center",
                     fontsize=max(7, font_size - 1),
                     color=edge,
                     zorder=5,
                 )
+                extra_x.append(x_edge + loop_w + 0.15 + len(tag) * 0.075)
             continue
         connector = patches.FancyArrowPatch(
             (lx, ly),
@@ -312,13 +354,22 @@ def render_er(resource: ErFigure, axes) -> None:
         )
         axes.add_patch(connector)
 
-        # Cardinality labels near endpoints
+        # Place cardinality labels strictly outside both entity boxes along the visible edge.
         dx, dy = rx - lx, ry - ly
         dist = math.hypot(dx, dy) or 1.0
-        nx, ny = -dy / dist * 0.14, dx / dist * 0.14
+        ux, uy = dx / dist, dy / dist
+        nx, ny = -uy * 0.16, ux * 0.16
+        t_left = _box_exit_t(lw, lh, dx, dy)
+        t_right = _box_exit_t(rw, rh, dx, dy)
+        gap_dist = max(0.0, dist * (1.0 - t_left - t_right))
+        pad = min(0.24, gap_dist * 0.22)
+        p_left_x = lx + dx * t_left + ux * pad + nx
+        p_left_y = ly + dy * t_left + uy * pad + ny
+        p_right_x = rx - dx * t_right - ux * pad + nx
+        p_right_y = ry - dy * t_right - uy * pad + ny
         axes.text(
-            lx + dx * 0.24 + nx,
-            ly + dy * 0.24 + ny,
+            p_left_x,
+            p_left_y,
             l_text,
             ha="center",
             va="center",
@@ -328,8 +379,8 @@ def render_er(resource: ErFigure, axes) -> None:
             zorder=5,
         )
         axes.text(
-            lx + dx * 0.76 + nx,
-            ly + dy * 0.76 + ny,
+            p_right_x,
+            p_right_y,
             r_text,
             ha="center",
             va="center",
@@ -339,9 +390,11 @@ def render_er(resource: ErFigure, axes) -> None:
             zorder=5,
         )
         if rel.label:
+            mid_x = (lx + dx * t_left + rx - dx * t_right) / 2
+            mid_y = (ly + dy * t_left + ry - dy * t_right) / 2
             axes.text(
-                (lx + rx) / 2,
-                (ly + ry) / 2,
+                mid_x,
+                mid_y,
                 rel.label,
                 ha="center",
                 va="center",
@@ -351,7 +404,7 @@ def render_er(resource: ErFigure, axes) -> None:
                 zorder=5,
             )
 
-    xs = [cx - w / 2 for cx, _, w, _ in boxes.values()] + [cx + w / 2 for cx, _, w, _ in boxes.values()]
+    xs = [cx - w / 2 for cx, _, w, _ in boxes.values()] + [cx + w / 2 for cx, _, w, _ in boxes.values()] + extra_x
     ys = [cy - h / 2 for _, cy, _, h in boxes.values()] + [cy + h / 2 for _, cy, _, h in boxes.values()]
     axes.set_xlim(min(xs) - 0.5, max(xs) + 0.5)
     axes.set_ylim(min(ys) - 0.5, max(ys) + 0.5)

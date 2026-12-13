@@ -165,27 +165,26 @@ def inspect_template(path: Path) -> dict:
         raise ValueError(f"template file not found: {path}")
     try:
         doc = Document(BytesIO(resolved.read_bytes()))
-    except (OSError, KeyError, ValueError, BadZipFile, XMLSyntaxError) as error:
+        paragraph_styles = [style.name for style in doc.styles if style.type == WD_STYLE_TYPE.PARAGRAPH]
+        table_styles = [style.name for style in doc.styles if style.type == WD_STYLE_TYPE.TABLE]
+        markers = []
+        for index, paragraph in enumerate(doc.paragraphs):
+            text = paragraph.text
+            for match in _SLOT.finditer(text):
+                markers.append(
+                    {
+                        "marker": match.group(0),
+                        "slot": match.group(1),
+                        "paragraph_index": index,
+                        "standalone": bool(_SLOT.fullmatch(text.strip())),
+                    }
+                )
+        return {
+            "kind": "docx",
+            "path": str(resolved),
+            "paragraph_styles": paragraph_styles,
+            "table_styles": table_styles,
+            "content_markers": markers,
+        }
+    except (OSError, KeyError, ValueError, BadZipFile, XMLSyntaxError, AttributeError, TypeError) as error:
         raise ValueError(f"invalid DOCX template {path}: {error}") from error
-
-    paragraph_styles = [style.name for style in doc.styles if style.type == WD_STYLE_TYPE.PARAGRAPH]
-    table_styles = [style.name for style in doc.styles if style.type == WD_STYLE_TYPE.TABLE]
-    markers = []
-    for index, paragraph in enumerate(doc.paragraphs):
-        text = paragraph.text
-        for match in _SLOT.finditer(text):
-            markers.append(
-                {
-                    "marker": match.group(0),
-                    "slot": match.group(1),
-                    "paragraph_index": index,
-                    "standalone": bool(_SLOT.fullmatch(text.strip())),
-                }
-            )
-    return {
-        "kind": "docx",
-        "path": str(resolved),
-        "paragraph_styles": paragraph_styles,
-        "table_styles": table_styles,
-        "content_markers": markers,
-    }

@@ -80,6 +80,8 @@ def preview(project: LoadedProject) -> Path:
 
 def preview_targets(projects: list[LoadedProject], *, speech: bool = False) -> list[Path]:
     exports = frozenset().union(*(p.exports for p in projects))
+    if speech and not any(p.config.kind == "presentation" for p in projects):
+        raise ValueError("speech export requires a presentation target")
     include_speech = speech or "speech" in exports
     items: list[tuple[LoadedProject, Path]] = [
         (p, resolve_project_output(p.root, p.config.output.with_suffix(".html"))) for p in projects

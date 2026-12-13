@@ -1,7 +1,9 @@
 """Optional, local Model Context Protocol adapter for the project services."""
 
+import atexit
 from functools import wraps
 from pathlib import Path
+import shutil
 from tempfile import TemporaryDirectory, mkdtemp
 from typing import Any, Literal
 
@@ -55,6 +57,12 @@ def create_server(root: Path):
     create = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
     write = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
 
+    def sanitize_error(message: str) -> str:
+        root_str = str(root)
+        if root_str in message:
+            message = message.replace(root_str + "/", "").replace(root_str + "\\", "").replace(root_str, ".")
+        return message
+
     def tool(annotations):
         def register(handler):
             @wraps(handler)
@@ -62,7 +70,7 @@ def create_server(root: Path):
                 try:
                     return handler(*args, **kwargs)
                 except (OSError, RuntimeError, ValueError, ImportError) as error:
-                    raise ToolError(str(error)) from error
+                    raise ToolError(sanitize_error(str(error))) from error
 
             server.tool(annotations=annotations)(invoke)
             return handler
@@ -298,7 +306,7 @@ def create_server(root: Path):
         try:
             projects = load_targets(target)
         except (OSError, ValueError, RuntimeError, ImportError) as error:
-            return {"valid": False, "error": str(error)}
+            return {"valid": False, "error": sanitize_error(str(error))}
         return {"valid": True, "targets": [project.target_name for project in projects]}
 
     @tool(read)
@@ -337,7 +345,7 @@ def create_server(root: Path):
                 )
         return {"issues": issues}
 
-    @tool(read)
+    @tool(create)
     def render_preview_pages(
         path: str = ".",
         target: Target | None = None,
@@ -369,14 +377,13 @@ def create_server(root: Path):
         project = projects[0]
 
         in_workspace = output_dir is not None
+        dest_dir: Path | None = None
         if output_dir is not None:
             dest_dir = workspace_path(output_dir, new=True)
             if dest_dir.exists() and not dest_dir.is_dir():
                 raise ValueError(f"output_dir must be a directory: {output_dir}")
-            dest_dir.mkdir(parents=True, exist_ok=True)
-        else:
-            dest_dir = Path(mkdtemp(prefix="docgen-preview-"))
 
+        created_temp = False
         with TemporaryDirectory(prefix="docgen-render-") as work_dir:
             work_office = Path(work_dir) / project.config.output.name
             work_pdf = work_office.with_suffix(".pdf")
@@ -393,7 +400,18 @@ def create_server(root: Path):
                         raise ValueError(f"page {num} out of range (1..{total_pages})")
                 selected_pages = pages
                 truncated = False
-            png_paths = _rasterize_pdf(work_pdf, selected_pages, dest_dir, dpi=dpi)
+            if dest_dir is None:
+                dest_dir = Path(mkdtemp(prefix="docgen-preview-"))
+                created_temp = True
+                atexit.register(shutil.rmtree, dest_dir, True)
+            else:
+                dest_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                png_paths = _rasterize_pdf(work_pdf, selected_pages, dest_dir, dpi=dpi)
+            except Exception:
+                if created_temp:
+                    shutil.rmtree(dest_dir, ignore_errors=True)
+                raise
 
         rendered_entries = []
         for num, png_path in zip(selected_pages, png_paths):

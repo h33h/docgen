@@ -7,6 +7,79 @@ from xml.etree import ElementTree
 
 MathFormat = Literal["unicode", "latex"]
 _MATH_NAMESPACE = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+_MATHML_NAMESPACE = "http://www.w3.org/1998/Math/MathML"
+_SAFE_MATHML_TAGS = frozenset(
+    {
+        "math",
+        "mrow",
+        "mi",
+        "mn",
+        "mo",
+        "mtext",
+        "ms",
+        "mspace",
+        "msup",
+        "msub",
+        "msubsup",
+        "mfrac",
+        "msqrt",
+        "mroot",
+        "mover",
+        "munder",
+        "munderover",
+        "mtable",
+        "mtr",
+        "mtd",
+        "mfenced",
+        "mstyle",
+        "mpadded",
+        "mphantom",
+        "menclose",
+        "mmultiscripts",
+        "mprescripts",
+        "none",
+    }
+)
+_SAFE_MATHML_ATTRS = frozenset(
+    {
+        "display",
+        "mathvariant",
+        "stretchy",
+        "fence",
+        "separator",
+        "lspace",
+        "rspace",
+        "linethickness",
+        "columnalign",
+        "rowalign",
+        "width",
+        "height",
+        "depth",
+        "open",
+        "close",
+        "separators",
+        "notation",
+        "scriptlevel",
+        "displaystyle",
+        "accent",
+        "accentunder",
+        "movablelimits",
+        "symmetric",
+        "largeop",
+        "form",
+        "columnspacing",
+        "rowspacing",
+        "rowlines",
+        "columnlines",
+        "frame",
+        "align",
+        "numalign",
+        "denomalign",
+        "bevelled",
+        "columnspan",
+        "rowspan",
+    }
+)
 _MATH_MARKER = re.compile(r"\\[()]")
 _FIELDS = re.compile(r"(\{\{field:(?:pages|page_count)\}\})")
 _MACRO = re.compile(r"\\(?:newcommand|newenvironment|def|DeclareMathOperator|input|include|href)\b")
@@ -48,6 +121,49 @@ def latex_xml(expression: str) -> bytes:
             root_node.insert(0, props)
             root_node.insert(1, ElementTree.Element(ns + "deg"))
     return ElementTree.tostring(root, encoding="utf-8")
+
+
+def _strip_ns(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
+
+
+def _sanitize_mathml_node(node: ElementTree.Element) -> ElementTree.Element | None:
+    tag = _strip_ns(node.tag)
+    if tag not in _SAFE_MATHML_TAGS:
+        return None
+    attrs = {
+        key: value
+        for key, value in node.attrib.items()
+        if "}" not in key and key in _SAFE_MATHML_ATTRS
+    }
+    clean = ElementTree.Element(tag, attrs)
+    clean.text = node.text
+    for child in node:
+        sanitized = _sanitize_mathml_node(child)
+        if sanitized is not None:
+            sanitized.tail = child.tail
+            clean.append(sanitized)
+    return clean
+
+
+@lru_cache(maxsize=32)
+def latex_mathml(expression: str) -> str:
+    """Convert LaTeX to strictly allowlist-sanitized MathML safe for HTML embedding."""
+    if len(expression) > 4096 or _MACRO.search(expression):
+        raise ValueError("LaTeX expressions allow up to 4096 characters and no macro definitions or external commands")
+    from latex2mathml.converter import convert as to_mathml
+
+    raw = to_mathml(expression)
+    if "<!" in raw or "<?" in raw:
+        raise ValueError("unexpected markup")
+    parsed = ElementTree.fromstring(raw)
+    if _strip_ns(parsed.tag) != "math":
+        raise ValueError("unexpected MathML root")
+    clean = _sanitize_mathml_node(parsed)
+    if clean is None:
+        raise ValueError("empty MathML")
+    clean.set("xmlns", _MATHML_NAMESPACE)
+    return ElementTree.tostring(clean, encoding="unicode")
 
 
 def _text_chunks(text: str):

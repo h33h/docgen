@@ -20,6 +20,14 @@ from docgen.project.files import inherit, read_json
 from docgen.project.inputs import profile
 
 
+_DOC_TOKEN = re.compile(r"\{\{(?=(?:cite|ref|footnote|field):)")
+
+
+def _safe_speech_text(text: str) -> str:
+    """Keep literal presentation tokens visible without triggering DOCX citation/ref/field parsing."""
+    return _DOC_TOKEN.sub("{\u200b{", text)
+
+
 def format_duration(seconds: int) -> str:
     """Format a non-negative duration in seconds as MM:SS."""
     minutes, secs = divmod(max(0, int(seconds)), 60)
@@ -72,16 +80,16 @@ def speech_document_project(
     total_seconds = sum(slide.duration_seconds or 0 for slide in config.slides)
 
     blocks: list[HeadingBlock | ParagraphBlock] = [
-        HeadingBlock(type="heading", level=1, text=config.title),
+        HeadingBlock(type="heading", level=1, text=_safe_speech_text(config.title)),
     ]
     if config.subtitle:
-        blocks.append(ParagraphBlock(type="paragraph", text=config.subtitle, italic=True))
+        blocks.append(ParagraphBlock(type="paragraph", text=_safe_speech_text(config.subtitle), italic=True))
     meta_parts = [
         f"Слайдов: {total_slides}",
         f"Общая длительность: {format_duration(total_seconds)}",
     ]
     if config.author:
-        meta_parts.append(f"Автор: {config.author}")
+        meta_parts.append(f"Автор: {_safe_speech_text(config.author)}")
     blocks.append(ParagraphBlock(type="paragraph", text=" · ".join(meta_parts), bold=True))
 
     elapsed = 0
@@ -93,7 +101,7 @@ def speech_document_project(
             parts.append(f"{format_duration(start)}–{format_duration(elapsed)}")
         title = _slide_title(slide, config)
         if title:
-            parts.append(title)
+            parts.append(_safe_speech_text(title))
         blocks.append(HeadingBlock(type="heading", level=2, text=" · ".join(parts)))
 
         notes = (slide.notes or "").replace("\r\n", "\n").replace("\r", "\n").strip()
@@ -101,14 +109,17 @@ def speech_document_project(
             for paragraph in re.split(r"\n\s*\n", notes):
                 cleaned = paragraph.strip()
                 if cleaned:
-                    blocks.append(ParagraphBlock(type="paragraph", text=cleaned))
+                    blocks.append(ParagraphBlock(type="paragraph", text=_safe_speech_text(cleaned)))
         else:
             blocks.append(ParagraphBlock(type="paragraph", text="[Заметки для слайда не заданы]", italic=True))
 
     doc_config = DocumentConfig(
         kind="document",
         output=Path(output.name),
-        metadata=DocumentMetadata(title=config.title, author=config.author),
+        metadata=DocumentMetadata(
+            title=config.title[:255],
+            author=config.author[:255] if config.author else None,
+        ),
         style_profile=resolved_style,
         sections=[ContentSection(type="content", content=blocks)],
     )

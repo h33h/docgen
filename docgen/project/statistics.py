@@ -82,7 +82,32 @@ def expand_counts(config: DocumentConfig) -> DocumentConfig:
             return result
         return node
 
-    def replace_captions(items):
+    def replace_tables(items):
+        def replace_cell(node):
+            if isinstance(node, list):
+                return [replace_cell(v) for v in node]
+            if isinstance(node, str) and "{{count:" in node:
+                def maybe_format(match):
+                    if match[1] not in totals:
+                        return match[0]
+                    return format_count(match)
+
+                return _COUNT.sub(maybe_format, node)
+            return node
+
+        result = []
+        for item in items:
+            dumped = item.model_dump(by_alias=True, exclude_unset=True)
+            if isinstance(dumped.get("caption"), str):
+                dumped["caption"] = replace(dumped["caption"])
+            if isinstance(dumped.get("headers"), list):
+                dumped["headers"] = replace_cell(dumped["headers"])
+            if isinstance(dumped.get("rows"), list):
+                dumped["rows"] = replace_cell(dumped["rows"])
+            result.append(dumped)
+        return result
+
+    def replace_figures(items):
         result = []
         for item in items:
             dumped = item.model_dump(by_alias=True, exclude_unset=True)
@@ -97,8 +122,8 @@ def expand_counts(config: DocumentConfig) -> DocumentConfig:
             "footnotes": replace(config.footnotes),
             "sections": [replace(s.model_dump()) for s in config.sections],
             "resources": {
-                "tables": replace_captions(config.resources.tables),
-                "figures": replace_captions(config.resources.figures),
+                "tables": replace_tables(config.resources.tables),
+                "figures": replace_figures(config.resources.figures),
             },
         }
     )

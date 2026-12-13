@@ -21,7 +21,9 @@ _SEQ_NOTE = re.compile(
 _ER_ENTITY_OPEN = re.compile(r"^([\w-]+)\s*\{$")
 _ER_ENTITY_EMPTY = re.compile(r"^([\w-]+)\s*\{\s*\}$")
 _ER_ENTITY_BARE = re.compile(r"^([\w-]+)$")
-_ER_ATTR = re.compile(r"^([\w\[\]-]+)\s+([\w-]+)(?:\s+([^{}\"<>]+?))?(?:\s+\"([^\"<>]*)\")?$")
+_ER_ATTR = re.compile(
+    r"^([\w\[\]-]+(?:\([^()<>\"']+\))?)\s+([\w-]+)(?:\s+([^{}\"<>]+?))?(?:\s+\"([^\"<>]*)\")?$"
+)
 _ER_REL = re.compile(
     r"^([\w-]+)\s+(\|\||\|o|o\||\}\||\|\{|\}o|o\{)(--|\.\.)(\|\||\|o|o\||\}\||\|\{|\}o|o\{)\s+([\w-]+)\s*:\s*(.*)$"
 )

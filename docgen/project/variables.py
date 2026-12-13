@@ -124,6 +124,11 @@ def expand_text(text: str, variables: dict, metrics: dict) -> str:
 
 def expand(value: Any, variables: dict, metrics: dict) -> Any:
     if isinstance(value, dict):
+        if value.get("type") == "code":
+            return {
+                key: (item if key == "code" else expand(item, variables, metrics))
+                for key, item in value.items()
+            }
         return {key: expand(item, variables, metrics) for key, item in value.items()}
     if isinstance(value, list):
         return [expand(item, variables, metrics) for item in value]

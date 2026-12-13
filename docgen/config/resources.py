@@ -51,10 +51,9 @@ class TableResource(StrictModel):
             raise ValueError("column_widths_cm must match table width")
         if self.merges:
             self._validate_merges(column_count)
-        if self.markup or self.math:
-            cells = [*(self.headers or []), *(cell for row in self.rows for cell in row)]
-            for cell in cells:
-                validate_inline_syntax(cell, self.markup, self.math)
+        cells = [*(self.headers or []), *(cell for row in self.rows for cell in row)]
+        for cell in cells:
+            validate_inline_syntax(cell, self.markup, self.math)
         return self
 
     def _validate_merges(self, width: int) -> None:

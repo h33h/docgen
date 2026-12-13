@@ -87,8 +87,15 @@ def inline_spans(value: str, markup: str | None) -> list[InlineSpan]:
     return spans
 
 
-def visible_text(value: str, markup: str | None) -> str:
-    return "".join(span.text for span in inline_spans(value, markup)) if markup else value
+def visible_text(value: str, markup: str | None, math: str | None = None) -> str:
+    if not markup and not math:
+        return value
+    if math:
+        pieces = []
+        for kind, chunk, _ in paragraph_inline_chunks(value, markup, math):
+            pieces.append(f"{{{{field:{chunk}}}}}" if kind == "field" else chunk)
+        return "".join(pieces)
+    return "".join(span.text for span in inline_spans(value, markup))
 
 
 def paragraph_inline_chunks(value: str, markup: str | None, math: str | None):
@@ -154,7 +161,6 @@ def _table(tokens, tables: list[dict], section: int, ordinal: int) -> dict:
             style = token.attrGet("style") or "text-align:left"
             alignments.append(style.removeprefix("text-align:"))
         elif token.type == "inline":
-            inline_spans(token.content, "markdown")
             rows[-1].append(token.content)
     if len(rows) < 2:
         raise ValueError("Markdown tables require at least one body row")

@@ -38,7 +38,16 @@ _ANCHORS = {
 _A14_NS = "http://schemas.microsoft.com/office/drawing/2010/main"
 _A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 _M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+_MC_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 _XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
+
+
+def _insert_before_end_para(paragraph_element, child) -> None:
+    end = paragraph_element.find(f"{{{_A_NS}}}endParaRPr")
+    if end is not None:
+        paragraph_element.insert(list(paragraph_element).index(end), child)
+    else:
+        paragraph_element.append(child)
 
 
 def _color(value: str) -> RGBColor:
@@ -168,12 +177,12 @@ class SlideFactory:
             lines = raw.split("\n") if preserve_soft_breaks else [raw]
             for line_index, line in enumerate(lines):
                 if line_index > 0:
-                    paragraph._p.append(etree.Element(f"{{{_A_NS}}}br"))
+                    _insert_before_end_para(paragraph._p, etree.Element(f"{{{_A_NS}}}br"))
                 for span in inline_spans(line, markup):
                     sub_lines = span.text.split("\n")
                     for sub_index, part in enumerate(sub_lines):
                         if sub_index > 0:
-                            paragraph._p.append(etree.Element(f"{{{_A_NS}}}br"))
+                            _insert_before_end_para(paragraph._p, etree.Element(f"{{{_A_NS}}}br"))
                         if not part:
                             continue
                         run = paragraph.add_run()
@@ -203,18 +212,18 @@ class SlideFactory:
         else:
             shape = slide.shapes.add_textbox(*self._box(region.box))
         frame = shape.text_frame
+        frame.clear()
         self._format_frame(frame)
         frame.vertical_anchor = _ANCHORS[region.anchor]
         paragraph = frame.paragraphs[0]
         self._format_paragraph(paragraph, "formula")
-        wrapper = etree.Element(f"{{{_A14_NS}}}m", nsmap={"a14": _A14_NS})
-        math_para = etree.SubElement(wrapper, f"{{{_M_NS}}}oMathPara", nsmap={"m": _M_NS})
         omath = _omath_element(region.value, region.math or "unicode")
         style = self.profile.styles.formula
         font_name = style.font_name or self.profile.font_name
         color_hex = self.profile.color("formula")[1:]
         size_hundredths = str(round(style.font_size_pt * 100))
-        for m_run in omath.iter(f"{{{_M_NS}}}r"):
+
+        def make_rpr():
             rpr = etree.Element(f"{{{_A_NS}}}rPr", lang="en-US", sz=size_hundredths)
             if style.bold:
                 rpr.set("b", "1")
@@ -223,9 +232,24 @@ class SlideFactory:
             fill = etree.SubElement(rpr, f"{{{_A_NS}}}solidFill")
             etree.SubElement(fill, f"{{{_A_NS}}}srgbClr", val=color_hex)
             etree.SubElement(rpr, f"{{{_A_NS}}}latin", typeface=font_name)
-            m_run.insert(0, rpr)
+            return rpr
+
+        for m_run in omath.iter(f"{{{_M_NS}}}r"):
+            m_rpr = m_run.find(f"{{{_M_NS}}}rPr")
+            insert_at = list(m_run).index(m_rpr) + 1 if m_rpr is not None else 0
+            m_run.insert(insert_at, make_rpr())
+
+        alt = etree.Element(f"{{{_MC_NS}}}AlternateContent", nsmap={"mc": _MC_NS})
+        choice = etree.SubElement(alt, f"{{{_MC_NS}}}Choice", Requires="a14", nsmap={"a14": _A14_NS})
+        wrapper = etree.SubElement(choice, f"{{{_A14_NS}}}m")
+        math_para = etree.SubElement(wrapper, f"{{{_M_NS}}}oMathPara", nsmap={"m": _M_NS})
         math_para.append(omath)
-        paragraph._p.append(wrapper)
+        fallback = etree.SubElement(alt, f"{{{_MC_NS}}}Fallback")
+        fb_run = etree.SubElement(fallback, f"{{{_A_NS}}}r")
+        fb_run.append(make_rpr())
+        fb_text = etree.SubElement(fb_run, f"{{{_A_NS}}}t")
+        fb_text.text = region.value
+        _insert_before_end_para(paragraph._p, alt)
         return shape
 
     def apply_chrome(self, slide, index: int, total: int) -> None:
@@ -371,7 +395,7 @@ class SlideFactory:
                 cell = shape.table.cell(row_index, column_index)
                 if cell.is_spanned:
                     continue
-                plain = visible_text(value, table_resource.markup)
+                plain = visible_text(value, table_resource.markup, table_resource.math)
                 cell.text = plain.replace("\r\n", "\n").replace("\r", "\n")
                 header = row_index == 0 and has_header
                 cell.fill.solid()

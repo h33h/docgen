@@ -75,8 +75,17 @@ class Watcher:
             or bool(p.exports & {"report", "charts"})
             or effective_changed.intersection(p.dependencies)
         ]
+        batch = selected or projects
+        if self.extras.get("speech") and not any(p.config.kind == "presentation" for p in projects):
+            self.inputs = current
+            self.pending_changes |= changed
+            self.has_run = True
+            raise ValueError("speech export requires a presentation target")
+        extras = dict(self.extras)
+        if extras.get("speech") and not any(p.config.kind == "presentation" for p in batch):
+            extras["speech"] = False
         try:
-            paths = build_loaded(selected or projects, **self.extras)
+            paths = build_loaded(batch, **extras)
         except Exception:
             self.inputs = current
             self.pending_changes |= changed

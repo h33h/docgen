@@ -118,8 +118,11 @@ $source = $env:DOCGEN_WORK_PATH
 $target = $env:DOCGEN_PDF_PATH
 $ppt = $null
 $pres = $null
+$hadOpen = $false
 try {
     $ppt = New-Object -ComObject PowerPoint.Application
+    try { $ppt.DisplayAlerts = 1 } catch {}
+    $hadOpen = ($ppt.Presentations.Count -gt 0)
     $pres = $ppt.Presentations.Open($source, -1, 0, 0)
     $pres.SaveAs($target, 32)
 } finally {
@@ -128,7 +131,9 @@ try {
         try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($pres) } catch {}
     }
     if ($ppt -ne $null) {
-        try { $ppt.Quit() } catch {}
+        if (-not $hadOpen -and $ppt.Presentations.Count -eq 0) {
+            try { $ppt.Quit() } catch {}
+        }
         try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($ppt) } catch {}
     }
 }
@@ -168,7 +173,8 @@ def _find_windows_registry(exe: str) -> str | None:
             except OSError:
                 continue
             if isinstance(value, str) and value.strip():
-                candidate = Path(value.strip().strip('"'))
+                expanded = os.path.expandvars(value.strip().strip('"'))
+                candidate = Path(expanded)
                 if candidate.is_file():
                     return str(candidate)
     return None
@@ -183,7 +189,7 @@ def _find_windows(suffix: str) -> str | None:
         return found
     roots = [
         Path(value)
-        for key in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")
+        for key in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)", "LOCALAPPDATA")
         if (value := os.environ.get(key))
     ]
     subdirs = (

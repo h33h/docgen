@@ -54,14 +54,18 @@ class MarkedBlock(DocumentNode):
 
     @model_validator(mode="after")
     def checked_markup(self):
-        if self.markup:
-            from docgen.project.markdown import inline_spans, paragraph_inline_chunks
+        if isinstance(self, ParagraphBlock):
+            if self.markup:
+                from docgen.project.markdown import inline_spans, paragraph_inline_chunks
 
-            if isinstance(self, ParagraphBlock) and self.math:
-                list(paragraph_inline_chunks(self.text, self.markup, self.math))
-            else:
-                for value in self.items if hasattr(self, "items") else [self.text]:
-                    inline_spans(value, self.markup)
+                if self.math:
+                    list(paragraph_inline_chunks(self.text, self.markup, self.math))
+                else:
+                    inline_spans(self.text, self.markup)
+            return self
+        values = self.items if hasattr(self, "items") else [self.text]
+        for value in values:
+            validate_inline_syntax(value, self.markup, None)
         return self
 
 
@@ -155,12 +159,11 @@ class TableBlock(DocumentNode):
                 raise ValueError(f"{self.ref}: merged cells cannot cross table breaks")
         markup = self.effective_markup(table)
         math = self.effective_math(table)
-        if markup or math:
-            cells = [*(table.headers or []), *(cell for row in table.rows for cell in row)]
-            if self.note:
-                cells.append(self.note)
-            for cell in cells:
-                validate_inline_syntax(cell, markup, math)
+        cells = [*(table.headers or []), *(cell for row in table.rows for cell in row)]
+        if self.note:
+            cells.append(self.note)
+        for cell in cells:
+            validate_inline_syntax(cell, markup, math)
 
 
 class FigureBlock(DocumentNode):

@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import chain, pairwise
 
+from docgen.config.citations import FOOTNOTE_PATTERN
 from docgen.config.document import TableBlock
 from docgen.config.numbering import NumberingPlan
 from docgen.config.resources import TableMerge, TableResource
@@ -48,9 +49,14 @@ def table_parts(block: TableBlock, resource: TableResource, plan: NumberingPlan)
             part_header_merges: list[TableMerge] = []
             col_num_row = 0 if column_numbers else None
         else:
-            prefix = headers + column_numbers
+            part_headers = (
+                [[FOOTNOTE_PATTERN.sub("", cell) for cell in row] for row in headers]
+                if is_continued
+                else headers
+            )
+            prefix = part_headers + column_numbers
             part_header_merges = header_merges
-            col_num_row = len(headers) if column_numbers else None
+            col_num_row = len(part_headers) if column_numbers else None
         shifted_body = [
             merge.model_copy(update={"row": len(prefix) + rel_row})
             for merge, rel_row in body_merges[index]

@@ -22,7 +22,7 @@ from docgen.config.citations import (
 )
 from docgen.config.document import DocumentConfig
 
-_INITIAL = re.compile(r"^(?:[A-Za-zА-Яа-яЁё]\.?)+$")
+_INITIAL = re.compile(r"^(?:[A-Za-zА-Яа-яЁё]\.)+(?:[A-Za-zА-Яа-яЁё]\.?)?$|^[A-Za-zА-Яа-яЁё]\.?$")
 _YEAR = re.compile(r"\b((?:1[5-9]|20)\d{2})\b")
 
 
@@ -41,7 +41,7 @@ def _surname(author: str) -> str:
         return tokens[0].rstrip(",")
     if _INITIAL.fullmatch(tokens[0]):
         return tokens[-1].rstrip(",")
-    if len(tokens) == 2:
+    if len(tokens) >= 2:
         return tokens[-1].rstrip(",")
     return cleaned
 
@@ -97,6 +97,7 @@ class CitationRegistry:
         self._style = style or BibliographyStyle()
         self._numbers: dict[str, int] = {}
         self._labels: dict[str, str] = {}
+        self._year_suffixes: dict[str, str] = {}
 
     @classmethod
     def from_document(cls, config: DocumentConfig) -> CitationRegistry:
@@ -129,6 +130,7 @@ class CitationRegistry:
         totals = Counter(pair for pair in raw.values() if pair[1] is not None)
         seen: Counter[tuple[str, str | None]] = Counter()
         self._labels = {}
+        self._year_suffixes = {}
         for key, (author, year) in raw.items():
             if year is None:
                 self._labels[key] = author
@@ -136,6 +138,7 @@ class CitationRegistry:
                 suffix = _disambiguation_suffix(seen[(author, year)])
                 seen[(author, year)] += 1
                 self._labels[key] = f"{author}, {year}{suffix}"
+                self._year_suffixes[key] = suffix
             else:
                 self._labels[key] = f"{author}, {year}"
 
@@ -158,6 +161,8 @@ class CitationRegistry:
                 f"{num}, {self._style.page_label}{page}" if page else str(num)
                 for num, page in items
             ]
+        # Deduplicate identical entries (e.g. a;b;b;c) before collapsing consecutive ranges.
+        deduped = list(dict.fromkeys(items))
         parts: list[str] = []
         run: list[int] = []
 
@@ -170,12 +175,14 @@ class CitationRegistry:
                 parts.extend(str(value) for value in run)
             run.clear()
 
-        for num, page in items:
+        for num, page in deduped:
             if page is not None:
                 flush()
                 parts.append(f"{num}, {self._style.page_label}{page}")
             elif not run or num == run[-1] + 1:
                 run.append(num)
+            elif num == run[-1]:
+                continue
             else:
                 flush()
                 run.append(num)
@@ -204,6 +211,9 @@ class CitationRegistry:
             return f"{self._style.citation_open}{prefix}{group}{self._style.citation_close}"
 
         return CITATION_PATTERN.sub(replacement, text)
+
+    def format_entry(self, entry: Reference) -> str:
+        return self._style.format_entry(entry, year_suffix=self._year_suffixes.get(entry.id, ""))
 
     def used_entries(self) -> list[tuple[int, Reference]]:
         return [(number, self._references[key]) for key, number in self._numbers.items()]

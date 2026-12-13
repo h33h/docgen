@@ -5,8 +5,10 @@ from .presentation import (
     ContentsSlide,
     FigureSlide,
     FormulaSlide,
+    GallerySlide,
     LinkedSlide,
     OutlineSlide,
+    Panel,
     PresentationSlide,
     SourcesSlide,
     TableSlide,
@@ -29,6 +31,17 @@ def _project(block: dict, origin: LinkedSlide | OutlineSlide | TextSlide | Bulle
     if kind == "figure":
         return FigureSlide(
             type="figure", ref=block["ref"], title=title, caption=block.get("caption"), **common
+        )
+    if kind == "figure_group":
+        return GallerySlide(
+            type="gallery",
+            title=title or block.get("caption"),
+            columns=block.get("columns"),
+            items=[
+                Panel(ref=sub["ref"], caption=sub.get("caption"))
+                for sub in block.get("subfigures", [])
+            ],
+            **common,
         )
     if kind == "formula":
         return FormulaSlide(
@@ -120,7 +133,17 @@ def project_slides(
                 block
                 for block in blocks
                 if block["type"]
-                in {"content", "heading", "paragraph", "numbered_list", "bullet_list", "table", "figure", "formula"}
+                in {
+                    "content",
+                    "heading",
+                    "paragraph",
+                    "numbered_list",
+                    "bullet_list",
+                    "table",
+                    "figure",
+                    "figure_group",
+                    "formula",
+                }
                 and (
                     block.get("role") in slide.roles if slide.roles else block.get("role") or block.get("id")
                 )

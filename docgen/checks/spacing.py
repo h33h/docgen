@@ -12,9 +12,9 @@ _PROTECTED = re.compile(
     re.DOTALL,
 )
 _MEASUREMENT = re.compile(r"(?<![\w.,])(\d+)(?:[.,](\d+))?[ \u00a0]+(?=(?:кг|г|мс|мм|см|км|м|мл|л|пт)\b|%)")
-_INITIALS_BEFORE = re.compile(r"(?<!\w)([А-ЯЁA-Z]\.)[ ]+([А-ЯЁA-Z]\.)[ ]+([А-ЯЁA-Z][а-яёa-z]+)")
+_INITIALS_BEFORE = re.compile(r"(?<![\w\u00a0])([А-ЯЁA-Z]\.)[ ]+([А-ЯЁA-Z]\.)[ ]+([А-ЯЁA-Z][а-яёa-z]+)")
 _INITIALS_AFTER = re.compile(r"([А-ЯЁA-Z][а-яёa-z]+)[ ]+([А-ЯЁA-Z]\.)[ ]+([А-ЯЁA-Z]\.)")
-_COMPACT_INITIALS_BEFORE = re.compile(r"(?<!\w)([А-ЯЁA-Z]\.[А-ЯЁA-Z]\.)[ ]+([А-ЯЁA-Z][а-яёa-z]+)")
+_COMPACT_INITIALS_BEFORE = re.compile(r"(?<![\w\u00a0])([А-ЯЁA-Z]\.[А-ЯЁA-Z]\.)[ ]+([А-ЯЁA-Z][а-яёa-z]+)")
 _COMPACT_INITIALS_AFTER = re.compile(r"([А-ЯЁA-Z][а-яёa-z]+)[ ]+([А-ЯЁA-Z]\.[А-ЯЁA-Z]\.)")
 _COMPOUND_ABBR = re.compile(r"(?<!\w)([Тт]\.)[ ]+(е\.|д\.|п\.)")
 _AND_ABBR = re.compile(r"(?<!\w)([Ии])[ ]+(др\.|пр\.|т\.[ \u00a0]+(?:д\.|п\.))")
@@ -32,10 +32,11 @@ def _quantity(match):
 def _apply_prose_typography(prose: str) -> str:
     prose = _MEASUREMENT.sub(_quantity, prose)
     prose = prose.replace(" - ", " — ")
-    prose = _INITIALS_BEFORE.sub("\\1\u00a0\\2\u00a0\\3", prose)
+    # Bind surname + trailing initials first so sentence-ending initials never glue to the next sentence.
     prose = _INITIALS_AFTER.sub("\\1\u00a0\\2\u00a0\\3", prose)
-    prose = _COMPACT_INITIALS_BEFORE.sub("\\1\u00a0\\2", prose)
     prose = _COMPACT_INITIALS_AFTER.sub("\\1\u00a0\\2", prose)
+    prose = _INITIALS_BEFORE.sub("\\1\u00a0\\2\u00a0\\3", prose)
+    prose = _COMPACT_INITIALS_BEFORE.sub("\\1\u00a0\\2", prose)
     prose = _COMPOUND_ABBR.sub("\\1\u00a0\\2", prose)
     prose = _AND_ABBR.sub("\\1\u00a0\\2", prose)
     return prose
@@ -51,7 +52,9 @@ def normalize(text, typography=False):
         token = match[0]
         index = len(saved)
         saved.append(token)
-        tag = "P" if token.startswith("{{") else "X"
+        # Only value-producing placeholders behave like numbers/identifiers; citations & footnotes do not.
+        is_value_placeholder = token.startswith("{{") and not token.startswith(("{{cite:", "{{footnote:"))
+        tag = "P" if is_value_placeholder else "X"
         return f"{prefix}{tag}{index}\ue005"
 
     masked = _PROTECTED.sub(mask, text)
@@ -75,7 +78,7 @@ def normalize(text, typography=False):
             rebuilt,
         )
         rebuilt = re.sub(
-            rf"(?<!\w)([Сс]\.)[ ]+(?=(?:\d|{placeholder}))",
+            rf"(?<![\w\u00a0])([Сс]\.)[ ]+(?=(?:\d|{placeholder}))",
             "\\1\u00a0",
             rebuilt,
         )

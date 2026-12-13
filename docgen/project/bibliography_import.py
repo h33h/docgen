@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -29,8 +30,51 @@ def _clean_id(raw: str, index: int) -> str:
     return cleaned or f"ref-{index}"
 
 
+_COMBINING_ACCENTS = {
+    '"': "\u0308",
+    "'": "\u0301",
+    "`": "\u0300",
+    "^": "\u0302",
+    "~": "\u0303",
+    "=": "\u0304",
+    ".": "\u0307",
+    "u": "\u0306",
+    "v": "\u030c",
+    "H": "\u030b",
+    "c": "\u0327",
+    "r": "\u030a",
+}
+_TEX_SYMBOL_ACCENT = re.compile(r"\\([\"'`^~=.]|\b[uvHcr])(?:\{([A-Za-z])\}|\s+([A-Za-z])|([A-Za-z]))")
+_TEX_SPECIAL = {
+    r"\ss": "ß",
+    r"\ae": "æ",
+    r"\AE": "Æ",
+    r"\oe": "œ",
+    r"\OE": "Œ",
+    r"\aa": "å",
+    r"\AA": "Å",
+    r"\o": "ø",
+    r"\O": "Ø",
+    r"\l": "ł",
+    r"\L": "Ł",
+}
+_TEX_SPECIAL_RE = re.compile(r"\\(?:ss|AE|ae|OE|oe|AA|aa|O|o|L|l)(?![A-Za-z])")
+
+
+def _decode_tex_accents(text: str) -> str:
+    def accent(match: re.Match[str]) -> str:
+        cmd = match[1]
+        letter = match[2] or match[3] or match[4]
+        return unicodedata.normalize("NFC", letter + _COMBINING_ACCENTS[cmd])
+
+    text = _TEX_SYMBOL_ACCENT.sub(accent, text)
+    text = _TEX_SPECIAL_RE.sub(lambda m: _TEX_SPECIAL[m[0]], text)
+    return text
+
+
 def _clean_tex(value: str) -> str:
-    text = value.replace("---", "—").replace("--", "–")
+    text = _decode_tex_accents(value)
+    text = text.replace("---", "—").replace("--", "–")
     text = (
         text.replace(r"\&", "&")
         .replace(r"\%", "%")
@@ -38,11 +82,9 @@ def _clean_tex(value: str) -> str:
         .replace("~", "\u00a0")
     )
     # Strip protective braces around words/letters while keeping inner text.
-    result: list[str] = []
-    for ch in text:
-        if ch not in "{}":
-            result.append(ch)
-    return " ".join("".join(result).split())
+    result = "".join(ch for ch in text if ch not in "{}")
+    # Preserve \u00a0 (non-breaking space) while collapsing ASCII whitespace.
+    return re.sub(r"[ \t\r\n]+", " ", result).strip()
 
 
 def _parse_year(value: Any) -> int | None:
@@ -71,7 +113,7 @@ def _parse_positive_int(value: Any) -> int | None:
 def _parse_page_range(value: Any) -> str | None:
     if not value:
         return None
-    text = str(value).strip().replace("--", "–").replace("—", "–")
+    text = str(value).strip().replace("---", "–").replace("--", "–").replace("—", "–")
     text = re.sub(r"\s*[–-]\s*", "–", text)
     match = re.fullmatch(r"([1-9]\d*)(?:–([1-9]\d*))?", text)
     if not match:
@@ -151,12 +193,14 @@ def _build_reference(candidate: dict[str, Any], fallback: dict[str, Any]) -> dic
         return model.model_dump(mode="json", exclude_none=True)
 
 
+_BIBTEX_AND = re.compile(r"\s+and\s+", re.IGNORECASE)
+
+
 def _split_bibtex_authors(raw: str) -> list[str]:
     parts: list[str] = []
     depth = 0
     buf: list[str] = []
     i = 0
-    lower = raw.lower()
     while i < len(raw):
         ch = raw[i]
         if ch == "{":
@@ -167,12 +211,12 @@ def _split_bibtex_authors(raw: str) -> list[str]:
             depth = max(0, depth - 1)
             buf.append(ch)
             i += 1
-        elif depth == 0 and lower[i : i + 5] == " and ":
+        elif depth == 0 and ch.isspace() and (match := _BIBTEX_AND.match(raw, i)):
             piece = _clean_tex("".join(buf))
             if piece:
                 parts.append(piece)
             buf.clear()
-            i += 5
+            i = match.end()
         else:
             buf.append(ch)
             i += 1
@@ -239,10 +283,16 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
                 depth += 1
             elif ch == "}":
                 depth = max(0, depth - 1)
-            elif ch == '"' and depth == 0 and (pos == start or text[pos - 1] != "\\"):
-                value = text[start:pos]
-                pos += 1
-                return value
+            elif ch == '"' and depth == 0:
+                backslashes = 0
+                j = pos - 1
+                while j >= start and text[j] == "\\":
+                    backslashes += 1
+                    j -= 1
+                if backslashes % 2 == 0:
+                    value = text[start:pos]
+                    pos += 1
+                    return value
             pos += 1
         raise ValueError("unclosed quoted value in BibTeX entry")
 
@@ -275,10 +325,13 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     index = 0
     while pos < length:
-        at = text.find("@", pos)
-        if at == -1:
+        skip_ws_comments()
+        if pos >= length:
             break
-        pos = at + 1
+        if text[pos] != "@":
+            pos += 1
+            continue
+        pos += 1
         type_match = re.match(r"[A-Za-z]+", text[pos:])
         if not type_match:
             raise ValueError("invalid BibTeX entry type")
@@ -389,8 +442,10 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
                 "pages": _parse_positive_int(fields.get("pages") or fields.get("pagetotal")),
             }
         elif entry_type == "article":
-            issue = _clean_tex(fields["number"]) if fields.get("number") else (
-                _clean_tex(fields["volume"]) if fields.get("volume") else None
+            issue = (
+                _clean_tex(fields.get("number", ""))
+                or _clean_tex(fields.get("volume", ""))
+                or None
             )
             candidate = {
                 **common,
@@ -432,7 +487,7 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
                 "type": "thesis",
                 "authors": authors,
                 "title": title,
-                "degree": _clean_tex(fields["type"]) if fields.get("type") else default_degree,
+                "degree": _clean_tex(fields.get("type", "")) or default_degree,
                 "institution": _clean_tex(fields.get("school") or fields.get("institution", "")) or None,
                 "city": city,
                 "year": year,
@@ -444,10 +499,10 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
                 "type": "patent",
                 "authors": authors,
                 "title": title,
-                "number": _clean_tex(fields["number"]) if fields.get("number") else None,
+                "number": _clean_tex(fields.get("number", "")) or None,
                 "country": _clean_tex(fields.get("nationality") or fields.get("location") or fields.get("address", "")) or None,
                 "year": year,
-                "ipc": _clean_tex(fields["ipc"]) if fields.get("ipc") else None,
+                "ipc": _clean_tex(fields.get("ipc", "")) or None,
             }
         elif entry_type in {"online", "electronic", "misc"} and url and accessed:
             site = _clean_tex(fields.get("organization") or fields.get("howpublished") or fields.get("site", "")) or None
@@ -471,7 +526,7 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
                 publisher=publisher,
                 city=city,
                 year=year,
-                pages=_parse_page_range(fields.get("pages")) or fields.get("pages"),
+                pages=_parse_page_range(fields.get("pages")) or (_clean_tex(fields["pages"]) if fields.get("pages") else None),
                 url=url,
                 fallback_id=ref_id,
             ),
@@ -521,28 +576,47 @@ def parse_ris(text: str) -> list[dict[str, Any]]:
     if not records:
         raise ValueError("no RIS records found")
 
-    entries: list[dict[str, Any]] = []
-    for index, record in enumerate(records, start=1):
-        ris_type = (record.get("TY") or [""])[0].upper()
-        authors = [a for tag in ("AU", "A1") for a in record.get(tag, []) if a] or None
-        title = (record.get("TI") or record.get("T1") or [None])[0]
-        container = (record.get("JO") or record.get("JF") or record.get("T2") or record.get("BT") or [None])[0]
-        city = (record.get("CY") or [None])[0]
-        publisher = (record.get("PB") or [None])[0]
-        year = _parse_year((record.get("PY") or record.get("Y1") or [None])[0])
-        issue = (record.get("IS") or record.get("VL") or [None])[0]
-        sp = (record.get("SP") or [None])[0]
-        ep = (record.get("EP") or [None])[0]
-        page_raw = f"{sp}–{ep}" if sp and ep else sp
-        url = _valid_url((record.get("UR") or [None])[0])
-        accessed = _parse_date((record.get("Y2") or record.get("DA") or [None])[0])
-        language = (record.get("LA") or [None])[0]
+    def _first(rec: dict[str, list[str]], *tags: str) -> str | None:
+        for tag in tags:
+            for item in rec.get(tag, ()):
+                if item and item.strip():
+                    return item.strip()
+        return None
 
-        raw_id = (record.get("ID") or record.get("AN") or [None])[0]
-        if not raw_id:
-            first_author = authors[0].split(",")[0].split()[0] if authors else "ref"
-            raw_id = f"{first_author}-{year or index}"
-        ref_id = _clean_id(raw_id, index)
+    entries: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for index, record in enumerate(records, start=1):
+        ris_type = (_first(record, "TY") or "").upper()
+        authors = [a for tag in ("AU", "A1") for a in record.get(tag, []) if a] or None
+        title = _first(record, "TI", "T1")
+        container = _first(record, "JO", "JF", "T2", "BT")
+        city = _first(record, "CY")
+        publisher = _first(record, "PB")
+        year = _parse_year(_first(record, "PY", "Y1"))
+        issue = _first(record, "IS", "VL")
+        sp = _first(record, "SP")
+        ep = _first(record, "EP")
+        page_raw = f"{sp}–{ep}" if sp and ep else sp
+        url = _valid_url(_first(record, "UR"))
+        accessed = _parse_date(_first(record, "Y2", "DA"))
+        language = _first(record, "LA")
+
+        explicit_id = _first(record, "ID", "AN")
+        if explicit_id:
+            ref_id = _clean_id(explicit_id, index)
+        else:
+            author_token = (
+                next((tok for tok in re.split(r"[\s,]+", authors[0]) if tok), "ref")
+                if authors
+                else "ref"
+            )
+            base_id = _clean_id(f"{author_token}-{year or index}", index)
+            ref_id = base_id
+            suffix = 2
+            while ref_id in seen_ids:
+                ref_id = f"{base_id}-{suffix}"
+                suffix += 1
+        seen_ids.add(ref_id)
 
         common: dict[str, Any] = {"id": ref_id}
         if language:
@@ -717,6 +791,7 @@ def parse_csl_json(text: str) -> list[dict[str, Any]]:
         year = _csl_year(item.get("issued"))
         issue = str(item.get("issue") or item.get("volume") or "").strip() or None
         pages_raw = item.get("page") or item.get("number-of-pages")
+        total_pages = _parse_positive_int(item.get("number-of-pages")) or _parse_positive_int(item.get("page"))
         url = _valid_url(item.get("URL") or item.get("url"))
         accessed = _parse_date(item.get("accessed"))
         language = (
@@ -739,7 +814,7 @@ def parse_csl_json(text: str) -> list[dict[str, Any]]:
                 "city": city,
                 "publisher": publisher,
                 "year": year,
-                "pages": _parse_positive_int(pages_raw),
+                "pages": total_pages,
             }
         elif csl_type in {"article-journal", "article"}:
             candidate = {
@@ -785,7 +860,7 @@ def parse_csl_json(text: str) -> list[dict[str, Any]]:
                 "institution": publisher,
                 "city": city,
                 "year": year,
-                "pages": _parse_positive_int(pages_raw),
+                "pages": total_pages,
             }
         elif csl_type == "patent":
             candidate = {

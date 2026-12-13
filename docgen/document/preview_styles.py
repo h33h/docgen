@@ -97,7 +97,8 @@ def stylesheet(profile: DocumentStyleProfile) -> str:
         style = profile.styles.resolved(role)
         if role == "list" and profile.styles.list.first_line_indent_cm is None:
             style = style.model_copy(update={"first_line_indent_cm": 0})
-        css.append(f".docgen-doc {selector} {{{text_css(style)}}}\n")
+        scoped = ", ".join(f".docgen-doc {part.strip()}" for part in selector.split(","))
+        css.append(f"{scoped} {{{text_css(style)}}}\n")
     for level, override in sorted(lists.levels.items()):
         if override.bullet is not None:
             css.append(f'.docgen-doc ul[data-level="{level}"] li::marker {{content:{css_string(override.bullet + " ")}}}\n')

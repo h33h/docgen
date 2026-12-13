@@ -17,11 +17,54 @@ _INLINE_TAG = re.compile(r"\{\{(?:cite|ref|footnote|field):[^{}]*\}\}")
 _LEADING_PUNCT = ' \t«"\'([—–-'
 _URL = re.compile(r"https?://\S+")
 _ABBR = re.compile(r"(?<![A-Za-zА-Яа-яЁё0-9_])([A-ZА-ЯЁ]{2,})(?![A-Za-zА-Яа-яЁё0-9_])")
-_ROMAN = re.compile(r"^M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$")
+# Only skip unambiguous multi-char Roman numerals (avoid tech acronyms like CI, CD, ML, DL, CV, CLI, MD, DI, DC, MI, XL).
+_SAFE_ROMAN = frozenset(
+    {
+        "II",
+        "III",
+        "IV",
+        "VI",
+        "VII",
+        "VIII",
+        "IX",
+        "XI",
+        "XII",
+        "XIII",
+        "XIV",
+        "XV",
+        "XVI",
+        "XVII",
+        "XVIII",
+        "XIX",
+        "XX",
+        "XXI",
+        "XXII",
+        "XXIII",
+        "XXIV",
+        "XXV",
+        "XXX",
+    }
+)
+_STRUCTURAL_CAPS = frozenset(
+    {
+        "ГЛАВА",
+        "РАЗДЕЛ",
+        "ПРИЛОЖЕНИЕ",
+        "ВВЕДЕНИЕ",
+        "ЗАКЛЮЧЕНИЕ",
+        "СОДЕРЖАНИЕ",
+        "ОГЛАВЛЕНИЕ",
+        "РЕФЕРАТ",
+        "АННОТАЦИЯ",
+        "CHAPTER",
+        "SECTION",
+        "APPENDIX",
+    }
+)
 
 
-def _plain_prose(text: str, markup: str | None = None) -> str:
-    return _INLINE_TAG.sub("", visible_text(text, markup))
+def _plain_prose(text: str, markup: str | None = None, math: str | None = None) -> str:
+    return _INLINE_TAG.sub("", visible_text(text, markup, math))
 
 
 def _block_ref_texts(block, footnotes: dict[str, str], tables: dict | None = None):
@@ -56,15 +99,40 @@ def _block_ref_texts(block, footnotes: dict[str, str], tables: dict | None = Non
 
 
 def referenced_ids(config) -> set[str]:
-    """Collect object references from prose, headings, footnotes, forms, tables, and formulas."""
+    """Collect object references from prose, headings, footnotes, forms, tables, formulas, captions, and glossary."""
     refs: set[str] = set()
     tables = {item.id: item for item in config.resources.tables}
+    figures = {item.id: item for item in config.resources.figures}
     for section in config.sections:
         if section.title:
             refs.update(REF_PATTERN.findall(section.title))
+        if getattr(section, "appendix_status", None):
+            refs.update(REF_PATTERN.findall(section.appendix_status))
+        if isinstance(section, GlossarySection):
+            for entry in section.ordered_entries():
+                for _, fragment in note_fragments(entry.definition, config.footnotes):
+                    refs.update(REF_PATTERN.findall(fragment))
+            continue
         for block in section_blocks(section):
             for text in _block_ref_texts(block, config.footnotes, tables):
                 refs.update(REF_PATTERN.findall(text))
+            if block.type == "table":
+                cap = block.caption if block.caption is not None else tables[block.ref].caption
+                if cap:
+                    refs.update(REF_PATTERN.findall(cap))
+            elif block.type == "figure":
+                cap = block.caption if block.caption is not None else figures[block.ref].caption
+                if cap:
+                    refs.update(REF_PATTERN.findall(cap))
+            elif block.type == "figure_group":
+                if block.caption:
+                    refs.update(REF_PATTERN.findall(block.caption))
+                for sub in block.subfigures:
+                    cap = sub.caption if sub.caption is not None else figures[sub.ref].caption
+                    if cap:
+                        refs.update(REF_PATTERN.findall(cap))
+            elif block.type == "code" and block.caption:
+                refs.update(REF_PATTERN.findall(block.caption))
     return refs
 
 
@@ -105,7 +173,7 @@ def _list_punctuation(blocks, index, path, rules, emit):
         is_last = item_index == len(block.items) - 1
         if is_last and next_is_list and next_level > block.level:
             continue
-        if not is_last or (next_is_list and next_level <= block.level):
+        if not is_last or (next_is_list and next_level < block.level):
             if cfg.item_semicolon and not text.endswith(";"):
                 emit("list_punctuation", item_path, "End non-final list items with a semicolon", "error")
         elif cfg.final_period and not text.endswith("."):
@@ -134,7 +202,9 @@ def _section(section, role, rule, index, seen, emit):
     for j, (name, block) in enumerate(zip(roles, blocks)):
         if name in rule.uppercase_blocks:
             text = ""
-            if block.type in ("paragraph", "heading"):
+            if block.type == "paragraph":
+                text = _plain_prose(block.text, block.markup, block.math)
+            elif block.type == "heading":
                 text = _plain_prose(block.text, block.markup)
             elif block.type in ("numbered_list", "bullet_list"):
                 text = " ".join(_plain_prose(item, block.markup) for item in block.items)
@@ -172,9 +242,12 @@ def _prose_fragments(
 def _is_expanded_at(text: str, start: int, end: int) -> bool:
     before = text[:start]
     after = text[end:]
-    # Pattern 1: "... full phrase (ABBR)" or "... full phrase (далее — ABBR)"
-    if re.search(r"[a-zа-яё][A-Za-zА-Яа-яЁё0-9\s-]*\(\s*(?:(?:далее\s*[—–-]\s*|сокр\.?\s*))?$", before):
-        if re.match(r"\s*(?:[,;.)]|\))", after) and ")" in after.split("(", 1)[0]:
+    # Pattern 1: "... full phrase (ABBR)" or "... «Quoted Phrase» (далее — ABBR)"
+    if re.search(
+        r"[a-zа-яё][A-Za-zА-Яа-яЁё0-9\s«»\"'.,-]*\(\s*(?:(?:далее\s*[—–-]\s*|сокр\.?\s*))?$",
+        before,
+    ):
+        if re.match(r"\s*\)", after):
             return True
     # Pattern 2: "ABBR (Full Expansion)"
     if re.match(r"\s*\([^)]*[a-zа-яё]{2,}[^)]*\)", after):
@@ -221,15 +294,29 @@ def _check_abbreviations(config, rule, emit):
         if isinstance(section, GlossarySection):
             for entry in section.ordered_entries():
                 known.add(entry.term.strip())
+    compound_known = sorted((term for term in known if not term.isalpha()), key=len, reverse=True)
+    compound_pattern = (
+        re.compile(
+            r"(?<![A-Za-zА-Яа-яЁё0-9_])(?:"
+            + "|".join(re.escape(term) for term in compound_known)
+            + r")(?![A-Za-zА-Яа-яЁё0-9_])"
+        )
+        if compound_known
+        else None
+    )
     seen: set[str] = set()
 
-    def scan(text: str, path: str) -> None:
-        # Skip all-caps headings/lines without any lowercase letters.
+    def scan(text: str, path: str, *, allow_bare: bool = False) -> None:
+        # Skip multi-word all-caps headings/lines without any lowercase letters,
+        # but allow bare short abbreviation cells in tables (e.g. "SQL").
         if not any(ch.islower() for ch in text):
-            return
-        for match in _ABBR.finditer(text):
+            stripped = text.strip()
+            if not (allow_bare and _ABBR.fullmatch(stripped) and len(stripped) <= 6):
+                return
+        cleaned = compound_pattern.sub(lambda m: " " * len(m[0]), text) if compound_pattern else text
+        for match in _ABBR.finditer(cleaned):
             abbr = match[1]
-            if abbr in known or abbr in seen or _ROMAN.fullmatch(abbr):
+            if abbr in known or abbr in seen or abbr in _SAFE_ROMAN or abbr in _STRUCTURAL_CAPS:
                 continue
             seen.add(abbr)
             if not _is_expanded_at(text, match.start(1), match.end(1)):
@@ -249,17 +336,25 @@ def _check_abbreviations(config, rule, emit):
         for j, block in enumerate(section_blocks(section)):
             path = f"sections.{index}.content.{j}"
             for text in _abbr_texts(block, config.footnotes, tables):
-                scan(text, path)
+                scan(text, path, allow_bare=block.type == "table")
 
 
-def _check_forbid_unused(config, rule, emit):
+def _check_forbid_unused(
+    config,
+    rule,
+    emit,
+    *,
+    inherited_tables: frozenset[str] = frozenset(),
+    inherited_figures: frozenset[str] = frozenset(),
+    inherited_references: frozenset[str] = frozenset(),
+):
     if not rule.forbid_unused:
         return
     categories = set(rule.forbid_unused)
     if "references" in categories:
         cited = {key for text in iter_citation_text(config) for key in iter_citation_ids(text)}
         for i, ref in enumerate(config.references):
-            if ref.id not in cited:
+            if ref.id not in cited and ref.id not in inherited_references:
                 emit("unused_reference", f"references.{i}", f"Unused source: {ref.id}", "error")
     if "tables" in categories or "figures" in categories:
         used_tables: set[str] = set()
@@ -274,11 +369,11 @@ def _check_forbid_unused(config, rule, emit):
                     used_figures.update(sub.ref for sub in block.subfigures)
         if "tables" in categories:
             for i, item in enumerate(config.resources.tables):
-                if item.id not in used_tables:
+                if item.id not in used_tables and item.id not in inherited_tables:
                     emit("unused_resource", f"resources.tables.{i}", f"Unused table: {item.id}", "error")
         if "figures" in categories:
             for i, item in enumerate(config.resources.figures):
-                if item.id not in used_figures:
+                if item.id not in used_figures and item.id not in inherited_figures:
                     emit("unused_resource", f"resources.figures.{i}", f"Unused figure: {item.id}", "error")
     if "footnotes" in categories:
         used_notes = used_footnote_ids(config)
@@ -295,7 +390,15 @@ def _block_has_content(block) -> bool:
     return True
 
 
-def structure_checks(config, rule, emit):
+def structure_checks(
+    config,
+    rule,
+    emit,
+    *,
+    inherited_tables: frozenset[str] = frozenset(),
+    inherited_figures: frozenset[str] = frozenset(),
+    inherited_references: frozenset[str] = frozenset(),
+):
     seen = set()
     captions = {item.id: item.caption for item in config.resources.figures}
     tables = {item.id: item for item in config.resources.tables}
@@ -407,4 +510,11 @@ def structure_checks(config, rule, emit):
                     "error",
                 )
     _check_abbreviations(config, rule, emit)
-    _check_forbid_unused(config, rule, emit)
+    _check_forbid_unused(
+        config,
+        rule,
+        emit,
+        inherited_tables=inherited_tables,
+        inherited_figures=inherited_figures,
+        inherited_references=inherited_references,
+    )

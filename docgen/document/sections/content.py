@@ -26,13 +26,24 @@ def render_content(section: ContentSection, context: RenderContext) -> None:
         title = section.title
         number = context.plan.number(section)
         appendix_label = None
+        leading_paragraphs = []
         if number and section.role == "appendix":
             appendix_label = f"{context.config.numbering.appendix_label} {number}".strip()
-            context.doc.add_paragraph(appendix_label, style=STYLE_NAMES["appendix_label"])
-        if section.appendix_status:
-            context.doc.add_paragraph(
-                context.resolve(section.appendix_status), style=STYLE_NAMES["appendix_label"]
+            leading_paragraphs.append(
+                context.doc.add_paragraph(appendix_label, style=STYLE_NAMES["appendix_label"])
             )
+        if section.appendix_status:
+            leading_paragraphs.append(
+                context.doc.add_paragraph(
+                    context.resolve(section.appendix_status), style=STYLE_NAMES["appendix_label"]
+                )
+            )
+        heading_breaks = bool(
+            leading_paragraphs
+            and context.config.style_profile.styles.resolved(f"heading_{section.level}").page_break_before
+        )
+        if heading_breaks:
+            leading_paragraphs[0].paragraph_format.page_break_before = True
         if number and section.role != "appendix":
             prefix = context.plan.heading_prefix(section)
             title = f"{prefix} {title}"
@@ -47,6 +58,8 @@ def render_content(section: ContentSection, context: RenderContext) -> None:
             ),
             context,
         )
+        if heading_breaks:
+            context.doc.paragraphs[-1].paragraph_format.page_break_before = False
         if use_tc:
             heading = context.doc.paragraphs[-1]
             toc_text = f"{appendix_label} {heading.text}".strip()

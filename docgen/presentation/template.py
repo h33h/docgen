@@ -110,6 +110,8 @@ def _bind(config, slide, layout, resources):
             continue
         if key == "title":
             kinds = _TITLES
+        elif key == "subtitle" and slide.type == "section_divider":
+            kinds = (PH.SUBTITLE, PH.BODY, PH.OBJECT)
         elif key == "subtitle" and slide.type != "thanks":
             kinds = (PH.SUBTITLE,)
         else:
@@ -169,6 +171,53 @@ def inspect_template(path: Path) -> dict:
         raise ValueError(f"template file not found: {path}")
     try:
         prs = Presentation(BytesIO(resolved.read_bytes()))
+        width = prs.slide_width
+        height = prs.slide_height
+        layouts = []
+        index = 0
+        for master_index, master in enumerate(prs.slide_masters):
+            for layout in master.slide_layouts:
+                placeholders = []
+                for shape in layout.iter_cloneable_placeholders():
+                    ph_type = shape.placeholder_format.type
+                    type_name = getattr(ph_type, "name", str(ph_type))
+                    box = None
+                    if None not in (shape.left, shape.top, shape.width, shape.height) and width and height:
+                        left = max(0, shape.left)
+                        top = max(0, shape.top)
+                        right = min(width, shape.left + shape.width)
+                        bottom = min(height, shape.top + shape.height)
+                        if right > left and bottom > top:
+                            x = min(1.0, max(0.0, round(left / width, 4)))
+                            y = min(1.0, max(0.0, round(top / height, 4)))
+                            w = min(round((right - left) / width, 4), round(1.0 - x, 4))
+                            h = min(round((bottom - top) / height, 4), round(1.0 - y, 4))
+                            if w > 0 and h > 0:
+                                box = {"x": x, "y": y, "width": w, "height": h}
+                    placeholders.append(
+                        {
+                            "idx": shape.placeholder_format.idx,
+                            "name": shape.name,
+                            "type": type_name,
+                            "box": box,
+                        }
+                    )
+                layouts.append(
+                    {
+                        "index": index,
+                        "master_index": master_index,
+                        "name": layout.name,
+                        "placeholders": placeholders,
+                    }
+                )
+                index += 1
+        return {
+            "kind": "pptx",
+            "path": str(resolved),
+            "slide_width_inches": round(width.inches, 4),
+            "slide_height_inches": round(height.inches, 4),
+            "layouts": layouts,
+        }
     except (
         PythonPptxError,
         BadZipFile,
@@ -180,51 +229,3 @@ def inspect_template(path: Path) -> dict:
         AttributeError,
     ) as error:
         raise ValueError(f"invalid PPTX template {path}: {error}") from error
-
-    width = prs.slide_width
-    height = prs.slide_height
-    layouts = []
-    index = 0
-    for master_index, master in enumerate(prs.slide_masters):
-        for layout in master.slide_layouts:
-            placeholders = []
-            for shape in layout.iter_cloneable_placeholders():
-                ph_type = shape.placeholder_format.type
-                type_name = getattr(ph_type, "name", str(ph_type))
-                box = None
-                if None not in (shape.left, shape.top, shape.width, shape.height) and width and height:
-                    left = max(0, shape.left)
-                    top = max(0, shape.top)
-                    right = min(width, shape.left + shape.width)
-                    bottom = min(height, shape.top + shape.height)
-                    if right > left and bottom > top:
-                        box = {
-                            "x": round(left / width, 4),
-                            "y": round(top / height, 4),
-                            "width": round((right - left) / width, 4),
-                            "height": round((bottom - top) / height, 4),
-                        }
-                placeholders.append(
-                    {
-                        "idx": shape.placeholder_format.idx,
-                        "name": shape.name,
-                        "type": type_name,
-                        "box": box,
-                    }
-                )
-            layouts.append(
-                {
-                    "index": index,
-                    "master_index": master_index,
-                    "name": layout.name,
-                    "placeholders": placeholders,
-                }
-            )
-            index += 1
-    return {
-        "kind": "pptx",
-        "path": str(resolved),
-        "slide_width_inches": round(width.inches, 4),
-        "slide_height_inches": round(height.inches, 4),
-        "layouts": layouts,
-    }

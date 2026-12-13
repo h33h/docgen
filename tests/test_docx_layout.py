@@ -143,7 +143,9 @@ def test_appendix_title_alignment_overrides_heading_style_only_here(tmp_path):
     assert chapter.alignment is None
     assert label.text == "Приложение А"
     assert title.alignment == WD_ALIGN_PARAGRAPH.CENTER
-    assert 'style="text-align:center">Приложение А Data' in render(project, lambda _: "")
+    html = render(project, lambda _: "")
+    assert '<p class="appendix-label">Приложение А</p>' in html
+    assert 'style="text-align:center">Data</h1>' in html
 
 
 def test_invalid_title_alignment_rejected(tmp_path):

@@ -65,9 +65,10 @@ def _count(config, limit):
         return sum(block.type == "code" for block in blocks)
     texts = []
     for block in blocks:
-        if block.type in ("paragraph", "bullet_list", "numbered_list"):
-            values = [block.text] if block.type == "paragraph" else block.items
-            texts.extend(FOOTNOTE_PATTERN.sub("", visible_text(value, block.markup)) for value in values)
+        if block.type == "paragraph":
+            texts.append(FOOTNOTE_PATTERN.sub("", visible_text(block.text, block.markup, block.math)))
+        elif block.type in ("bullet_list", "numbered_list"):
+            texts.extend(FOOTNOTE_PATTERN.sub("", visible_text(value, block.markup)) for value in block.items)
     text = " ".join(texts)
     if limit.measure == "characters":
         return len(text)
@@ -89,7 +90,15 @@ def _has_variable(variables: dict, name: str) -> bool:
     return bool(str(value).strip())
 
 
-def _rules(config, rule, emit):
+def _rules(
+    config,
+    rule,
+    emit,
+    *,
+    inherited_tables: frozenset[str] = frozenset(),
+    inherited_figures: frozenset[str] = frozenset(),
+    inherited_references: frozenset[str] = frozenset(),
+):
     for name in rule.required_variables:
         if _has_variable(config.variables, name):
             continue
@@ -163,16 +172,23 @@ def _rules(config, rule, emit):
                         used_figures.add(region.value)
             if "tables" in rule.forbid_unused:
                 for i, item in enumerate(config.resources.tables):
-                    if item.id not in used_tables:
+                    if item.id not in used_tables and item.id not in inherited_tables:
                         emit("unused_resource", f"resources.tables.{i}", f"Unused table: {item.id}", "error")
             if "figures" in rule.forbid_unused:
                 for i, item in enumerate(config.resources.figures):
-                    if item.id not in used_figures:
+                    if item.id not in used_figures and item.id not in inherited_figures:
                         emit("unused_resource", f"resources.figures.{i}", f"Unused figure: {item.id}", "error")
         return
     from .structure import structure_checks
 
-    structure_checks(config, rule, emit)
+    structure_checks(
+        config,
+        rule,
+        emit,
+        inherited_tables=inherited_tables,
+        inherited_figures=inherited_figures,
+        inherited_references=inherited_references,
+    )
     roles = [_role(s) for s in config.sections]
     for role in rule.required_sections:
         if role not in roles:
@@ -206,8 +222,7 @@ def _rules(config, rule, emit):
                             "error",
                         )
                 elif block.type == "code":
-                    is_listing = bool(block.id or block.caption or config.numbering.listings != "off")
-                    if is_listing and (not block.id or block.id not in refs):
+                    if config.numbering.listings != "off" and (not block.id or block.id not in refs):
                         label = block.id or f"#{j + 1}"
                         emit(
                             "missing_mention",
@@ -217,7 +232,15 @@ def _rules(config, rule, emit):
                         )
 
 
-def _document(config, emit, typography):
+def _document(
+    config,
+    emit,
+    typography,
+    *,
+    inherited_tables: frozenset[str] = frozenset(),
+    inherited_figures: frozenset[str] = frozenset(),
+    inherited_references: frozenset[str] = frozenset(),
+):
     used = set()
     resources = ResourceRegistry(config.resources)
     min_dpi = max((r.minimum_image_dpi or 0 for r in config.rules), default=0)
@@ -285,17 +308,18 @@ def _document(config, emit, typography):
     citations = {key for text in iter_citation_text(config) for key in iter_citation_ids(text)}
     seen = set()
     for i, ref in enumerate(config.references):
-        if ref.id not in citations and "references" not in forbid_unused:
+        if ref.id not in citations and ref.id not in inherited_references and "references" not in forbid_unused:
             emit("unused_reference", f"references.{i}", f"Unused source: {ref.id}")
         key = " ".join(config.bibliography_style.format_entry(ref).casefold().split())
         if key in seen:
             emit("duplicate_reference", f"references.{i}", f"Possible duplicate: {ref.id}")
         seen.add(key)
+    inherited_by_key = {"figure": inherited_figures, "table": inherited_tables}
     for key in ("figure", "table"):
         if key + "s" in forbid_unused:
             continue
         for i, item in enumerate(getattr(config.resources, key + "s")):
-            if (key, item.id) not in used:
+            if (key, item.id) not in used and item.id not in inherited_by_key[key]:
                 emit("unused_resource", f"resources.{key}s.{i}", f"Unused {key}: {item.id}")
 
 
@@ -308,13 +332,18 @@ def check(project: LoadedProject, *, typography=False) -> list[Issue]:
         issues.append(Issue(code=code, source=str(source), path=path, message=message, severity=severity))
 
     config = project.config
+    inherited = {
+        "inherited_tables": project.inherited_tables,
+        "inherited_figures": project.inherited_figures,
+        "inherited_references": project.inherited_references,
+    }
     if isinstance(config, DocumentConfig):
-        _document(config, emit, typography)
+        _document(config, emit, typography, **inherited)
     else:
         for path, message in presentation_warnings(config):
             emit("slide_layout", path, message)
     for rule in config.rules:
-        _rules(config, rule, emit)
+        _rules(config, rule, emit, **inherited)
     from docgen.plugins import run_checks
 
     issues.extend(run_checks(project))

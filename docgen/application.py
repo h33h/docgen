@@ -50,6 +50,7 @@ def _peek_kind(path: Path) -> str:
 def _validate_workspace_outputs(projects: list[LoadedProject]) -> None:
     seen_outputs: dict[Path, str] = {}
     outputs: list[Path] = []
+    exports = frozenset().union(*(project.exports for project in projects))
     for project in projects:
         out = project.output_path()
         if out in seen_outputs:
@@ -58,7 +59,29 @@ def _validate_workspace_outputs(projects: list[LoadedProject]) -> None:
             )
         seen_outputs[out] = project.target_name
         outputs.append(out)
-    output_set = set(outputs)
+        for kind, suffix in (("html", ".html"), ("pdf", ".pdf")):
+            if kind in exports:
+                extra = resolve_project_output(project.root, out.with_suffix(suffix))
+                if extra in seen_outputs:
+                    raise ConfigLoadError(
+                        f"duplicate {kind} output path across targets {seen_outputs[extra]!r} and {project.target_name!r}: {extra}"
+                    )
+                seen_outputs[extra] = project.target_name
+        if "speech" in exports and project.config.kind == "presentation":
+            speech_docx = resolve_project_output(project.root, out.with_name(f"{out.stem}-speech.docx"))
+            if speech_docx in seen_outputs:
+                raise ConfigLoadError(
+                    f"duplicate speech output path across targets {seen_outputs[speech_docx]!r} and {project.target_name!r}: {speech_docx}"
+                )
+            seen_outputs[speech_docx] = project.target_name
+            if "html" in exports:
+                speech_html = resolve_project_output(project.root, speech_docx.with_suffix(".html"))
+                if speech_html in seen_outputs:
+                    raise ConfigLoadError(
+                        f"duplicate speech html output path across targets {seen_outputs[speech_html]!r} and {project.target_name!r}: {speech_html}"
+                    )
+                seen_outputs[speech_html] = project.target_name
+    output_set = set(seen_outputs)
     for project in projects:
         if project.config.base_template in output_set:
             raise ConfigLoadError("base_template cannot also be the output")
@@ -67,6 +90,7 @@ def _validate_workspace_outputs(projects: list[LoadedProject]) -> None:
 def load_targets(
     source: Path, only: str | None = None, *, charts_only=False, tool: str | None = None
 ) -> list[LoadedProject]:
+    source_was_dir = Path(source).is_dir()
     source = find_source(source, only or tool)
     raw = read_json(source)
     if isinstance(raw, dict) and raw.get("kind") == "project":
@@ -117,6 +141,8 @@ def load_targets(
     if tool and tool != project.config.kind:
         raise ConfigLoadError(f"expected a {tool} project")
     if only and only != project.config.kind:
+        if source_was_dir and only == source.stem:
+            return [replace(project, name=only)]
         raise ConfigLoadError(f"expected a {only} project")
     return [project]
 

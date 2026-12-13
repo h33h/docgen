@@ -15,5 +15,5 @@ def render_bibliography(section: BibliographySection, context: RenderContext) ->
         )
     for number, reference in context.citations.used_entries():
         prefix = section.prefix.format(number=number)
-        entry = context.config.bibliography_style.format_entry(reference)
+        entry = context.citations.format_entry(reference)
         context.doc.add_paragraph(prefix + entry, style=STYLE_NAMES["bibliography"])

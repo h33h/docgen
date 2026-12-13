@@ -85,9 +85,14 @@ def render_combo(resource: ComboFigure, axes) -> None:
         if options.secondary_ylim:
             line_ax.set_ylim(*options.secondary_ylim)
 
+    mono_lines = ("#111111", "#3a3a3a", "#555555", "#222222")
     for l_idx, (name, values) in enumerate(line_map.items()):
         color_idx = bar_count + l_idx
-        color = colors[color_idx % len(colors)] if colors else (f"C{color_idx}" if not options.monochrome else "black")
+        color = (
+            mono_lines[l_idx % len(mono_lines)]
+            if options.monochrome
+            else (colors[color_idx % len(colors)] if colors else f"C{color_idx}")
+        )
         linestyle = linestyles[l_idx % len(linestyles)] if options.monochrome else "-"
         (line_artist,) = line_ax.plot(
             positions,
@@ -115,6 +120,6 @@ def render_combo(resource: ComboFigure, axes) -> None:
         h1, l1 = axes.get_legend_handles_labels()
         if use_secondary:
             h2, l2 = line_ax.get_legend_handles_labels()
-            axes.legend(h1 + h2, l1 + l2, loc=options.legend)
+            line_ax.legend(h1 + h2, l1 + l2, loc=options.legend)
         else:
             axes.legend(h1, l1, loc=options.legend)

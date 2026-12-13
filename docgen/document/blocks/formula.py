@@ -57,7 +57,7 @@ def render_formula(block: FormulaBlock, context: RenderContext) -> None:
     indent = None
     if prefix_label:
         resolved = context.config.style_profile.styles.resolved("formula_explanation")
-        indent = _prefix_indent(block.explanations_prefix, resolved.font_size_pt, width)
+        indent = _prefix_indent(block.explanations_prefix, resolved.font_size_pt or 11.0, width)
     for index, explanation in enumerate(block.explanations):
         line = context.doc.add_paragraph(style=STYLE_NAMES["formula_explanation"])
         if indent is not None:

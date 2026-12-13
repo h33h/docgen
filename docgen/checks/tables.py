@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from docgen.application import find_source, generate, load_targets
+from docgen.config.citations import FOOTNOTE_PATTERN
 from docgen.config.document import DocumentConfig, TableBlock, section_blocks
 from docgen.config.numbering import plan_document
 from docgen.config.resources import TableResource
@@ -17,7 +19,7 @@ from docgen.project.citations import CitationRegistry
 from docgen.project.markdown import visible_text
 from docgen.resources import ResourceRegistry
 
-from .layout import _compact, _table_issues
+from .layout import _compact, _starts_with_marker, _table_issues, _table_markers
 
 
 def valid_breaks(table: TableResource) -> list[int]:
@@ -31,17 +33,6 @@ def valid_breaks(table: TableResource) -> list[int]:
     return [row_index for row_index in range(1, len(table.rows)) if row_index not in forbidden]
 
 
-def _table_markers(plan, block: TableBlock, table: TableResource, citations: CitationRegistry):
-    markup = block.effective_markup(table)
-    headers = [visible_text(cell, markup) for cell in (table.headers or [])]
-    headers = [citations.replace(plan.resolve(cell)) for cell in headers]
-    header = _compact(" ".join(headers))
-    caption = _compact(plan.caption(block, table.caption))
-    label = _compact(plan.settings.table_continuation_label)
-    number = _compact(plan.number(block) or "")
-    return header, caption, label, number
-
-
 def _first_overflow(
     compact_pages: list[str],
     plan,
@@ -50,30 +41,42 @@ def _first_overflow(
     citations: CitationRegistry,
 ) -> tuple[int, int] | None:
     """Return (part_index, page_index) for the first unlabeled repeated header of this table."""
-    header, caption, label, number = _table_markers(plan, block, table, citations)
+    header, col_nums, caption, label, number = _table_markers(plan, block, table, citations)
     if not (header and caption and label):
         return None
     start_marker = caption + header
-    cont_marker = label + number + header
+    cont_header = col_nums if (block.repeat_column_numbers and col_nums) else header
+    cont_marker = label + number + cont_header
     part_index = -1
-    in_table = False
+    expected_repeat: str | None = None
     for page_idx, text in enumerate(compact_pages):
-        if in_table and text.lstrip("0123456789").startswith(header):
+        if expected_repeat and _starts_with_marker(text, expected_repeat):
             return part_index, page_idx
         if start_marker in text:
             part_index = 0
-            in_table = True
+            expected_repeat = header + col_nums if col_nums else header
         elif part_index >= 0 and cont_marker in text:
             part_index += 1
-            in_table = True
+            expected_repeat = cont_header
         else:
-            in_table = False
+            expected_repeat = None
+    return None
+
+
+def _strip_repeated_marker(overflow_page: str, marker: str) -> str | None:
+    if not marker:
+        return None
+    if overflow_page.startswith(marker):
+        return overflow_page[len(marker) :]
+    match = re.match(rf"^\d{{1,4}}{re.escape(marker)}", overflow_page)
+    if match:
+        return overflow_page[match.end() :]
     return None
 
 
 def _guess_break_index(
     overflow_page: str,
-    header: str,
+    marker: str,
     table: TableResource,
     block: TableBlock,
     plan,
@@ -82,16 +85,15 @@ def _guess_break_index(
     seg_end: int,
     candidates: list[int],
 ) -> int | None:
-    stripped = overflow_page.lstrip("0123456789")
-    if not stripped.startswith(header):
-        return None
-    remainder = stripped[len(header) :]
+    remainder = _strip_repeated_marker(overflow_page, marker)
     if not remainder:
         return None
     markup = block.effective_markup(table)
+    math = block.effective_math(table)
     for row_idx in range(seg_start + 1, seg_end):
         cells = [
-            citations.replace(plan.resolve(visible_text(cell, markup))) for cell in table.rows[row_idx]
+            citations.replace(plan.resolve(visible_text(FOOTNOTE_PATTERN.sub("", cell), markup, math)))
+            for cell in table.rows[row_idx]
         ]
         row_compact = _compact(" ".join(cells))
         if row_compact and remainder.startswith(row_compact):
@@ -141,7 +143,9 @@ def _solve_table(
 
     plan = plan_document(config)
     citations = CitationRegistry.from_document(config)
-    header, _, _, _ = _table_markers(plan, block, table, citations)
+    header, col_nums, _, _, _ = _table_markers(plan, block, table, citations)
+    part0_marker = header + col_nums if col_nums else header
+    cont_marker_header = col_nums if (block.repeat_column_numbers and col_nums) else header
 
     cache: dict[tuple[int, ...], tuple[tuple[int, int] | None, list[str]]] = {}
     has_existing_breaks = bool(block.rows_per_page or block.break_before_rows)
@@ -169,6 +173,8 @@ def _solve_table(
         if overflow is None:
             return breaks
         part_idx, overflow_page_idx = overflow
+        if part_idx < 0 or part_idx > len(breaks):
+            return breaks or None
         seg_start = breaks[part_idx - 1] if part_idx > 0 else 0
         seg_end = breaks[part_idx] if part_idx < len(breaks) else len(table.rows)
         candidates = [b for b in allowed if seg_start < b < seg_end]
@@ -182,8 +188,9 @@ def _solve_table(
 
         lo, hi = 0, len(candidates) - 1
         best: int | None = None
+        guess_marker = part0_marker if part_idx == 0 else cont_marker_header
         guess = _guess_break_index(
-            pages[overflow_page_idx], header, table, block, plan, citations, seg_start, seg_end, candidates
+            pages[overflow_page_idx], guess_marker, table, block, plan, citations, seg_start, seg_end, candidates
         )
         if guess is not None and 0 <= guess <= hi:
             if fits(candidates[guess]):

@@ -171,7 +171,10 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
                         print(f"  {name}: {status[name] or 'not found'}")
                     if status["automation"]:
                         print(f"  macOS Automation: {status['automation']}")
-                print("Detection does not open files. Use --engine microsoft to request macOS Automation access.")
+                if any(status["automation"] for status in info.values()):
+                    print("Detection does not open files. Use --engine microsoft to request macOS Automation access.")
+                else:
+                    print("Detection does not open Office applications.")
             return 0
 
         if args.command == "inspect-template":

@@ -58,11 +58,9 @@ def _file_data_uri(path: Path) -> str:
 def _formula_html(expression: str, math_format: str | None) -> str:
     if math_format == "latex":
         try:
-            from latex2mathml.converter import convert as to_mathml
+            from docgen.config.math import latex_mathml
 
-            mathml = to_mathml(expression)
-            if "<!" not in mathml and "<?" not in mathml:
-                return mathml
+            return latex_mathml(expression)
         except Exception:
             pass
     return escape(expression)
@@ -107,7 +105,7 @@ def _table(profile, table):
                     for r in range(index, index + merge.row_span)
                     for c in range(column, column + merge.column_span)
                 )
-            plain = visible_text(cell, table.markup)
+            plain = visible_text(cell, table.markup, table.math)
             parts.append(f'<{tag}{span} style="{css};background:{color}">{escape(plain)}</{tag}>')
         parts.append("</tr>")
 

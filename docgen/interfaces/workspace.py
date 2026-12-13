@@ -101,11 +101,11 @@ class Workspace:
     def targets(self) -> dict[str, str]:
         result: dict[str, str] = {}
         if len(self.projects) > 1:
-            custom = any(p.name not in (None, "document", "presentation") for p in self.projects)
+            custom = any(p.name not in (None, p.config.kind) for p in self.projects)
             result["all"] = "Все цели" if custom else TARGETS["all"]
         for project in self.projects:
             key = project.target_name
-            if key in TARGETS and project.name in (None, "document", "presentation"):
+            if key in TARGETS and project.name in (None, project.config.kind):
                 result[key] = TARGETS[key]
             else:
                 fmt = "DOCX" if project.config.kind == "document" else "PPTX"

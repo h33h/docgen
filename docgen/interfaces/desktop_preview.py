@@ -68,17 +68,21 @@ class Preview(tk.Canvas):
                 bottom = 28
                 if getattr(section, "title", None):
                     title = self._resolve(section.title)
+                    is_appendix = section.type == "content" and section.role == "appendix"
+                    prefix = self.plan.heading_prefix(section) if section.type == "content" else ""
+                    if is_appendix and prefix:
+                        bottom = self._text(prefix, 28, bottom, width, "appendix_label")
                     if section.type == "content" and section.appendix_status:
                         bottom = self._text(self._resolve(section.appendix_status), 28, bottom, width, "appendix_label")
-                    if section.type == "content" and (prefix := self.plan.heading_prefix(section)):
+                    if prefix and not is_appendix:
                         title = f"{prefix} {title}"
                     level = getattr(section, "level", 1)
                     bottom = self._text(title, 28, bottom, width, f"heading_{level}")
+                elif section.type == "content" and section.appendix_status:
+                    bottom = self._text(self._resolve(section.appendix_status), 28, bottom, width, "appendix_label")
                 if section.type == "bibliography":
                     for n, reference in self.citations.used_entries():
-                        value = section.prefix.format(number=n) + config.bibliography_style.format_entry(
-                            reference
-                        )
+                        value = section.prefix.format(number=n) + self.citations.format_entry(reference)
                         bottom = self._text(value, 28, bottom, width, "bibliography")
                 elif section.type == "glossary":
                     for entry in section.ordered_entries():
@@ -134,7 +138,7 @@ class Preview(tk.Canvas):
                     width=max(1, w),
                     anchor=vertical + horizontal or "center",
                     justify=align,
-                    text=region.value,
+                    text=visible_text(region.value, region.markup),
                     **self._appearance(region.role),
                 )
         if show_slots:
@@ -180,8 +184,10 @@ class Preview(tk.Canvas):
             options["font"] = (family, -min(size, max_size or size), weight, slant)
         return options
 
-    def _table(self, ref, x, y, width, height=None):
+    def _table(self, ref, x, y, width, height=None, *, block=None):
         data = self.resources.table(ref)
+        markup = block.effective_markup(data) if block is not None else data.markup
+        math = block.effective_math(data) if block is not None else data.math
         rows = ([data.headers] if data.headers else []) + data.rows
         column_width = width / len(rows[0])
         row_height = height / len(rows) if height else 24
@@ -206,11 +212,14 @@ class Preview(tk.Canvas):
                     fill=fill or "",
                     outline=outline,
                 )
+                cell_text = visible_text(str(value), markup, math)
+                if isinstance(self.profile, DocumentStyleProfile) and hasattr(self, "citations"):
+                    cell_text = self._resolve(cell_text)
                 self.create_text(
                     left + 3,
                     top + row_height / 2,
                     anchor="w",
-                    text=visible_text(str(value), data.markup)[: max(1, int(column_width / 7))],
+                    text=cell_text[: max(1, int(column_width / 7))],
                     **appearance,
                 )
         return y + len(rows) * row_height + 12
@@ -264,13 +273,19 @@ class Preview(tk.Canvas):
             caption = self.plan.caption(block, self.resources.table(block.ref).caption)
             if caption:
                 y = self._text(self._resolve(caption), 28, y, width, "table_caption")
-            y = self._table(block.ref, 28, y, width)
+            y = self._table(block.ref, 28, y, width, block=block)
             return self._text(self._resolve(block.note), 28, y, width, "note") if block.note else y
         if block.type == "code":
             caption = self.plan.caption(block)
             if caption:
                 y = self._text(self._resolve(caption), 28, y, width, "listing_caption")
-            return self._text(block.code or "", 28, y, width, "code")
+            raw_lines = block.lines()
+            if block.line_numbers and raw_lines:
+                pad = len(str(len(raw_lines)))
+                code_text = "\n".join(f"{n:>{pad}}  {line}" for n, line in enumerate(raw_lines, 1))
+            else:
+                code_text = block.code or ""
+            return self._text(code_text, 28, y, width, "code")
         role = "body"
         if block.type in ("bullet_list", "numbered_list"):
             role = "list"
@@ -299,8 +314,8 @@ class Preview(tk.Canvas):
             value = getattr(block, "text", None) or getattr(block, "expression", None) or block.type
         if block.type == "heading":
             role = f"heading_{block.level}"
-            if number := self.plan.number(block):
-                value = f"{number} {value}"
+            if prefix := self.plan.heading_prefix(block):
+                value = f"{prefix} {value}"
         elif block.type == "formula":
             role = "formula"
         return self._text(self._resolve(value), 28, y, width, role)

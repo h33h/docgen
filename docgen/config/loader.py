@@ -47,6 +47,9 @@ class LoadedProject:
     name: str | None = None
     datasets: dict = field(default_factory=dict, repr=False)
     dataset_units: dict[str, str] = field(default_factory=dict, repr=False)
+    inherited_tables: frozenset[str] = field(default_factory=frozenset, repr=False)
+    inherited_figures: frozenset[str] = field(default_factory=frozenset, repr=False)
+    inherited_references: frozenset[str] = field(default_factory=frozenset, repr=False)
 
     @property
     def target_name(self) -> str:
@@ -151,7 +154,31 @@ def _document_resolver(document: DocumentConfig):
 
 
 def _resolve_resource_captions(document: DocumentConfig) -> DocumentConfig:
-    resolve = _document_resolver(document)
+    from docgen.project.citations import CitationRegistry
+
+    citations = CitationRegistry.from_document(document)
+    numbers = plan_document(document)
+    known_refs = {ref.id for ref in document.references}
+
+    def resolve(value: str) -> str:
+        value = value.replace("{{field:page_count}}", "…").replace("{{field:pages}}", "…")
+        return numbers.resolve(citations.replace(FOOTNOTE_PATTERN.sub("", value)))
+
+    def resolve_optional(value: str) -> str:
+        text = FOOTNOTE_PATTERN.sub("", value).replace("{{field:page_count}}", "…").replace("{{field:pages}}", "…")
+        if "{{cite:" in text:
+            try:
+                if all(cid in known_refs for cid in iter_citation_ids(text)):
+                    text = citations.replace(text)
+            except ValueError:
+                pass
+        if "{{ref:" in text:
+            try:
+                text = numbers.resolve(text)
+            except ValueError:
+                pass
+        return text
+
     used_tables = {
         block.ref
         for section in document.sections
@@ -163,10 +190,10 @@ def _resolve_resource_captions(document: DocumentConfig) -> DocumentConfig:
         updates = {}
         if table.caption:
             updates["caption"] = resolve(table.caption)
-        if table.id in used_tables:
-            if table.headers is not None:
-                updates["headers"] = [resolve(cell) for cell in table.headers]
-            updates["rows"] = [[resolve(cell) for cell in row] for row in table.rows]
+        cell_resolve = resolve if table.id in used_tables else resolve_optional
+        if table.headers is not None:
+            updates["headers"] = [cell_resolve(cell) for cell in table.headers]
+        updates["rows"] = [[cell_resolve(cell) for cell in row] for row in table.rows]
         tables.append(table.model_copy(update=updates) if updates else table)
     figures = [
         figure.model_copy(update={"caption": resolve(figure.caption)}) if figure.caption else figure
@@ -201,8 +228,7 @@ def _document_sources(document: DocumentConfig) -> list[str]:
     from docgen.project.citations import CitationRegistry
 
     citations = CitationRegistry.from_document(document)
-    style = document.bibliography_style
-    return [style.format_entry(entry) for _, entry in citations.used_entries()]
+    return [citations.format_entry(entry) for _, entry in citations.used_entries()]
 
 
 def _slide_sources(document: DocumentConfig):
@@ -219,7 +245,7 @@ def _slide_sources(document: DocumentConfig):
         blocks = item.get("content", []) if section.type == "content" else []
         for block in blocks:
             if block["type"] in ("paragraph", "heading"):
-                block["text"] = resolve(visible_text(block["text"], block.get("markup")))
+                block["text"] = resolve(visible_text(block["text"], block.get("markup"), block.get("math")))
             if block["type"] == "figure":
                 caption = block.get("caption", figure_captions[block["ref"]])
                 if caption:
@@ -261,17 +287,22 @@ def _load(
         template_sources = {} if "template" in raw else None
         raw = inherit(root, raw, "template", (source,), origins=template_sources)
         parent = None
+        raw_parent = None
         if isinstance(raw.get("source_document"), str):
-            parent = _load(
+            raw_parent = _load(
                 resolve_project_path(root, Path(raw["source_document"])),
                 linked=linked or kind,
                 charts_only=charts_only,
                 source_chain=(*source_chain, source),
             )
-            if kind == "presentation":
-                parent = replace(parent, config=_resolve_resource_captions(parent.config))
+            parent = (
+                replace(raw_parent, config=_resolve_resource_captions(raw_parent.config))
+                if kind == "presentation"
+                else raw_parent
+            )
         origins = {}
         style_sources, units, datasets_map, dataset_units_map = {}, {}, {}, {}
+        inherited_ids: dict[str, set[str]] = {}
         data, metrics = prepare(
             source,
             raw,
@@ -282,6 +313,7 @@ def _load(
             units=units,
             datasets_out=datasets_map,
             dataset_units_out=dataset_units_map,
+            inherited_ids_out=inherited_ids,
         )
         if template_sources and isinstance(raw.get("style_profile"), dict):
             for name, origin in style_sources.items():
@@ -313,10 +345,10 @@ def _load(
 
             config = resolve_slides(
                 config,
-                _slide_sources(parent.config) if parent else [],
+                _slide_sources(raw_parent.config) if raw_parent else [],
                 charts_only=charts_only,
-                document_contents=_document_contents(parent.config) if parent else None,
-                document_sources=_document_sources(parent.config) if parent else None,
+                document_contents=_document_contents(raw_parent.config) if raw_parent else None,
+                document_sources=_document_sources(raw_parent.config) if raw_parent else None,
             )
         validate_components(config)
         return LoadedProject(
@@ -329,6 +361,9 @@ def _load(
             metric_units=units,
             datasets=datasets_map,
             dataset_units=dataset_units_map,
+            inherited_tables=frozenset(inherited_ids.get("tables", ())),
+            inherited_figures=frozenset(inherited_ids.get("figures", ())),
+            inherited_references=frozenset(inherited_ids.get("references", ())),
         )
     except ValidationError as error:
         raise validation_error(source, error) from error

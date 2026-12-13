@@ -457,9 +457,19 @@ def _apply_field_edit(
             return raw
         target_container = cur
 
-    # Navigate sub_keys inside target_container
+    # Navigate sub_keys inside target_container (supporting flat dotted keys like "a.b")
     cur = target_container
-    for idx in range(len(sub_keys) - 1):
+    idx = 0
+    last: str | None = None
+    while idx < len(sub_keys):
+        if isinstance(cur, dict):
+            joined = ".".join(sub_keys[idx:])
+            if joined in cur:
+                last = joined
+                break
+        if idx == len(sub_keys) - 1:
+            last = sub_keys[idx]
+            break
         seg = sub_keys[idx]
         if isinstance(cur, dict):
             if seg not in cur:
@@ -471,8 +481,9 @@ def _apply_field_edit(
             cur = cur[_position(int(seg), len(cur))]
         else:
             raise ValueError(f"Невозможно перейти по пути: {'.'.join(sub_keys)}")
+        idx += 1
 
-    last = sub_keys[-1]
+    assert last is not None
     if isinstance(cur, dict):
         if operation == "set":
             cur[last] = value
@@ -562,6 +573,38 @@ class ConfigField:
     ) -> Any:
         if revision is not None and revision != self.revision:
             raise ValueError(_STALE)
+        # Deleting an external rule reference removes the entry from the project's rules list
+        # instead of overwriting the external rule file with [].
+        if (
+            operation == "delete"
+            and self.field == "rules"
+            and not self.keys
+            and not self.sub_keys
+            and self.key_path
+            and self.key_path.strip().isdigit()
+        ):
+            if value is not None:
+                raise ValueError("Операция delete не принимает value.")
+            rule_idx = int(self.key_path.strip())
+            origins: dict[str, str] = {}
+            local_raw = read_json(self.project.source)
+            inherit(self.project.root, local_raw, "template", (self.project.source,), origins=origins)
+            owner = origins.get("rules")
+            cfg_path = resolve_project_path(self.project.root, Path(owner)) if owner else self.project.source
+            cfg_orig = cfg_path.read_bytes()
+            cfg_raw = json.loads(cfg_orig)
+            updated = _apply_field_edit(
+                cfg_raw, ("rules", rule_idx), (), "rules", self.project.config.kind, "delete", None
+            )
+            candidate = json_text(updated)
+            with _LOCK:
+                current = self.open(
+                    self.source, self.field, self.project.target_name, self.key_path, tool=self.tool
+                )
+                if current.revision != self.revision:
+                    raise ValueError(_STALE)
+                save_candidate(self.source, self.tool, cfg_path, cfg_orig, candidate)
+            return updated
         raw = json.loads(self.original)
         updated = _apply_field_edit(
             raw, self.keys, self.sub_keys, self.field, self.project.config.kind, operation, value
@@ -652,7 +695,26 @@ def apply_batch(
                 elif parent is not None:
                     raise ValueError(f"operations[{op_index}]: {subject} does not take parent")
                 with proposed_files(working):
-                    file_path, keys = _locate(project, subject, parent)
+                    if subject == "blocks":
+                        sec_path, sec_keys = _owner(project, "sections", None)
+                        sec_list = _items(read_json(sec_path), sec_keys)
+                        sec_obj = sec_list[_position(parent, len(sec_list))]
+                        if not isinstance(sec_obj, dict) or sec_obj.get("type") != "content":
+                            raise ValueError("Блоки есть только у разделов content.")
+                        if isinstance(sec_obj.get("content_file"), str):
+                            file_path = resolve_project_path(project.root, Path(sec_obj["content_file"]))
+                            keys: tuple[str | int, ...] = ()
+                        else:
+                            file_path, keys = sec_path, (*sec_keys, parent, "content")
+                    elif subject == "components":
+                        slide_path, slide_keys = _owner(project, "slides", None)
+                        slide_list = _items(read_json(slide_path), slide_keys)
+                        slide_obj = slide_list[_position(parent, len(slide_list))]
+                        if not isinstance(slide_obj, dict) or slide_obj.get("type") != "composition":
+                            raise ValueError("Компоненты есть только у слайдов composition.")
+                        file_path, keys = slide_path, (*slide_keys, parent, "components")
+                    else:
+                        file_path, keys = _locate(project, subject, parent)
                 if file_path.name.lower().endswith(".csl.json") or file_path.suffix.lower() not in (
                     {".json", ".markdown", ".md"} if subject == "blocks" else {".json"}
                 ):
@@ -694,8 +756,24 @@ def apply_batch(
                 required = "document" if field_name == "footnotes" else None
                 project = _pick_target(projects, op.get("target"), required)
                 key_path = op.get("key_path")
+                operation = op.get("operation", "set")
                 with proposed_files(working):
                     file_path, keys, sub_keys = _locate_config_field(project, field_name, key_path)
+                    if (
+                        operation == "delete"
+                        and field_name == "rules"
+                        and not keys
+                        and not sub_keys
+                        and key_path
+                        and key_path.strip().isdigit()
+                    ):
+                        rule_idx = int(key_path.strip())
+                        origins: dict[str, str] = {}
+                        inherit(project.root, read_json(project.source), "template", (project.source,), origins=origins)
+                        owner = origins.get("rules")
+                        file_path = resolve_project_path(project.root, Path(owner)) if owner else project.source
+                        keys = ("rules", rule_idx)
+                        sub_keys = ()
                 if file_path.suffix.lower() != ".json":
                     raise ValueError("Редактировать можно только JSON-файлы.")
                 orig_bytes = snap(file_path)
@@ -704,7 +782,6 @@ def apply_batch(
                 if op.get("revision") is not None and op["revision"] != init_rev:
                     raise ValueError(_STALE)
                 raw = json.loads(working[file_path])
-                operation = op.get("operation", "set")
                 updated = _apply_field_edit(
                     raw, keys, sub_keys, field_name, project.config.kind, operation, op.get("value")
                 )
@@ -723,15 +800,23 @@ def apply_batch(
             if not isinstance(revisions, dict):
                 raise ValueError("revisions must be an object mapping file paths to revision hashes")
             base_dir = root or source.parent
+            allowed_files = set(originals) | {p.source for p in projects}
+            for p in projects:
+                allowed_files.update(d.resolve(strict=False) for d in p.dependencies)
             for rev_key, expected in revisions.items():
-                rev_path = resolve_project_path(base_dir, Path(rev_key))
+                rel = Path(rev_key)
+                if not str(rev_key).strip() or rel.is_absolute() or ".." in rel.parts:
+                    raise ValueError("use a workspace-relative path without '..'")
+                rev_path = resolve_project_path(base_dir, rel)
+                if rev_path not in allowed_files or not rev_path.is_file():
+                    raise ValueError(f"Файл не относится к проекту: {rev_key}")
                 orig_bytes = originals.get(rev_path)
                 if orig_bytes is None:
                     orig_bytes = rev_path.read_bytes()
                     watch_unchanged[rev_path] = orig_bytes
                 valid = set(observed_revs.get(rev_path, set()))
                 valid.add(sha256(orig_bytes).hexdigest())
-                # Also accept valid top-level collection/field revisions for this file
+                # Also accept valid top-level and inline child collection/field revisions for this file.
                 valid.add(_revision_token(rev_path, (), orig_bytes))
                 for key_tuple in (
                     ("sections",),
@@ -748,6 +833,21 @@ def apply_batch(
                     ("rules",),
                 ):
                     valid.add(_revision_token(rev_path, key_tuple, orig_bytes))
+                if rev_path.suffix.lower() == ".json":
+                    try:
+                        parsed_orig = json.loads(orig_bytes)
+                    except ValueError:
+                        parsed_orig = None
+                    if isinstance(parsed_orig, dict):
+                        if isinstance(parsed_orig.get("sections"), list):
+                            for idx in range(len(parsed_orig["sections"])):
+                                valid.add(_revision_token(rev_path, ("sections", idx, "content"), orig_bytes))
+                        if isinstance(parsed_orig.get("slides"), list):
+                            for idx in range(len(parsed_orig["slides"])):
+                                valid.add(_revision_token(rev_path, ("slides", idx, "components"), orig_bytes))
+                        if isinstance(parsed_orig.get("rules"), list):
+                            for idx in range(len(parsed_orig["rules"])):
+                                valid.add(_revision_token(rev_path, ("rules", idx), orig_bytes))
                 if expected not in valid:
                     raise ValueError(_STALE)
 

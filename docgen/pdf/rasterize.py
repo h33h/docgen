@@ -24,7 +24,11 @@ def _rasterize_pypdfium2(pdf_path: Path, page_numbers: list[int], targets: list[
             page = doc[number - 1]
             try:
                 bitmap = page.render(scale=scale)
-                bitmap.to_pil().save(out, format="PNG")
+                try:
+                    bitmap.to_pil().save(out, format="PNG")
+                finally:
+                    if hasattr(bitmap, "close"):
+                        bitmap.close()
             finally:
                 page.close()
     finally:
@@ -88,27 +92,32 @@ def _rasterize_gs(pdf_path: Path, page_numbers: list[int], targets: list[Path], 
     exe = shutil.which("gs") or shutil.which("gswin64c") or shutil.which("gswin32c")
     if not exe:
         return False
-    for number, out in zip(page_numbers, targets):
-        result = subprocess.run(
-            [
-                exe,
-                "-q",
-                "-dSAFER",
-                "-dBATCH",
-                "-dNOPAUSE",
-                "-sDEVICE=png16m",
-                f"-r{dpi}",
-                f"-dFirstPage={number}",
-                f"-dLastPage={number}",
-                f"-sOutputFile={out}",
-                str(pdf_path),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        if result.returncode or not out.is_file():
-            raise RuntimeError(f"Ghostscript failed: {result.stderr.strip() or 'missing PNG'}")
+    # Write to a clean temp filename first so Ghostscript never interprets '%' in target paths.
+    with TemporaryDirectory(prefix="docgen-gs-") as tmp:
+        root = Path(tmp)
+        for number, out in zip(page_numbers, targets):
+            generated = root / f"page-{number}.png"
+            result = subprocess.run(
+                [
+                    exe,
+                    "-q",
+                    "-dSAFER",
+                    "-dBATCH",
+                    "-dNOPAUSE",
+                    "-sDEVICE=png16m",
+                    f"-r{dpi}",
+                    f"-dFirstPage={number}",
+                    f"-dLastPage={number}",
+                    f"-sOutputFile={generated}",
+                    str(pdf_path),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            if result.returncode or not generated.is_file():
+                raise RuntimeError(f"Ghostscript failed: {result.stderr.strip() or 'missing PNG'}")
+            shutil.copyfile(generated, out)
     return True
 
 
@@ -154,8 +163,11 @@ def rasterize_pdf(
             _rasterize_gs,
             _rasterize_sips,
         ):
-            if backend(pdf_path, page_numbers, staged, dpi):
-                return outputs
+            try:
+                if backend(pdf_path, page_numbers, staged, dpi):
+                    return outputs
+            except subprocess.TimeoutExpired as error:
+                raise RuntimeError("PDF rasterization timed out") from error
         raise RuntimeError(
             "PDF-to-PNG rasterization requires pdftoppm, mutool, Ghostscript, pypdfium2, PyMuPDF, or macOS sips"
         )

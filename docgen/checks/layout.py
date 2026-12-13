@@ -2,6 +2,7 @@
 
 import re
 
+from docgen.config.citations import FOOTNOTE_PATTERN
 from docgen.config.document import section_blocks
 from docgen.pdf import PdfRenderer, resolve
 from docgen.project.markdown import visible_text
@@ -15,6 +16,37 @@ def _compact(text):
     return "".join(char for char in text.casefold() if char.isalnum())
 
 
+def _starts_with_marker(page_text: str, marker: str) -> bool:
+    if not marker:
+        return False
+    if page_text.startswith(marker):
+        return True
+    # Allow a 1-4 digit header page number preceding the repeated table header.
+    return bool(re.match(rf"^\d{{1,4}}{re.escape(marker)}", page_text))
+
+
+def _table_markers(plan, block, table, citations=None):
+    markup = block.effective_markup(table)
+    math = block.effective_math(table)
+    headers = []
+    for cell in table.headers or []:
+        cleaned = FOOTNOTE_PATTERN.sub("", cell)
+        plain = visible_text(cleaned, markup, math)
+        if citations is not None:
+            plain = citations.replace(plan.resolve(plain))
+        headers.append(plain)
+    header = _compact(" ".join(headers))
+    col_nums = (
+        _compact(" ".join(str(i) for i in range(1, len(table.rows[0]) + 1)))
+        if block.number_columns
+        else ""
+    )
+    caption = _compact(plan.caption(block, table.caption))
+    label = _compact(plan.settings.table_continuation_label)
+    number = _compact(plan.number(block) or "")
+    return header, col_nums, caption, label, number
+
+
 def _slide_issues(config, pages, warn):
     from docgen.config.presentation_layout import slide_regions
 
@@ -26,9 +58,14 @@ def _slide_issues(config, pages, warn):
     for i, (slide, page) in enumerate(zip(config.slides, slides)):
         text = _compact(page)
         for region in slide_regions(config, slide, resources):
-            if region.name == "custom" or region.role in {"figure", "table", "rule"}:
+            if (
+                region.name == "custom"
+                or region.role in {"figure", "table", "rule", "logo"}
+                or (region.role == "formula" and region.math == "latex")
+            ):
                 continue
-            if _compact(region.value) not in text:
+            expected = visible_text(region.value, region.markup)
+            if _compact(expected) not in text:
                 yield warn(
                     "missing_text", f"slides.{i}.{region.name}", "Cannot find region text in rendered slide"
                 )
@@ -37,23 +74,25 @@ def _slide_issues(config, pages, warn):
 def _table_issues(pages, plan, block, table, path, warn, citations=None):
     # Only flag a repeated header following an identifiable table fragment.
     # A missing header alone is not reliable evidence of a page break.
-    markup = block.effective_markup(table)
-    headers = [visible_text(cell, markup) for cell in (table.headers or [])]
-    if citations is not None:
-        headers = [citations.replace(plan.resolve(cell)) for cell in headers]
-    header = _compact(" ".join(headers))
-    caption = _compact(plan.caption(block, table.caption))
-    label = _compact(plan.settings.table_continuation_label)
+    header, col_nums, caption, label, number = _table_markers(plan, block, table, citations)
     if not (header and caption and label):
         return
-    in_table = False
+    start_marker = caption + header
+    cont_header = col_nums if (block.repeat_column_numbers and col_nums) else header
+    cont_marker = label + number + cont_header
+    expected_repeat: str | None = None
     for index, text in enumerate(pages, 1):
-        if in_table and text.lstrip("0123456789").startswith(header):
+        if expected_repeat and _starts_with_marker(text, expected_repeat):
             yield warn(
                 "table_continuation", path, f"Page {index}: repeated header without a continuation label"
             )
             continue
-        in_table = caption + header in text or label + _compact(plan.number(block) or "") + header in text
+        if start_marker in text:
+            expected_repeat = header + col_nums if col_nums else header
+        elif cont_marker in text:
+            expected_repeat = cont_header
+        else:
+            expected_repeat = None
 
 
 def layout_issues(project, pages, *, renderer: PdfRenderer | None = None):
@@ -81,7 +120,7 @@ def layout_issues(project, pages, *, renderer: PdfRenderer | None = None):
             number = plan.number(section)
             resolved = citations.replace(plan.resolve(section.title))
             title = (number + " " if number else "") + resolved
-            headings[" ".join(title.split())] = f"sections.{i}"
+            headings[" ".join(title.split()).casefold()] = f"sections.{i}"
         for j, node in enumerate(section_blocks(section)):
             path = f"sections.{i}.content.{j}"
             if node.type == "table":
@@ -90,7 +129,7 @@ def layout_issues(project, pages, *, renderer: PdfRenderer | None = None):
                 number = plan.number(node)
                 resolved = citations.replace(plan.resolve(visible_text(node.text, node.markup)))
                 title = (number + " " if number else "") + resolved
-                headings[" ".join(title.split())] = path
+                headings[" ".join(title.split()).casefold()] = path
     for i, page in enumerate(pages, 1):
         lines = [line.strip() for line in page.splitlines() if line.strip()]
         if lines and lines[-1].isdigit():
@@ -99,10 +138,10 @@ def layout_issues(project, pages, *, renderer: PdfRenderer | None = None):
             yield warn("empty_page", f"pages.{i}", "No extractable text on page (check figures and breaks)")
         for line in lines[-min_lines:] if min_lines else ():
             title = re.sub(r"\s+", " ", line)
-            if title in headings:
+            if title.casefold() in headings:
                 yield warn(
                     "short_after_heading",
-                    headings[title],
+                    headings[title.casefold()],
                     f"Page {i}: fewer than {min_lines} text lines after {title!r}",
                 )
 
@@ -142,7 +181,7 @@ def page_limits(project, pages):
     config = project.config
     plan = plan_document(config)
     citations = CitationRegistry.from_document(config)
-    page_lines = [{" ".join(line.split()) for line in page.splitlines()} for page in pages]
+    page_lines = [{" ".join(line.split()).casefold() for line in page.splitlines()} for page in pages]
     starts = {}
     start = 0
     for i, section in enumerate(config.sections):
@@ -155,7 +194,7 @@ def page_limits(project, pages):
         if i and config.sections[i - 1].type == "toc" and _starts_on_new_page(config, config.sections[i - 1], section):
             search_from = min(start + 1, len(page_lines))
         for index in range(search_from, len(page_lines)):
-            if " ".join(text.split()) in page_lines[index]:
+            if " ".join(text.split()).casefold() in page_lines[index]:
                 starts[i] = start = index
                 break
     for rule in config.rules:
