@@ -21,12 +21,19 @@ Run `docgen <command> --help` for full flags on any command (or `python -m docge
 | `document` | `python -m pip install '.[document]'` | Base + Word (`.docx`) generator (`python-docx`, `XlsxWriter`) |
 | `presentation` | `python -m pip install '.[presentation]'` | Base + PowerPoint (`.pptx`) generator (`python-pptx`, `XlsxWriter`) |
 | `math` | `python -m pip install '.[math]'` | LaTeX-to-Office-Math conversion (`latex2mathml`, `mathml2omml`) |
+| `highlight` | `python -m pip install '.[highlight]'` | Syntax highlighting for DOCX/PPTX/HTML code listings (`Pygments`) |
 | `mcp` | `python -m pip install '.[mcp]'` | Local stdio MCP server (`docgen mcp`) |
 | `all` | `python -m pip install '.[all]'` | All of the above |
 
-### Scripting, `--json` & exit codes
+### Scripting, `--json`, profiles, caching & release outputs
 
-`validate`, `check`, `inspect`, `inspect-template`, `preview`, `build`, `doctor`, and `engines list` support `--json` for structured stdout output.
+`validate`, `check`, `inspect`, `inspect-template`, `extract-style`, `preview`, `build`, `bundle`, `doctor`, and `engines list` support `--json` for structured stdout output.
+
+- **Profiles, tags & variables:** Pass `--profile <name>`, repeatable `--tag <tag>`, `--exclude-tag <tag>`, and `--var KEY=VALUE` (including nested dotted keys) to `build`, `preview`, `check`, `validate`, `inspect`, `watch`, `serve`, and `bundle` without modifying source files on disk.
+- **Reproducible bundling & release manifests:** Run `docgen bundle ./report -o ./archive.zip [--only <target>]` to package a project and all tracked inputs (`project.dependencies`) with zip-slip protection, and `docgen build ./report --release-manifest` (or `"manifest"` in `Workspace.exports`) to atomically write `release-manifest.json` containing sizes, SHA-256 checksums, `docgen` version, active profile, and computed metrics.
+- **Chart render cache:** Rendered PNG/SVG charts are cached locally by content SHA-256 (override directory via `DOCGEN_CACHE_DIR`; pass `--no-cache` to `build`, `preview`, `check`, `watch`, `serve`, or `charts export` to force re-rendering).
+- **Onboarding commands:** `docgen extract-style <template.docx|pptx> [-o style.json]` extracts validated style profiles; `docgen import docx <file.docx> -o <dir>` and `docgen import markdown <file.md> -o <dir>` convert existing drafts into validated projects.
+- **Live preview server:** `docgen serve [config] [--host 127.0.0.1] [--port 8765] [--speech] [--open]` serves in-memory tabs over stdlib HTTP + SSE with strict CSP.
 
 | Exit code | Meaning |
 |---|---|
@@ -141,7 +148,7 @@ batch = await client.call_tool("batch_edit", {
 ### Collection & operation rules
 
 - **Target scope:** Pass the directory containing `project.json` for paired projects so preflight checks both targets (passing a single JSON file checks only that target; default `path` is the workspace root).
-- **Supported collections (0-based indexes):** `sections`, `blocks` (`parent` = section index), `slides`, `components` (`parent` = source slide index), `charts` (`resources.figures`, including images), `tables`, and `references`. Edit shared resources through the document that owns them.
+- **Supported collections (0-based indexes):** `sections`, `blocks` (`parent` = section index), `glossary` (`parent` = glossary section index), `slides`, `components` (`parent` = source slide index), `charts` (`resources.figures`, including images), `tables`, and `references`. Edit shared resources through the document that owns them.
 - **`edit_collection` operations:**
   - `add`: appends by default, or inserts before `index`
   - `update`: merges top-level keys from `item`

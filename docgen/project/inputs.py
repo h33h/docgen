@@ -57,6 +57,7 @@ def prepare(
     datasets_out=None,
     dataset_units_out=None,
     inherited_ids_out=None,
+    variable_overrides=None,
 ):
     root = source.parent
     data = raw.copy()
@@ -98,11 +99,14 @@ def prepare(
             rules.append(rule)
         data["rules"] = rules
 
+    profiles = data.pop("profiles", None)
     variables = data.pop("variables", {})
     if not isinstance(variables, dict):
         raise ConfigLoadError("variables must be an object")
     if inherited:
         variables = merge(inherited.config.variables, variables)
+    if variable_overrides:
+        variables = merge(variables, variable_overrides)
     metrics = dict(inherited.metrics) if inherited else {}
     if "style_profile" in data:
         data["style_profile"] = profile(data["style_profile"], root, source, style_type, style_sources)
@@ -186,6 +190,8 @@ def prepare(
                 ref.id for ref in inherited.config.references
             )
     data["variables"] = variables
+    if profiles is not None:
+        data["profiles"] = profiles
     if isinstance(data.get("sections"), list):
         for i, section in enumerate(data["sections"]):
             if (

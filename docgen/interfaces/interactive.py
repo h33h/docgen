@@ -17,6 +17,7 @@ from textual.widgets import (
     Header,
     Input,
     Log,
+    OptionList,
     Select,
     Static,
     TextArea,
@@ -178,7 +179,8 @@ class DocgenApp(App):
     #tree {width: 31%; background: #152331; margin-right: 1; padding: 0 1}
     #details {width: 1fr}
     #summary {height: auto; min-height: 2; color: #77dfcc}
-    #actions {grid-size: 3 2; grid-gutter: 0 1; height: 6}
+    #actions {grid-size: 3 3; grid-gutter: 0 1; height: auto}
+    #issues {height: auto; max-height: 6; background: #18293a; margin-bottom: 1}
     #log {height: 1fr; min-height: 2; background: #152331; padding: 0 1}
     #status {height: 1; margin: 1 0 0 0; text-style: bold; color: #77dfcc}
     #status.failed {color: #ff9988}
@@ -210,6 +212,7 @@ class DocgenApp(App):
             yield Button("Структура", id="structure", disabled=True)
             yield Button("Экспорт", id="export", disabled=True)
             yield Select([("Формат", "none")], disabled=True, id="target", allow_blank=False)
+            yield Select([("Профиль · по умолчанию", "")], value="", disabled=True, id="profile", allow_blank=False)
         yield Static("Локальная сборка", markup=False, id="location")
         with Horizontal(id="body"):
             yield Tree("Структура", id="tree")
@@ -217,13 +220,15 @@ class DocgenApp(App):
                 yield Static("Создайте проект или откройте папку с конфигурацией.", id="summary")
                 with Grid(id="actions", disabled=True):
                     for key, label in ACTIONS.items():
-                        yield Button(label, id=key)
+                        yield Button(label, id=key, compact=True)
                 yield Static("Начало работы", id="status", markup=False)
+                yield OptionList(id="issues")
                 yield Log(max_lines=500, id="log")
         yield Footer()
 
     def on_mount(self):
         self.query_one("#tree").display = self.size.width >= 70
+        self.query_one("#issues").display = False
         self.query_one(Log).write_line("F2  Выбрать папку или JSON-файл\nF3  Создать проект из шаблона")
         if self.initial.is_dir() and not any(
             (self.initial / name).is_file() for name in ("project.json", "document.json", "presentation.json")
@@ -239,6 +244,23 @@ class DocgenApp(App):
     def _active(self):
         return not self.busy and self.screen is self.screen_stack[0]
 
+    def _refresh_issues(self):
+        issues_widget = self.query_one("#issues", OptionList)
+        issues = self.state.last_issues
+        if issues:
+            issues_widget.set_options(
+                [
+                    Text(
+                        f"{'×' if i.severity == 'error' else '!'}  {Path(i.source).name} · {i.path}  {i.message}"
+                    )
+                    for i in issues
+                ]
+            )
+            issues_widget.display = True
+        else:
+            issues_widget.clear_options()
+            issues_widget.display = False
+
     def _refresh_view(self):
         tree = self.query_one("#tree", Tree)
         tree.clear()
@@ -250,10 +272,18 @@ class DocgenApp(App):
         target = self.query_one("#target", Select)
         previous = target.value
         choices = self.state.targets
-        target.set_options([(value, key) for key, value in choices.items()])
-        target.value = previous if previous in choices else next(iter(choices))
+        with target.prevent(Select.Changed):
+            target.set_options([(value, key) for key, value in choices.items()])
+            target.value = previous if previous in choices else next(iter(choices))
+        profile = self.query_one("#profile", Select)
+        profile_choices = self.state.profiles
+        active_profile = self.state.profile or ""
+        with profile.prevent(Select.Changed):
+            profile.set_options([(value, key) for key, value in profile_choices.items()])
+            profile.value = active_profile if active_profile in profile_choices else ""
         self.query_one("#location", Static).update(str(self.state.source))
         self.query_one("#summary", Static).update(self.state.summary)
+        self._refresh_issues()
 
     def _toggle(self, busy: bool):
         self.busy = busy
@@ -262,6 +292,7 @@ class DocgenApp(App):
         self.query_one("#export").disabled = busy or not self.state.projects
         self.query_one("#structure").disabled = busy or not self.state.projects
         self.query_one("#target").disabled = busy or len(self.state.projects) <= 1
+        self.query_one("#profile").disabled = busy or len(self.state.profiles) <= 1
 
     def _status(self, label: str, *lines: str, error=False):
         status = self.query_one("#status", Static)
@@ -270,13 +301,13 @@ class DocgenApp(App):
         self.query_one(Log).clear().write_lines(lines)
 
     @work
-    async def _execute(self, title, function, *args, refresh=False):
+    async def _execute(self, title, function, *args, refresh=False, **kwargs):
         if not self._active():
             return
         self._toggle(True)
         self._status(title + "…")
         try:
-            lines = await asyncio.to_thread(function, *args)
+            lines = await asyncio.to_thread(function, *args, **kwargs)
             if refresh:
                 self._refresh_view()
             self._status(title, *lines)
@@ -301,17 +332,41 @@ class DocgenApp(App):
         if self._active():
             self.push_screen(ProjectDialog(self.state.templates), self._open)
 
-    def action_structure(self):
+    def action_structure(self, target=None, initial_key: str | None = None, initial_index: int = 0):
         if self._active() and self.state.projects:
             from .structure import Structure
             from .terminal_editor import StructureEditor
 
+            chosen_target = target if target is not None else self.query_one("#target", Select).value
             try:
-                view = Structure(self.state, self.query_one("#target", Select).value)
+                view = Structure(
+                    self.state, chosen_target, initial_key=initial_key, initial_index=initial_index
+                )
             except ERRORS as error:
                 self._status("Ошибка", str(error), error=True)
             else:
                 self.push_screen(StructureEditor(view), self._edited)
+
+    def open_issue(self, index: int):
+        """Open the structure or field editor focused on the given check issue index."""
+        if not self._active() or index < 0 or index >= len(self.state.last_issues):
+            return
+        from .structure import resolve_issue_location
+
+        issue = self.state.last_issues[index]
+        location = resolve_issue_location(self.state, issue)
+        if location is None:
+            return
+        kind, target, key, item_index = location
+        if kind == "field":
+            try:
+                edit = self.state.edit(key, target)
+            except ERRORS as error:
+                self._status("Ошибка", str(error), error=True)
+            else:
+                self.push_screen(Editor(edit, key), self._edited)
+        else:
+            self.action_structure(target=target, initial_key=key, initial_index=item_index or 0)
 
     def action_export(self):
         if self._active() and self.state.projects:
@@ -324,7 +379,7 @@ class DocgenApp(App):
 
     def _edited(self, path):
         if path:
-            self._execute("Сохранено", self.state.open, self.state.source, refresh=True)
+            self._execute("Сохранено", self.state.open, self.state.source, refresh=True, keep_profile=True)
 
     def action_task(self, key: str):
         if not self._active() or not self.state.projects:
@@ -339,6 +394,16 @@ class DocgenApp(App):
                 self.push_screen(Editor(edit, key), self._edited)
         else:
             self._execute(ACTIONS[key], self.state.perform, key, target, refresh=True)
+
+    def on_select_changed(self, event: Select.Changed):
+        if event.select.id == "profile" and self._active() and self.state.projects:
+            chosen = event.value or None
+            if chosen != self.state.profile:
+                self._execute("Профиль", self.state.set_profile, chosen, refresh=True)
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected):
+        if event.option_list.id == "issues":
+            self.open_issue(event.option_index)
 
     def on_tree_node_selected(self, event: Tree.NodeSelected):
         if event.node.data and self._active():

@@ -89,6 +89,8 @@ def presets(collection, items):
         return _charts(key)
     if subject == "tables":
         return {"Таблица": {"id": key, "headers": ["Название", "Значение"], "rows": [["А", "10"]]}}
+    if subject == "glossary":
+        return {"Термин": {"term": "Новый термин", "definition": "Определение термина"}}
     if subject == "references":
         return {
             "Описание": {"id": key, "text": "Источник"},
@@ -102,6 +104,22 @@ def presets(collection, items):
                 "year": 2026,
                 "pages": 100,
             },
+            "Статья": {
+                "type": "article",
+                "id": key,
+                "authors": ["Автор"],
+                "title": "Название статьи",
+                "journal": "Журнал",
+                "year": 2026,
+                "pages": "10–18",
+            },
+            "Веб-ресурс": {
+                "type": "web",
+                "id": key,
+                "title": "Документация",
+                "url": "https://example.com",
+                "accessed": "2026-01-15",
+            },
         }
     if subject == "sections":
         return {
@@ -110,22 +128,35 @@ def presets(collection, items):
             "Список иллюстраций": {"type": "list_of_figures", "title": "Список иллюстраций"},
             "Список таблиц": {"type": "list_of_tables", "title": "Список таблиц"},
             "Список листингов": {"type": "list_of_listings", "title": "Список листингов"},
-            "Глоссарий": {"type": "glossary", "title": "Перечень сокращений", "entries": []},
+            "Глоссарий": {
+                "type": "glossary",
+                "title": "Перечень сокращений",
+                "layout": "list",
+                "sort": "alphabetical",
+                "entries": [{"term": "Термин", "definition": "Определение"}],
+            },
             "Библиография": {"type": "bibliography", "title": "Список источников"},
         }
 
     links = {}
     if resources.figures:
         links["Рисунок"] = {"type": "figure", "ref": resources.figures[0].id}
-        if subject == "blocks" and len(resources.figures) >= 2:
+        if subject == "blocks":
+            second_ref = resources.figures[1].id if len(resources.figures) >= 2 else resources.figures[0].id
             links["Составной рисунок"] = {
                 "type": "figure_group",
                 "columns": 2,
                 "caption": "Сравнение",
                 "subfigures": [
-                    {"ref": resources.figures[0].id, "caption": "А"},
-                    {"ref": resources.figures[1].id, "caption": "Б"},
+                    {"id": f"{key}-a", "ref": resources.figures[0].id, "caption": "А"},
+                    {"id": f"{key}-b", "ref": second_ref, "caption": "Б"},
                 ],
+            }
+        elif subject == "slides":
+            links["Галерея"] = {
+                "type": "gallery",
+                "title": "Иллюстрации",
+                "items": [{"ref": resources.figures[0].id, "caption": "А"}],
             }
         chart = next((f for f in resources.figures if f.type in NATIVE_CHARTS), None)
         if chart is not None:
@@ -134,6 +165,12 @@ def presets(collection, items):
                 if subject == "blocks"
                 else {"type": "chart", "ref": chart.id}
             )
+            if subject == "slides":
+                links["Диаграммы"] = {
+                    "type": "charts",
+                    "title": "Диаграммы",
+                    "items": [{"ref": chart.id, "native": True}],
+                }
     if resources.tables:
         links["Таблица"] = {"type": "table", "ref": resources.tables[0].id}
     if subject == "blocks":
@@ -145,10 +182,10 @@ def presets(collection, items):
             "Заголовок": {"type": "heading", "level": 1, "text": "Заголовок"},
             "Список": {"type": "bullet_list", "items": ["Пункт"]},
             "Нумерованный список": {"type": "numbered_list", "items": ["Пункт"]},
-            "Формула": {"type": "formula", "expression": "x = 2"},
+            "Формула": {"type": "formula", "format": "unicode", "expression": "x = 2"},
             "Цитата": {"type": "blockquote", "text": "Цитата", "attribution": "Автор"},
             "Врезка": {"type": "callout", "variant": "note", "title": "Примечание", "text": "Текст врезки"},
-            "Листинг": {"type": "code", "code": "print('hello')"},
+            "Листинг": {"type": "code", "language": "python", "code": "print('hello')", "line_numbers": True},
             "Бланк": {"type": "form", "rows": [[{"text": "Подпись"}, {"text": "", "signature_line": True}]]},
             "Разрыв страницы": {"type": "page_break"},
             **links,
@@ -157,19 +194,29 @@ def presets(collection, items):
         return {
             "Текст": {"type": "text", "text": "Текст"},
             "Список": {"type": "bullets", "items": ["Пункт"]},
-            "Код": {"type": "code", "language": "python", "code": "print('hello')"},
-            "Формула": {"type": "formula", "expression": "E = mc²"},
+            "Код": {"type": "code", "language": "python", "code": "print('hello')", "line_numbers": True},
+            "Формула": {"type": "formula", "format": "unicode", "expression": "E = mc²"},
             "Цитата": {"type": "quote", "text": "Цитата"},
             "Показатель": {"type": "metric", "value": "100", "label": "Показатель"},
+            "Этап": {"type": "step", "label": "01", "title": "Этап", "detail": "Описание"},
             **links,
         }
     return {
         "Текст": {"type": "text", "title": "Новый слайд", "text": "Текст"},
         "Обложка": {"type": "title"},
+        "Содержание": {"type": "contents", "title": "Содержание", "items": ["Раздел 1", "Раздел 2"]},
         "Разделитель раздела": {"type": "section_divider", "number": "01", "title": "Новый раздел"},
         "Список": {"type": "bullets", "title": "Задачи", "items": ["Пункт"]},
-        "Код": {"type": "code", "title": "Листинг", "language": "python", "code": "print('hello')"},
-        "Формула": {"type": "formula", "title": "Формула", "expression": "E = mc²"},
+        "Две колонки": {
+            "type": "two_column",
+            "title": "Сравнение",
+            "left_title": "До",
+            "right_title": "После",
+            "left": ["Пункт А"],
+            "right": ["Пункт Б"],
+        },
+        "Код": {"type": "code", "title": "Листинг", "language": "python", "code": "print('hello')", "line_numbers": True},
+        "Формула": {"type": "formula", "title": "Формула", "format": "unicode", "expression": "E = mc²"},
         "Цитата": {"type": "quote", "text": "Цитата", "attribution": "Автор"},
         "Этапы": {"type": "steps", "items": [{"title": "Подготовка"}, {"title": "Результаты"}]},
         "Хронология": {"type": "timeline", "items": [{"label": "2026", "title": "Событие"}]},
@@ -180,6 +227,7 @@ def presets(collection, items):
             "title": "Сравнение",
             "components": [{"type": "text", "slot": "left", "text": "Текст"}],
         },
+        "Источники": {"type": "sources", "title": "Источники", "items": ["Источник 1"]},
         "Завершение": {"type": "thanks", "title": "Спасибо за внимание"},
         **links,
     }

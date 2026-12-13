@@ -4,15 +4,27 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+import re
 
 from pydantic import ValidationError
 
 from docgen.components import validate_components
-from docgen.project.files import inherit, read_json, read_text, validation_error
+from docgen.project.files import inherit, merge, read_json, read_text, validation_error
 from docgen.project.inputs import prepare
 
 from .citations import FOOTNOTE_PATTERN, iter_citation_ids, iter_citation_text
-from .document import CalloutBlock, CodeBlock, ContentSection, DocumentConfig, FormBlock, section_blocks
+from .document import (
+    CalloutBlock,
+    CodeBlock,
+    ContentSection,
+    DocumentConfig,
+    FigureBlock,
+    FigureGroupBlock,
+    FormBlock,
+    TableBlock,
+    iter_blocks,
+    section_blocks,
+)
 from .document_style import DocumentStyleProfile
 from .images import validate_image
 from .numbering import plan_document
@@ -24,6 +36,7 @@ from .paths import (
 )
 from .presentation import CodeComponent, CodeSlide, CompositionSlide, PresentationConfig
 from .presentation_style import PresentationStyleProfile
+from .project import BuildOptions, BuildProfile
 from .resources import ImageFigure
 
 ProjectConfig = DocumentConfig | PresentationConfig
@@ -50,6 +63,10 @@ class LoadedProject:
     inherited_tables: frozenset[str] = field(default_factory=frozenset, repr=False)
     inherited_figures: frozenset[str] = field(default_factory=frozenset, repr=False)
     inherited_references: frozenset[str] = field(default_factory=frozenset, repr=False)
+    active_profile: str | None = None
+    include_tags: tuple[str, ...] = ()
+    exclude_tags: tuple[str, ...] = ()
+    filtered_ids: frozenset[str] = field(default_factory=frozenset, repr=False)
 
     @property
     def target_name(self) -> str:
@@ -333,13 +350,156 @@ def _resolve_presentation_citations(
     return PresentationConfig.model_validate(updated_data), sources_list
 
 
-def _validate_document(config: DocumentConfig, linked: bool, metrics: dict):
+_UNKNOWN_REF = re.compile(r"^unknown (?:or unnumbered |page )?reference: ([\w.-]+)$")
+_UNKNOWN_DOC_SOURCE = re.compile(r"unknown document source: ([\w.-]+)$")
+
+
+def _resolve_build_options(
+    raw: dict,
+    options: BuildOptions | None,
+    workspace_profile: BuildProfile | None,
+) -> tuple[str | None, tuple[str, ...], tuple[str, ...], dict]:
+    if options is None:
+        return None, (), (), {}
+    prof_inc: list[str] = []
+    prof_exc: list[str] = []
+    prof_vars: dict = {}
+    if options.profile is not None:
+        raw_profiles = raw.get("profiles")
+        target_profile = None
+        if isinstance(raw_profiles, dict) and options.profile in raw_profiles:
+            target_profile = BuildProfile.model_validate(raw_profiles[options.profile])
+        if workspace_profile is None and target_profile is None:
+            raise ConfigLoadError(f"unknown build profile: {options.profile!r}")
+        if workspace_profile is not None:
+            prof_inc.extend(workspace_profile.include_tags)
+            prof_exc.extend(workspace_profile.exclude_tags)
+            prof_vars = merge(prof_vars, workspace_profile.variables)
+        if target_profile is not None:
+            prof_inc.extend(target_profile.include_tags)
+            prof_exc.extend(target_profile.exclude_tags)
+            prof_vars = merge(prof_vars, target_profile.variables)
+    include_tags = tuple(dict.fromkeys([*prof_inc, *options.include_tags]))
+    exclude_tags = tuple(dict.fromkeys([*prof_exc, *options.exclude_tags]))
+    overlap = sorted(set(include_tags) & set(exclude_tags))
+    if overlap:
+        raise ConfigLoadError(f"conflicting tags in include and exclude filters: {', '.join(overlap)}")
+    variable_overrides = merge(prof_vars, options.variables) if options.variables else prof_vars
+    return options.profile, include_tags, exclude_tags, variable_overrides
+
+
+def _matches_tags(tags: list[str], include: frozenset[str], exclude: frozenset[str]) -> bool:
+    if exclude and any(tag in exclude for tag in tags):
+        return False
+    if include and tags and not any(tag in include for tag in tags):
+        return False
+    return True
+
+
+def _node_ref_ids(node) -> set[str]:
+    ids: set[str] = set()
+    if getattr(node, "id", None):
+        ids.add(node.id)
+    elif isinstance(node, (FigureBlock, TableBlock)):
+        ids.add(node.ref)
+    if isinstance(node, FigureGroupBlock):
+        for sub in node.subfigures:
+            ids.add(sub.id or sub.ref)
+    return ids
+
+
+def _filter_document(
+    config: DocumentConfig,
+    include_tags: tuple[str, ...],
+    exclude_tags: tuple[str, ...],
+    origins: dict[int, Path],
+) -> tuple[DocumentConfig, frozenset[str]]:
+    if not include_tags and not exclude_tags:
+        return config, frozenset()
+    inc = frozenset(include_tags)
+    exc = frozenset(exclude_tags)
+    kept_sections = []
+    new_origins: dict[int, Path] = {}
+    kept_ids: set[str] = set()
+    dropped_ids: set[str] = set()
+
+    for old_idx, section in enumerate(config.sections):
+        if not _matches_tags(section.tags, inc, exc):
+            dropped_ids.update(_node_ref_ids(section))
+            for block in iter_blocks(section_blocks(section)):
+                dropped_ids.update(_node_ref_ids(block))
+            continue
+        kept_ids.update(_node_ref_ids(section))
+        if isinstance(section, ContentSection) and section.content is not None:
+            kept_blocks = []
+            for block in section.content:
+                if not _matches_tags(block.tags, inc, exc):
+                    for node in iter_blocks([block]):
+                        dropped_ids.update(_node_ref_ids(node))
+                    continue
+                if isinstance(block, CalloutBlock) and block.content is not None:
+                    kept_children = []
+                    for child in block.content:
+                        if _matches_tags(child.tags, inc, exc):
+                            kept_children.append(child)
+                            kept_ids.update(_node_ref_ids(child))
+                        else:
+                            dropped_ids.update(_node_ref_ids(child))
+                    if not kept_children:
+                        dropped_ids.update(_node_ref_ids(block))
+                        continue
+                    block = block.model_copy(update={"content": kept_children})
+                kept_ids.update(_node_ref_ids(block))
+                kept_blocks.append(block)
+            section = section.model_copy(update={"content": kept_blocks})
+        if old_idx in origins:
+            new_origins[len(kept_sections)] = origins[old_idx]
+        kept_sections.append(section)
+
+    if not kept_sections:
+        raise ConfigLoadError("all document sections were filtered out by tags")
+    origins.clear()
+    origins.update(new_origins)
+    filtered_out = frozenset(dropped_ids - kept_ids)
+    return config.model_copy(update={"sections": kept_sections}), filtered_out
+
+
+def _filter_presentation(
+    config: PresentationConfig,
+    include_tags: tuple[str, ...],
+    exclude_tags: tuple[str, ...],
+) -> PresentationConfig:
+    if not include_tags and not exclude_tags:
+        return config
+    inc = frozenset(include_tags)
+    exc = frozenset(exclude_tags)
+    kept_slides = [slide for slide in config.slides if _matches_tags(slide.tags, inc, exc)]
+    if not kept_slides:
+        raise ConfigLoadError("all presentation slides were filtered out by tags")
+    return config.model_copy(update={"slides": kept_slides})
+
+
+def _validate_document(
+    config: DocumentConfig,
+    linked: bool,
+    metrics: dict,
+    *,
+    filtered_ids: frozenset[str] = frozenset(),
+):
     known = {reference.id for reference in config.references}
     for text in iter_citation_text(config):
         for citation_id in iter_citation_ids(text):
             if citation_id not in known:
                 raise ConfigLoadError(f"unknown citation: {citation_id}")
-    plan_document(config)
+    try:
+        plan_document(config)
+    except ValueError as error:
+        match = _UNKNOWN_REF.match(str(error))
+        if match and match[1] in filtered_ids:
+            raise ConfigLoadError(
+                f"reference {match[1]!r} targets an element filtered out by tags"
+            ) from error
+        raise
     if config.base_template and not linked:
         from docgen.document.templates import validate_template
 
@@ -491,6 +651,8 @@ def _load(
     linked: str | None = None,
     charts_only=False,
     source_chain: tuple[Path, ...] = (),
+    options: BuildOptions | None = None,
+    workspace_profile: BuildProfile | None = None,
 ) -> LoadedProject:
     if source in source_chain:
         cycle = " -> ".join(path.name for path in (*source_chain, source))
@@ -508,14 +670,28 @@ def _load(
     try:
         template_sources = {} if "template" in raw else None
         raw = inherit(root, raw, "template", (source,), origins=template_sources)
+        active_profile, include_tags, exclude_tags, variable_overrides = _resolve_build_options(
+            raw, options, workspace_profile
+        )
         parent = None
         raw_parent = None
         if isinstance(raw.get("source_document"), str):
+            parent_options = (
+                BuildOptions(
+                    include_tags=include_tags,
+                    exclude_tags=exclude_tags,
+                    variables=variable_overrides,
+                    no_cache=options.no_cache if options else False,
+                )
+                if (include_tags or exclude_tags or variable_overrides)
+                else None
+            )
             raw_parent = _load(
                 resolve_project_path(root, Path(raw["source_document"])),
                 linked=linked or kind,
                 charts_only=charts_only,
                 source_chain=(*source_chain, source),
+                options=parent_options,
             )
             parent = (
                 replace(raw_parent, config=_resolve_resource_captions(raw_parent.config))
@@ -536,6 +712,7 @@ def _load(
             datasets_out=datasets_map,
             dataset_units_out=dataset_units_map,
             inherited_ids_out=inherited_ids,
+            variable_overrides=variable_overrides or None,
         )
         if template_sources and isinstance(raw.get("style_profile"), dict):
             for name, origin in style_sources.items():
@@ -556,26 +733,40 @@ def _load(
             config = config.model_copy(update={"base_template": base})
         target = linked or kind
         config = _resolve_images(config, root, "charts" if charts_only else target)
+        filtered_ids: frozenset[str] = frozenset()
         if isinstance(config, DocumentConfig):
             from docgen.project.statistics import expand_counts
 
             config = _resolve_code_blocks(config, root)
+            config, filtered_ids = _filter_document(config, include_tags, exclude_tags, origins)
             config = expand_counts(config)
-            _validate_document(config, bool(linked) or charts_only, metrics)
+            _validate_document(config, bool(linked) or charts_only, metrics, filtered_ids=filtered_ids)
         else:
             from .presentation import resolve_slides
 
             config = _resolve_slide_code(config, root)
+            config = _filter_presentation(config, include_tags, exclude_tags)
             config, synced_sources = _resolve_presentation_citations(
                 config, raw_parent.config if raw_parent else None
             )
-            config = resolve_slides(
-                config,
-                _slide_sources(raw_parent.config) if raw_parent else [],
-                charts_only=charts_only,
-                document_contents=_document_contents(raw_parent.config) if raw_parent else None,
-                document_sources=synced_sources,
-            )
+            try:
+                config = resolve_slides(
+                    config,
+                    _slide_sources(raw_parent.config) if raw_parent else [],
+                    charts_only=charts_only,
+                    document_contents=_document_contents(raw_parent.config) if raw_parent else None,
+                    document_sources=synced_sources,
+                )
+            except ValueError as error:
+                if raw_parent and raw_parent.filtered_ids:
+                    match = _UNKNOWN_DOC_SOURCE.search(str(error))
+                    if match:
+                        key = match[1].removeprefix("document.")
+                        if key in raw_parent.filtered_ids:
+                            raise ConfigLoadError(
+                                f"slide source {match[1]!r} targets a document element filtered out by tags"
+                            ) from error
+                raise
         validate_components(config)
         return LoadedProject(
             config,
@@ -590,6 +781,10 @@ def _load(
             inherited_tables=frozenset(inherited_ids.get("tables", ())),
             inherited_figures=frozenset(inherited_ids.get("figures", ())),
             inherited_references=frozenset(inherited_ids.get("references", ())),
+            active_profile=active_profile,
+            include_tags=include_tags,
+            exclude_tags=exclude_tags,
+            filtered_ids=filtered_ids,
         )
     except ValidationError as error:
         raise validation_error(source, error) from error
@@ -597,7 +792,16 @@ def _load(
         raise ConfigLoadError(f"{source}: {error}") from error
 
 
-def load_project(path: Path | str, *, charts_only=False) -> LoadedProject:
+def load_project(
+    path: Path | str,
+    *,
+    charts_only=False,
+    options: BuildOptions | None = None,
+    workspace_profile: BuildProfile | None = None,
+) -> LoadedProject:
     source = Path(path).resolve(strict=False)
     with track_inputs(source) as inputs:
-        return replace(_load(source, charts_only=charts_only), dependencies=frozenset(inputs))
+        return replace(
+            _load(source, charts_only=charts_only, options=options, workspace_profile=workspace_profile),
+            dependencies=frozenset(inputs),
+        )

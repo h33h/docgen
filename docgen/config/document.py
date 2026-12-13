@@ -14,6 +14,7 @@ from docgen.components import extend
 from .bibliography import BibliographyStyle, Reference
 from .bibliography import ReferenceConfig as ReferenceConfig
 from .common import Alignment, StrictModel
+from .data import Key
 from .document_style import (
     DocumentHeaderFooter,
     DocumentPageStyle,
@@ -55,6 +56,7 @@ class DocumentMetadata(StrictModel):
 class DocumentNode(StrictModel):
     id: str | None = Field(default=None, pattern=r"^[\w.-]+$")
     role: str | None = Field(default=None, min_length=1)
+    tags: list[Key] = Field(default_factory=list)
 
 
 class MarkedBlock(DocumentNode):

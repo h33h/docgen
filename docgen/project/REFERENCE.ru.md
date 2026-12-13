@@ -78,11 +78,56 @@ flowchart TB
 
 ### Экспорт речи доклада (`--speech`)
 
-Передайте флаг `--speech` в `docgen build` / `docgen watch` / `docgen preview` (или добавьте `"speech"` в `Workspace.exports`), чтобы из каждой презентации генерировался редактируемый `<slides>-speech.docx` (и `<slides>-speech.html` вместе с `--html`):
+Передайте флаг `--speech` в `docgen build` / `docgen watch` / `docgen preview` / `docgen serve` (или добавьте `"speech"` в `Workspace.exports`), чтобы из каждой презентации генерировался редактируемый `<slides>-speech.docx` (и `<slides>-speech.html` вместе с `--html`):
 
 - В шапке выводятся итоговое число слайдов и суммарная длительность выступления.
 - Перед заметками каждого слайда выводится заголовок с номером, интервалом тайминга из `duration_seconds` (например `Слайд 3 · 01:15–02:00`) и названием слайда, далее — текст заметок `notes`.
 - Оформление берётся из `DocumentStyleProfile` связанного `source_document` (или нейтрального профиля по умолчанию), а `python-docx` импортируется лениво.
+
+### Профили сборки, теги и переопределение переменных
+
+Собирайте несколько редакций (например публичную и внутреннюю, краткую и полную) из одного набора исходников без дублирования файлов:
+
+- Добавьте опциональное поле `"tags": ["public", "short"]` на любой раздел, блок DOCX или слайд PPTX.
+- Опишите именованные `"profiles"` в `project.json` или конфиге цели (`include_tags`, `exclude_tags`, `variables`; конфликтующие теги отклоняются до рендеринга):
+
+```json
+{
+  "kind": "project",
+  "document": "document.json",
+  "presentation": "presentation.json",
+  "profiles": {
+    "public": {
+      "include_tags": ["public"],
+      "exclude_tags": ["internal"],
+      "variables": {"edition": "Public 2026"}
+    }
+  }
+}
+```
+
+- Передавайте `--profile <имя>`, повторяемые `--tag <тег>`, `--exclude-tag <тег>` и `--var KEY=VALUE` (с вложенными ключами через точку, например `--var author.name=Alice`) в `build`, `preview`, `check`, `validate`, `inspect`, `watch`, `serve` и `bundle`.
+- Фильтрация по тегам выполняется до нумерации, счётчиков и цитат без изменения исходников на диске; ссылка `{{ref:...}}` на отфильтрованный элемент или пустой результат фильтрации дают понятную ошибку.
+
+### Локальный live-reload сервер (`docgen serve`)
+
+Запустите локальный сервер предпросмотра на стандартной библиотеке Python (по умолчанию бинд только на `127.0.0.1`):
+
+```bash
+docgen serve ./report --host 127.0.0.1 --port 8765 --speech --open
+```
+
+Сервер отдаёт только отрендеренные в памяти вкладки со строгим CSP (`document`, `presentation`/именованные цели, опционально `speech`, `report` и `metrics`), показывает статус сборки и ошибки валидации и автоматически обновляет активную вкладку по SSE при правке отслеживаемых файлов.
+
+### Быстрый старт из готовых файлов (`extract-style` и `import`)
+
+| Задача | Команда |
+|---|---|
+| Извлечь валидный профиль стиля из шаблона DOCX или PPTX | `docgen extract-style ./template.docx -o ./styles/document.json` · `docgen extract-style ./deck.pptx -o ./styles/presentation.json` |
+| Импортировать существующий `.docx` в редактируемый проект | `docgen import docx ./draft.docx -o ./project` |
+| Разбить Markdown-файл по заголовкам `# ` в проект | `docgen import markdown ./book.md -o ./project` |
+
+`extract-style` валидирует извлечённый `DocumentStyleProfile` или `PresentationStyleProfile` до атомарной записи (с безопасным clamping placeholders PPTX в `SlideBox` `layout.compositions`). `import docx` извлекает заголовки, inline-разметку, списки, таблицы с `merges` и встроенные изображения в `assets/`; `import markdown` разбивает файл по заголовкам уровня 1 вне fenced-блоков и безопасно переносит локальные картинки, отклоняя `..` и симлинки наружу.
 
 ### Попробуйте внести правку
 
@@ -213,21 +258,25 @@ flowchart TB
 | Посмотреть итоговую конфигурацию, метрики, единицы и `style_sources` | `docgen inspect ./report --json` |
 | Собрать только одну цель или формат из общего проекта | `docgen build ./report --only slides` · `docgen build ./report --only document` |
 | Сохранить один файл за пределами папки проекта | `docgen build ./report --only document -o ./result.docx` |
-| Добавить HTML-просмотр, речь доклада, отчёт проверки и PNG-диаграммы | `docgen build ./report --html --speech --report --charts` |
+| Добавить HTML-просмотр, речь доклада, отчёт проверки, PNG-диаграммы и манифест релиза | `docgen build ./report --html --speech --report --charts --release-manifest` |
+| Упаковать проект и все зависимости в воспроизводимый `.zip` | `docgen bundle ./report -o ./report-src.zip` |
+| Отключить контентно-адресуемый кэш диаграмм (`DOCGEN_CACHE_DIR`) | `docgen build ./report --no-cache` · `docgen charts export ./report --no-cache` |
 | Посмотреть допустимые поля для схемы или компонента | `docgen schema document` · `docgen describe slide composition` |
 
-### Дополнительные экспорты по умолчанию
+### Дополнительные экспорты и манифест релиза
 
-Добавьте `"exports"` (`html`, `pdf`, `report`, `charts`, `speech`) в `project.json`, чтобы нужные файлы создавались при каждой сборке:
+Добавьте `"exports"` (`html`, `pdf`, `report`, `charts`, `speech`, `manifest`) в `project.json`, чтобы нужные файлы создавались при каждой сборке:
 
 ```json
 {
   "kind": "project",
   "document": "document.json",
   "presentation": "presentation.json",
-  "exports": ["html", "report"]
+  "exports": ["html", "report", "manifest"]
 }
 ```
+
+Флаг `--release-manifest` (или `"manifest"` в `exports`) атомарно записывает рядом с артефактами `release-manifest.json` со списком файлов, их размерами, SHA-256, версией `docgen`, профилем/тегами сборки и итоговыми метриками. Отрендеренные диаграммы кэшируются локально по SHA-256 содержимого (каталог задаётся `DOCGEN_CACHE_DIR`, отключение — флагом `--no-cache`).
 
 ### Безопасность путей и сборка черновиков
 

@@ -33,13 +33,18 @@ docgen validate ./report
 docgen check ./report --json
 docgen inspect ./report
 docgen inspect-template ./template.pptx --json
-docgen build ./report --html --speech --report --charts
-docgen build ./report --only handout
-docgen build ./report --pdf --report --engine auto
+docgen extract-style ./template.docx -o ./styles/document.json
+docgen build ./report --html --speech --report --charts --release-manifest
+docgen build ./report --only handout --profile public --var edition=2026
+docgen build ./report --pdf --report --engine auto --no-cache
+docgen bundle ./report -o ./report-src.zip
+docgen serve ./report --host 127.0.0.1 --port 8765 --speech
 docgen check ./report --layout --engine libreoffice
 docgen check ./report --layout --fix-tables
 docgen schema document -o ./schemas/document.schema.json
 docgen import references ./refs.bib -o ./references.json
+docgen import docx ./draft.docx -o ./imported-project
+docgen import markdown ./book.md -o ./md-project
 docgen watch ./report --html
 docgen-doc build ./report
 docgen-slides build ./report
@@ -121,13 +126,15 @@ PresentationGenerator
 docgen/
 ├── cli.py                 # argparse и отдельные точки входа
 ├── application.py         # выбор целей, загрузка, сборка
-├── project/               # шаблоны, внешние файлы, переменные, Markdown
+├── project/               # шаблоны, внешние файлы, переменные, Markdown, импорт Markdown
 ├── interfaces/            # общие команды интерфейсов, Textual, Tk, MCP
 ├── checks/                # диагностика, типографика, PDF-разметка, авторазбиение таблиц
 ├── export.py              # HTML, отчёт
 ├── speech.py              # генерация речи доклада DOCX/HTML из PresentationConfig
+├── serve.py               # локальный live-reload веб-сервер предпросмотра (stdlib HTTP + SSE)
+├── bundle.py              # воспроизводимая упаковка .zip и release-manifest.json
 ├── pdf/                   # выбор движка, LibreOffice, Word/PowerPoint (macOS/Windows), растеризация PNG
-├── watch.py               # отслеживание входных файлов по целям
+├── watch.py               # отслеживание входных файлов по целям (update и poll_loaded)
 ├── plugins.py             # разрешённые entry points, внешние проверки и шаблоны
 ├── sdk.py                 # публичный контракт Component API 1
 ├── components.py          # расширение типизированных моделей и вызов обработчиков
@@ -156,10 +163,12 @@ docgen/
 │   ├── formatter.py       # страницы, колонтитулы, стили, номера страниц
 │   ├── citations.py       # {{cite:id}} -> [N]
 │   ├── resources.py       # lookup по ID
+│   ├── style_extract.py   # извлечение DocumentStyleProfile из .docx
+│   ├── docx_import.py     # импорт существующего .docx в проект docgen
 │   ├── sections/          # content, toc, lists (figures/tables/listings), glossary, bibliography
 │   └── blocks/            # обработчики блоков (включая callout.py для blockquote/callout)
-├── diagrams/              # chart registry и Matplotlib renderers
-└── presentation/          # PPTX generator и slides с профилем оформления
+├── diagrams/              # chart registry, Matplotlib renderers и контентно-адресуемый кэш (cache.py)
+└── presentation/          # PPTX generator, style_extract.py и slides с профилем оформления
 tests/                     # unit, integration, CLI и smoke tests
 ```
 
@@ -169,10 +178,12 @@ tests/                     # unit, integration, CLI и smoke tests
 
 - `document` выбирает `DocumentConfig` и выход `.docx`;
 - `presentation` выбирает `PresentationConfig` и выход `.pptx`.
-- `project` выбирает `Workspace` с одной или двумя целями (`document`/`presentation`) либо именованным словарём `targets: dict[Key, Path]` и опциональными `exports` (`html`, `pdf`, `report`, `charts`, `speech`).
+- `project` выбирает `Workspace` с одной или двумя целями (`document`/`presentation`) либо именованным словарём `targets: dict[Key, Path]`, опциональными `exports` (`html`, `pdf`, `report`, `charts`, `speech`, `manifest`) и опциональными `profiles: dict[Key, BuildProfile]`.
 - `charts` выбирает `ChartsConfig` для `docgen charts export`.
 
-`template` задаёт наследование конфигурации, `extends` задаёт наследование профиля оформления или правил, `base_template` указывает исходный файл Office. Пути считаются от каталога JSON соответствующей цели. Объекты объединяются рекурсивно, массивы заменяются целиком. Требования к структуре, объёму и оформлению находятся в `rules`. Предметные данные храните в шаблонах (или внешних пакетах `docgen.templates`). `source_document` связывает презентации и вторичные документы (раздатка, автореферат) с исходным документом, наследуя `variables`, `datasets`, `metrics`, `units`, `resources` и `references` с защитой от циклов. `--only` принимает имя цели или формат (`document`/`presentation`); `watch` пересобирает только затронутые цели.
+`template` задаёт наследование конфигурации, `extends` задаёт наследование профиля оформления или правил, `base_template` указывает исходный файл Office. Пути считаются от каталога JSON соответствующей цели. Объекты объединяются рекурсивно, массивы заменяются целиком. Требования к структуре, объёму и оформлению находятся в `rules`. Предметные данные храните в шаблонах (или внешних пакетах `docgen.templates`). `source_document` связывает презентации и вторичные документы (раздатка, автореферат) с исходным документом, наследуя `variables`, `datasets`, `metrics`, `units`, `resources` и `references` с защитой от циклов. `--only` принимает имя цели или формат (`document`/`presentation`); `watch` пересобирает только затронутые цели. Профили сборки (`profiles` в `Workspace`/`ProjectBase`, `tags: list[Key]` на `DocumentNode`/`Slide`, CLI-флаги `--profile`, `--tag`, `--exclude-tag`, `--var KEY=VALUE`) фильтруют секции/блоки/слайды до разрешения нумерации, счётчиков и цитат без изменения исходников на диске, выдавая понятную ошибку при ссылке на отфильтрованный элемент или пустом результате.
+
+Кэш рендера диаграмм (`docgen/diagrams/cache.py`, каталог `DOCGEN_CACHE_DIR` или системный кэш пользователя) адресует файлы по SHA-256 от версии `docgen`, канонического JSON модели графика (без `id`), `ChartStyle`, формата и параметров рендера с атомарной записью `os.replace`, перегенерацией повреждённых файлов и флагом `--no-cache`. `docgen serve` работает строго на стандартной библиотеке (`ThreadingHTTPServer` + SSE, бинд `127.0.0.1`, строгий CSP, только отрендеренные в памяти вкладки) и отслеживает изменения через `Watcher.poll_loaded()`. `docgen bundle` упаковывает проект и реальные зависимости в воспроизводимый `.zip` с защитой от zip-slip; `--release-manifest` (и `"manifest"` в `exports`) атомарно пишет `release-manifest.json` с размерами, SHA-256, версией, профилем и метриками. `docgen extract-style` и `docgen import docx` лениво импортируют `python-docx`/`python-pptx`, а `docgen import markdown` работает без библиотек Office.
 
 `inspect --json` показывает `style_sources` и `metric_units` по имени каждой цели. Сохраняйте происхождение унаследованных свойств, проверяйте совместимость объявленных `units` до рендеринга. Правила `section_rules`, `headings` (включая `min_subsections` и `forbid_consecutive`), `list_punctuation`, `mentions_before`, `require_figure_captions`, `check_abbreviations`/`ignore_abbreviations`, `forbid_unused` и `require_slide_notes` (предупреждение для слайдов без `notes`) применяются в `check`. Для `pages` и `text_pages` нужна проверка PDF. Объём `text_pages` оценивается отдельной временной сборкой без рисунков, таблиц и исключённых ролей. `--layout --fix-tables` после PDF-прогона находит таблицы с `table_continuation`, итеративно вычисляет минимальный набор `break_before_rows` без рассечения `merges` и атомарно обновляет JSON через `save_candidate`. `--typography --fix` расставляет `\u00a0` для инициалов, сокращений (`рис.`, `табл.`, `с.`, `г.`, `гг.`, `т. е.`, `т. д.`, `и др.`), `№`, `§` и безопасно обрабатывает подключённые `.md` файлы без изменения fenced-блоков, math-блоков, таблиц и URL. `--speech` (и `"speech"` в `exports`) собирает редактируемую речь доклада `.docx` (и HTML при `--html`) с таймингом из `duration_seconds`, заметками `notes` и `DocumentStyleProfile` через ленивый импорт `python-docx`.
 

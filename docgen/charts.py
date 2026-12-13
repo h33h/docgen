@@ -71,9 +71,16 @@ def validate_charts(source: Path):
     return figures, default
 
 
-def export_charts(source: Path, output: Path | None = None, format: str | None = None) -> list[Path]:
+def export_charts(
+    source: Path,
+    output: Path | None = None,
+    format: str | None = None,
+    *,
+    no_cache: bool = False,
+) -> list[Path]:
     """Export all distinct charts from a charts file, project, document or presentation."""
     from docgen.diagrams import DiagramRegistry
+    from docgen.diagrams.cache import use_chart_cache
 
     if format is not None and format not in ("png", "svg"):
         raise ValueError("chart format must be png or svg")
@@ -93,7 +100,7 @@ def export_charts(source: Path, output: Path | None = None, format: str | None =
             targets = chart_paths(output, len(charts), format or "png")
     else:
         targets = chart_paths(default, len(charts), format or "png", root=source.parent)
-    with staged_outputs(targets) as paths:
+    with use_chart_cache(not no_cache), staged_outputs(targets) as paths:
         for chart, path in zip(charts, paths):
             DiagramRegistry.export(chart, path)
     return targets

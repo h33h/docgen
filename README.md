@@ -12,7 +12,7 @@ Keep reports, slide decks, tables, charts, and calculated metrics synchronized f
 - **One source of truth** — share CSV/TSV/JSON/Excel datasets (with declarative joins, computed columns, predicate filters, and statistical metrics like `{{metric:change|+comma:.1f}}` and `percentile`), tables, charts, bibliographies (`.bib`, `.ris`, `.csl.json`), and text blocks across multi-target kits (thesis, slides, handout, abstract, and speaker speech).
 - **Native, editable Office files** — produces real `.docx` (Word paragraph styles, custom headers/footers, lists of figures/tables/listings, callouts & blockquotes, syntax-highlighted code listings, booktabs/zebra tables, clickable cross-references & `{{pageref:id}}`, Office Math equations, footnotes, editable charts including `area`/`combo`, vector SVG `<asvg:svgBlip>`, rich forms, international & bilingual Bibliography 3.0) and `.pptx` (typed slide layouts including `code` with syntax highlighting, slide `variant` palettes & cards, nested/numbered lists, Tables 2.0, Markdown runs, OMML formulas, slide citations synced with `source_document`, navigation chrome with progress bar & section header, embedded workbooks, vector SVG, speaker notes).
 - **Strict validation before rendering** — every configuration is checked against Pydantic schemas with `extra="forbid"`, path boundary enforcement, reference verification, and optional editorial/layout rules.
-- **Built for both humans and automation** — edit visually in the terminal (`docgen ui`) or desktop app (`docgen gui`), live-preview in HTML (`docgen watch`), or automate via CLI `--json`, local MCP, and Python plugins.
+- **Built for both humans and automation** — import existing `.docx`/`.md` drafts (`docgen import`), extract style profiles from Office templates (`docgen extract-style`), edit visually in the terminal (`docgen ui`) or desktop app (`docgen gui`), live-preview in the browser (`docgen serve`), filter editions with build profiles/tags/`--var`, package reproducible `.zip` bundles (`docgen bundle`), and automate via CLI `--json`, `--release-manifest`, local MCP, and Python plugins.
 
 ```mermaid
 flowchart LR
@@ -77,9 +77,15 @@ Try changing `title` in `report/variables.json` or any number in `report/resourc
 | Validate schemas, files, and links | `docgen validate ./report` |
 | Run quality checks and overflow detection | `docgen check ./report` |
 | Generate self-contained HTML previews | `docgen preview ./report` |
+| Start local live-reload browser preview server | `docgen serve ./report --open --speech` |
 | Rebuild automatically on every save | `docgen watch ./report --html` |
+| Extract style profile JSON from an Office template | `docgen extract-style ./template.docx -o ./styles/document.json` |
+| Import an existing `.docx` or `.md` draft into a project | `docgen import docx ./draft.docx -o ./project` · `docgen import markdown ./book.md -o ./project` |
+| Build a filtered edition with a profile, tags, or variables | `docgen build ./report --profile public --var edition=2026` |
 | Export PDF (via LibreOffice or Microsoft Office on macOS/Windows) | `docgen build ./report --pdf` |
 | Generate defense speech DOCX from presentation notes | `docgen build ./report --speech --html` |
+| Package project & tracked inputs into a reproducible `.zip` | `docgen bundle ./report -o ./report-src.zip` |
+| Write `release-manifest.json` with SHA-256 checksums & metrics | `docgen build ./report --release-manifest` |
 | Auto-compute `break_before_rows` for overflowing tables | `docgen check ./report --layout --fix-tables` |
 | Inspect layouts/placeholders or styles/markers in Office templates | `docgen inspect-template ./template.pptx --json` |
 | Export standalone SVG/PNG charts | `docgen charts export ./report --format svg` |
@@ -136,12 +142,12 @@ Want a single paragraph edit to update both files automatically? See [Linking a 
 
 | Category | Guide | What it covers |
 |---|---|---|
-| **Workspace** | [Projects, Styles & PDF](docgen/project/REFERENCE.md) | Paired & multi-target `project.json` workspaces, speech export, `extends` & `docgen.templates`, PDF engines (macOS/Windows Office & LibreOffice) |
+| **Workspace** | [Projects, Styles & PDF](docgen/project/REFERENCE.md) | Paired & multi-target `project.json` workspaces, build `profiles`/tags/`--var`, `extract-style`, `import docx`/`markdown`, live `serve`, `bundle` & `--release-manifest`, chart render cache, speech export, `extends` & `docgen.templates`, PDF engines |
 | **Word (DOCX)** | [DOCX Authoring Guide](docgen/document/REFERENCE.md) | Sections (`content`, `toc`, `list_of_figures`/`tables`/`listings`, `glossary`, `bibliography`), blocks (`blockquote`, `callout`, `figure_group`, `code` with syntax highlighting), headers/footers, typography profiles, clickable `{{ref}}`/`{{pageref}}`, rich forms, Tables 2.0 (`booktabs`/zebra/`column_formats`), Office Math, Markdown (`~~strike~~`/`^sup^`/`~sub~`), footnotes, Bibliography 3.0 presets & locales, Word templates |
 | **PowerPoint (PPTX)** | [PPTX Presentation Guide](docgen/presentation/REFERENCE.md) | Slide catalog (`code`, `section_divider`, `formula`), `variant` palettes & cards, nested/numbered lists, Tables 2.0, slide `{{cite:...}}`, navigation chrome (`progress_bar`, `section_header`, slide numbers/footer/logo), fractional grid, editable charts (`area`, `combo`) & vector SVG, `from_document` contents/sources, template inspection |
 | **Data & Visuals** | [Data, Metrics & Charts](docgen/data/REFERENCE.md) | Inline/CSV/TSV/JSON/Excel datasets, joins, `computed_columns`, predicate `where`, `limit`, `stdev`/`variance`/`percentile` metrics, 21+ chart types (`radar`, `stacked_horizontal_bar`, `stacked_bar_100`, `multi_scatter`, `combo`, log scales, bands, annotations, vector SVG), offline Mermaid 2.0 (`flowchart` subgraphs, `sequenceDiagram` blocks/activations, `erDiagram`, `classDiagram`, `stateDiagram-v2`), batch export |
 | **Quality** | [Validation, Rules & Layout Checks](docgen/checks/REFERENCE.md) | `validate` vs `check`, declarative `rules` (including `require_slide_notes`), page/word limits, Russian typography & `--fix`, PDF `--layout` & `--fix-tables`, HTML reports |
-| **Editors** | [Terminal & Desktop Editors](docgen/interfaces/INTERACTIVE.md) | `docgen ui` (Textual TUI) and `docgen gui` (Tk desktop app), keyboard shortcuts, structure editing |
+| **Editors** | [Terminal & Desktop Editors](docgen/interfaces/INTERACTIVE.md) | `docgen ui` (Textual TUI) and `docgen gui` (Tk desktop app), named targets & build profiles, v1.1–v1.5 presets, typography/table/speech actions, clickable issue navigation |
 | **Automation** | [CLI, Component Packages & MCP](docgen/interfaces/AUTOMATION.md) | Machine-readable `--json` CLI, standalone wheels, local MCP 2.0 (`describe_component`, `batch_edit`, `render_preview_pages`), external `docgen.templates` & check plugins |
 | **Extending** | [Component SDK (API 1)](docgen/interfaces/SDK.md) | Register custom typed blocks, sections, slides, and Matplotlib chart renderers |
 | **Releases** | [Changelog](CHANGELOG.md) | Version history and breaking changes |

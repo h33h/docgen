@@ -16,6 +16,7 @@ from docgen.config.resources import FigureResource
 from docgen.io import atomic_save
 
 from .base import apply_axes_options, theme
+from .cache import cache_key, is_cache_enabled, lookup, store
 
 DiagramRenderer = Callable[[FigureResource, Axes], None]
 # rcParams are global, including during export from an interactive session.
@@ -54,12 +55,20 @@ class DiagramRegistry:
         return cls.export(resource, output_dir / f"chart-{filename}.svg")
 
     @classmethod
-    def export(cls, resource: FigureResource, target: Path) -> Path:
+    def export(cls, resource: FigureResource, target: Path, *, use_cache: bool | None = None) -> Path:
         renderer = cls._renderers.get(resource.type)
         if renderer is None and resource.type not in components.names("chart"):
             raise ValueError(f"unsupported diagram type: {resource.type}")
-        if target.suffix.lower() not in {".png", ".svg"}:
+        suffix = target.suffix.lower()
+        if suffix not in {".png", ".svg"}:
             raise ValueError("chart export requires .png or .svg")
+        fmt = suffix.lstrip(".")
+        caching = is_cache_enabled() if use_cache is None else bool(use_cache)
+        key = cache_key(resource, fmt) if caching else None
+        if key is not None:
+            cached_bytes = lookup(key, fmt)
+            if cached_bytes is not None:
+                return atomic_save(lambda path: Path(path).write_bytes(cached_bytes), target)
         options = resource.options
 
         def save(path: str) -> None:
@@ -81,9 +90,11 @@ class DiagramRegistry:
                     transparent=options.transparent,
                     facecolor="none" if options.transparent else axes.get_facecolor(),
                 )
-            if target.suffix.lower() == ".svg":
-                out = Path(path)
+            out = Path(path)
+            if suffix == ".svg":
                 cleaned = _MPL_SVG_DOCTYPE.sub("", out.read_text(encoding="utf-8"), count=1)
                 out.write_text(cleaned, encoding="utf-8")
+            if key is not None:
+                store(key, fmt, out.read_bytes())
 
         return atomic_save(save, target)

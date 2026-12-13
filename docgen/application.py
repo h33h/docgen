@@ -12,7 +12,7 @@ from docgen.config.paths import (
     resolve_project_output,
     resolve_project_path,
 )
-from docgen.config.project import Workspace
+from docgen.config.project import BuildOptions, Workspace
 from docgen.io import staged_outputs
 from docgen.project.files import inherit, read_json, validation_error
 
@@ -88,7 +88,12 @@ def _validate_workspace_outputs(projects: list[LoadedProject]) -> None:
 
 
 def load_targets(
-    source: Path, only: str | None = None, *, charts_only=False, tool: str | None = None
+    source: Path,
+    only: str | None = None,
+    *,
+    charts_only=False,
+    tool: str | None = None,
+    options: BuildOptions | None = None,
 ) -> list[LoadedProject]:
     source_was_dir = Path(source).is_dir()
     source = find_source(source, only or tool)
@@ -127,9 +132,15 @@ def load_targets(
                 selected = list(resolved.items())
         if not selected:
             raise ConfigLoadError(f"project has no {only or tool} target")
+        ws_profile = workspace.profiles.get(options.profile) if (options and options.profile) else None
         result = []
         for name, path in selected:
-            loaded = load_project(path, charts_only=charts_only)
+            loaded = load_project(
+                path,
+                charts_only=charts_only,
+                options=options,
+                workspace_profile=ws_profile,
+            )
             if workspace.targets is None and loaded.config.kind != name:
                 raise ConfigLoadError(f"{entries[name]} must have kind {name!r}")
             if tool is not None and loaded.config.kind != tool:
@@ -137,7 +148,7 @@ def load_targets(
             result.append(replace(loaded, name=name, exports=frozenset(workspace.exports)))
         _validate_workspace_outputs(result)
         return result
-    project = load_project(source, charts_only=charts_only)
+    project = load_project(source, charts_only=charts_only, options=options)
     if tool and tool != project.config.kind:
         raise ConfigLoadError(f"expected a {tool} project")
     if only and only != project.config.kind:
@@ -183,10 +194,12 @@ def build(
     report=False,
     charts=False,
     speech=False,
+    release_manifest=False,
     engine=None,
     tool: str | None = None,
+    options: BuildOptions | None = None,
 ) -> list[Path]:
-    projects = load_targets(source, only, tool=tool)
+    projects = load_targets(source, only, tool=tool, options=options)
     return build_loaded(
         projects,
         output,
@@ -195,6 +208,7 @@ def build(
         report=report,
         charts=charts,
         speech=speech,
+        release_manifest=release_manifest,
         engine=engine,
     )
 
@@ -208,6 +222,7 @@ def build_loaded(
     report=False,
     charts=False,
     speech=False,
+    release_manifest=False,
     engine=None,
 ):
     if not projects:
@@ -219,6 +234,7 @@ def build_loaded(
     report = report or "report" in exports
     charts = charts or "charts" in exports
     speech = speech or "speech" in exports
+    manifest = bool(release_manifest) or "manifest" in exports
     if explicit_speech and not any(p.config.kind == "presentation" for p in projects):
         raise ValueError("speech export requires a presentation target")
     if output and len(projects) > 1:
@@ -226,8 +242,8 @@ def build_loaded(
     targets = [p.output_path(output) for p in projects]
     if any(p.config.base_template in targets for p in projects):
         raise ValueError("base_template cannot also be the output")
-    if pdf or html or report or charts or (speech and any(p.config.kind == "presentation" for p in projects)):
-        return _build_extras(projects, targets, pdf, html, report, charts, speech, engine)
+    if pdf or html or report or charts or manifest or (speech and any(p.config.kind == "presentation" for p in projects)):
+        return _build_extras(projects, targets, pdf, html, report, charts, speech, manifest, engine)
     if len(projects) == 1:
         return [generate(projects[0], targets[0])]
     with staged_outputs(targets) as paths:
@@ -236,7 +252,9 @@ def build_loaded(
     return targets
 
 
-def _build_extras(projects, targets, pdf, html, report, charts, speech, engine):
+def _build_extras(projects, targets, pdf, html, report, charts, speech, manifest, engine):
+    import json
+
     from .checks import check
     from .checks.layout import layout_issues
     from .export import render_html, report_html
@@ -281,13 +299,24 @@ def _build_extras(projects, targets, pdf, html, report, charts, speech, engine):
         charts_to_write = project_charts(projects)
         chart_targets = chart_paths(root / "charts", len(charts_to_write), root=boundary)
         outputs.extend(chart_targets)
+    report_path = None
     if report:
-        report_path = root / "validation-report.html"
-        outputs.append(
-            resolve_project_output(boundary, report_path)
+        raw_report = root / "validation-report.html"
+        report_path = (
+            resolve_project_output(boundary, raw_report)
             if boundary is not None
-            else report_path.resolve(strict=False)
+            else raw_report.resolve(strict=False)
         )
+        outputs.append(report_path)
+    manifest_path = None
+    if manifest:
+        raw_manifest = root / "release-manifest.json"
+        manifest_path = (
+            resolve_project_output(boundary, raw_manifest)
+            if boundary is not None
+            else raw_manifest.resolve(strict=False)
+        )
+        outputs.append(manifest_path)
     with staged_outputs(outputs) as paths:
         staged = dict(zip(outputs, paths))
         pages = {}
@@ -316,7 +345,18 @@ def _build_extras(projects, targets, pdf, html, report, charts, speech, engine):
 
             for item, path in zip(charts_to_write, chart_targets):
                 DiagramRegistry.export(item, staged[path])
-        if report:
+        if report_path is not None:
             labels = {source: renderer.label for source, renderer in renderers.items()}
-            staged[outputs[-1]].write_text(report_html(issues, projects, pages, labels), encoding="utf-8")
+            staged[report_path].write_text(report_html(issues, projects, pages, labels), encoding="utf-8")
+        if manifest_path is not None:
+            from .bundle import build_release_manifest
+
+            file_pairs = [(out, staged[out]) for out in outputs if out != manifest_path]
+            manifest_data = build_release_manifest(
+                projects, file_pairs, projects[0].root if configured_first else root
+            )
+            staged[manifest_path].write_text(
+                json.dumps(manifest_data, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
     return outputs

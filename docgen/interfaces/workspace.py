@@ -6,10 +6,12 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from docgen.application import build_loaded, find_source, load_targets
-from docgen.checks import check
+from docgen.application import build_loaded, find_source, generate, load_targets
+from docgen.checks import Issue, check
 from docgen.config.loader import LoadedProject
-from docgen.config.paths import resolve_project_path
+from docgen.config.paths import resolve_project_output, resolve_project_path
+from docgen.config.project import BuildOptions
+from docgen.io import staged_outputs
 from docgen.project.files import inherit, read_json
 from docgen.project.starters import init_project, templates_for
 
@@ -23,6 +25,9 @@ ACTIONS = {
     "validate": "Валидация",
     "variables": "Переменные",
     "style_profile": "Оформление",
+    "typography_fix": "Типографика",
+    "fix_tables": "Таблицы PDF",
+    "speech": "Речь доклада",
 }
 ERRORS = (OSError, ValueError, RuntimeError, ImportError)
 EXTRAS = {
@@ -31,6 +36,7 @@ EXTRAS = {
     "report": "Отчёт о проверке",
     "pdf": "Экспорт в PDF",
     "speech": "Речь доклада (DOCX)",
+    "manifest": "Манифест релиза (JSON)",
 }
 PDF_ENGINES = {
     "default": "PDF · по умолчанию",
@@ -73,7 +79,8 @@ def _summary(project: LoadedProject):
         if duration:
             result += f"   Время {duration // 60}:{duration % 60:02}"
     resources = config.resources
-    return f"{result}   Таблиц {len(resources.tables)}   Рисунков {len(resources.figures)}"
+    profile_badge = f"   Профиль {project.active_profile}" if project.active_profile else ""
+    return f"{result}   Таблиц {len(resources.tables)}   Рисунков {len(resources.figures)}{profile_badge}"
 
 
 def _entries(project: LoadedProject):
@@ -87,6 +94,26 @@ def _entries(project: LoadedProject):
         yield f"{index}  {str(label).splitlines()[0] or item.type}"
 
 
+def _discover_profiles(source: Path, projects: list[LoadedProject]) -> dict[str, str]:
+    names: list[str] = []
+    try:
+        raw = read_json(source)
+        if isinstance(raw, dict) and isinstance(raw.get("profiles"), dict):
+            for key in raw["profiles"]:
+                if isinstance(key, str) and key not in names:
+                    names.append(key)
+    except Exception:
+        pass
+    for project in projects:
+        for key in project.config.profiles:
+            if key not in names:
+                names.append(key)
+    result = {"": "Профиль · по умолчанию"}
+    for key in names:
+        result[key] = f"Профиль · {key}"
+    return result
+
+
 class Workspace:
     """Keep the last valid selection after a failed open, edit or build."""
 
@@ -95,7 +122,17 @@ class Workspace:
         self.source: Path | None = None
         self.projects: list[LoadedProject] = []
         self.previews: list[Path] = []
+        self.last_issues: list[Issue] = []
+        self.profile: str | None = None
+        self._profiles: dict[str, str] = {"": "Профиль · по умолчанию"}
         self.templates = templates_for(tool)
+
+    @property
+    def profiles(self) -> dict[str, str]:
+        return dict(self._profiles)
+
+    def _build_options(self) -> BuildOptions | None:
+        return BuildOptions(profile=self.profile) if self.profile else None
 
     @property
     def targets(self) -> dict[str, str]:
@@ -120,12 +157,35 @@ class Workspace:
         for project in self.projects:
             yield project.target_name, project.source.name, list(_entries(project))
 
-    def open(self, path: Path):
+    def open(self, path: Path, *, keep_profile: bool = False):
         source = find_source(path.expanduser(), self.tool)
-        projects = load_targets(source, tool=self.tool)
+        base_projects = load_targets(source, tool=self.tool)
+        discovered = _discover_profiles(source, base_projects)
+        active = self.profile if (keep_profile and self.profile in discovered) else None
+        projects = (
+            load_targets(source, tool=self.tool, options=BuildOptions(profile=active))
+            if active
+            else base_projects
+        )
         self.source, self.projects = source, projects
+        self._profiles = discovered
+        self.profile = active
         self.previews = []
+        self.last_issues = []
         return [f"Открыт проект  {source}"]
+
+    def set_profile(self, profile: str | None) -> list[str]:
+        if not self.source:
+            raise ValueError("Сначала откройте или создайте проект")
+        chosen = profile or None
+        if chosen is not None and chosen not in self._profiles:
+            raise ValueError(f"Неизвестный профиль  {chosen}")
+        options = BuildOptions(profile=chosen) if chosen else None
+        projects = load_targets(self.source, tool=self.tool, options=options)
+        self.profile = chosen
+        self.projects = projects
+        self.last_issues = []
+        return [f"Профиль  {chosen or 'по умолчанию'}"]
 
     def create(self, directory: Path, template: str):
         if template not in self.templates:
@@ -141,35 +201,92 @@ class Workspace:
             raise ValueError(f"Недоступный формат  {target}")
         return None if target in (None, "all") else target
 
-    def perform(
-        self, action: str, target: str | None = None, extras: tuple[str, ...] = (), engine: str | None = None
-    ) -> list[str]:
-        only = self._only(target)
-        projects = load_targets(self.source, only, tool=self.tool)
+    def _reload_selected(self, only: str | None, options: BuildOptions | None) -> list[LoadedProject]:
+        projects = load_targets(self.source, only, tool=self.tool, options=options)
         if only:
             by_name = {p.target_name: p for p in projects}
             self.projects = [by_name.get(p.target_name, p) for p in self.projects]
         else:
             self.projects = projects
+        return projects
+
+    def _format_issues(self, issues: list[Issue], fixed: list[Path] | None = None) -> list[str]:
+        self.last_issues = list(issues)
+        errors = sum(i.severity == "error" for i in issues)
+        lines = [f"Исправлено  {path}" for path in (fixed or ())]
+        lines.extend(
+            f"{'×' if i.severity == 'error' else '!'}  {Path(i.source).name} · {i.path}   {i.message}"
+            for i in issues
+        )
+        lines.append(f"Ошибок {errors}   Предупреждений {len(issues) - errors}")
+        return lines
+
+    def perform(
+        self, action: str, target: str | None = None, extras: tuple[str, ...] = (), engine: str | None = None
+    ) -> list[str]:
+        only = self._only(target)
+        options = self._build_options()
+        projects = self._reload_selected(only, options)
         if action == "build":
-            paths = build_loaded(projects, engine=engine, **{key: True for key in extras if key in EXTRAS})
+            self.last_issues = []
+            flags = {key: True for key in extras if key in EXTRAS and key != "manifest"}
+            if "manifest" in extras:
+                flags["release_manifest"] = True
+            paths = build_loaded(projects, engine=engine, **flags)
             self.previews = [path for path in paths if path.suffix == ".html"]
             return [f"Собрано  {path}" for path in paths]
         if action == "validate":
             self.previews = []
+            self.last_issues = []
             return [f"Конфигурация корректна  {p.source.name}" for p in projects]
         if action == "check":
             self.previews = []
             issues = [i for p in projects for i in check(p)]
-            errors = sum(i.severity == "error" for i in issues)
-            lines = [
-                f"{'×' if i.severity == 'error' else '!'}  {Path(i.source).name} · {i.path}   {i.message}"
-                for i in issues
-            ]
-            return [*lines, f"Ошибок {errors}   Предупреждений {len(issues) - errors}"]
+            return self._format_issues(issues)
+        if action == "typography_fix":
+            from docgen.checks.spacing import fix_spacing
+
+            self.previews = []
+            fixed = list(fix_spacing(projects, typography=True))
+            if fixed:
+                projects = self._reload_selected(only, options)
+            issues = [i for p in projects for i in check(p, typography=True)]
+            return self._format_issues(issues, fixed)
+        if action == "fix_tables":
+            from docgen.checks.tables import fix_tables
+
+            self.previews = []
+            fixed = list(fix_tables(self.source, projects, engine=engine, only=only, tool=self.tool, options=options))
+            if fixed:
+                projects = self._reload_selected(only, options)
+            issues = [i for p in projects for i in check(p)]
+            return self._format_issues(issues, fixed)
+        if action == "speech":
+            from docgen.speech import speech_document_project
+
+            self.previews = []
+            self.last_issues = []
+            presentations = [p for p in projects if p.config.kind == "presentation"]
+            if not presentations:
+                raise ValueError("Экспорт речи требует цель-презентацию.")
+            documents = {p.source: p for p in self.projects if p.config.kind == "document"}
+            items = []
+            for p in presentations:
+                out = p.output_path()
+                speech_docx = resolve_project_output(p.root, out.with_name(f"{out.stem}-speech.docx"))
+                items.append((speech_document_project(p, speech_docx, documents=documents), speech_docx))
+            targets_out = [dest for _, dest in items]
+            if len(items) == 1:
+                generate(items[0][0], targets_out[0])
+            else:
+                with staged_outputs(targets_out) as staged:
+                    for (speech_proj, _), dest in zip(items, staged):
+                        generate(speech_proj, dest)
+            return [f"Речь доклада  {path}" for path in targets_out]
         if action == "preview":
             from docgen.export import preview_targets
 
+            self.last_issues = []
             self.previews = preview_targets(projects)
             return [f"HTML  {path}" for path in self.previews]
         raise ValueError(f"Неизвестное действие  {action}")

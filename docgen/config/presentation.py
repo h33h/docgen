@@ -11,6 +11,7 @@ from pydantic import Field, FiniteFloat, PrivateAttr, StrictInt, model_validator
 from docgen.components import extend
 
 from .common import Alignment, StrictModel
+from .data import Key
 from .math import MathFormat, latex_xml, validate_inline_syntax
 from .native_charts import NATIVE_CHARTS
 from .presentation_style import PresentationStyleProfile, SlideBox
@@ -85,6 +86,7 @@ class Slide(StrictModel):
     notes: str | None = None
     # PowerPoint's advTm is an unsigned 32-bit count of milliseconds.
     duration_seconds: int | None = Field(default=None, gt=0, le=4_294_967, strict=True)
+    tags: list[Key] = Field(default_factory=list)
     variant: Name | None = None
     template_layout: Name | None = None
     template_bindings: dict[Name, Placeholder] = Field(default_factory=dict)

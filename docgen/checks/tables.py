@@ -221,6 +221,7 @@ def fix_tables(
     engine: str | None = None,
     only: str | None = None,
     tool: str | None = None,
+    options=None,
 ) -> list[Path]:
     """Find overflowing tables via PDF inspection and atomically write minimal break_before_rows."""
     manifest = find_source(source, only or tool)
@@ -281,5 +282,5 @@ def fix_tables(
                 save_candidate(manifest, tool, collection.path, collection.original, json_text(raw))
                 if collection.path not in updated_files:
                     updated_files.append(collection.path)
-                current = load_targets(manifest, current.target_name, tool=tool)[0]
+                current = load_targets(manifest, current.target_name, tool=tool, options=options)[0]
     return updated_files

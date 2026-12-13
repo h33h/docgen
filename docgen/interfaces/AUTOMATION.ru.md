@@ -21,12 +21,19 @@
 | `document` | `python -m pip install '.[document]'` | База + генератор Word (`.docx`) (`python-docx`, `XlsxWriter`) |
 | `presentation` | `python -m pip install '.[presentation]'` | База + генератор PowerPoint (`.pptx`) (`python-pptx`, `XlsxWriter`) |
 | `math` | `python -m pip install '.[math]'` | Конвертация LaTeX в Office Math (`latex2mathml`, `mathml2omml`) |
+| `highlight` | `python -m pip install '.[highlight]'` | Подсветка синтаксиса кода в DOCX/PPTX/HTML (`Pygments`) |
 | `mcp` | `python -m pip install '.[mcp]'` | Локальный MCP-сервер через stdio (`docgen mcp`) |
 | `all` | `python -m pip install '.[all]'` | Всё перечисленное |
 
-### Флаг `--json` и коды завершения
+### Флаг `--json`, профили, кэширование и артефакты выпуска
 
-Команды `validate`, `check`, `inspect`, `inspect-template`, `preview`, `build`, `doctor` и `engines list` поддерживают `--json` для машиночитаемого вывода в `stdout`.
+Команды `validate`, `check`, `inspect`, `inspect-template`, `extract-style`, `preview`, `build`, `bundle`, `doctor` и `engines list` поддерживают `--json` для машиночитаемого вывода в `stdout`.
+
+- **Профили, теги и переменные:** Флаги `--profile <имя>`, повторяемые `--tag <тег>`, `--exclude-tag <тег>` и `--var KEY=VALUE` (с вложенными ключами через точку) работают в `build`, `preview`, `check`, `validate`, `inspect`, `watch`, `serve` и `bundle` без изменения исходников на диске.
+- **Упаковка и манифест релиза:** `docgen bundle ./report -o ./archive.zip [--only <цель>]` упаковывает проект и реальные зависимости (`project.dependencies`) в воспроизводимый `.zip` с защитой от zip-slip; `docgen build ./report --release-manifest` (или `"manifest"` в `Workspace.exports`) атомарно записывает `release-manifest.json` с размерами, SHA-256, версией `docgen`, профилем и метриками.
+- **Кэш рендера диаграмм:** Отрендеренные PNG/SVG кэшируются локально по SHA-256 содержимого (каталог задаётся `DOCGEN_CACHE_DIR`; флаг `--no-cache` поддерживается в `build`, `preview`, `check`, `watch`, `serve` и `charts export`).
+- **Импорт и извлечение стилей:** `docgen extract-style <template.docx|pptx> [-o style.json]` извлекает валидные профили оформления; `docgen import docx <file.docx> -o <dir>` и `docgen import markdown <file.md> -o <dir>` создают валидный проект из готовых черновиков.
+- **Локальный live-сервер:** `docgen serve [config] [--host 127.0.0.1] [--port 8765] [--speech] [--open]` отдаёт вкладки из памяти через stdlib HTTP + SSE со строгим CSP.
 
 | Код выхода | Значение |
 |---|---|
@@ -141,7 +148,7 @@ batch = await client.call_tool("batch_edit", {
 ### Коллекции и операции
 
 - **Область проверки:** Для связанного проекта передавайте папку с `project.json`, чтобы проверялись оба формата (путь к отдельному конфигу проверяет только его; по умолчанию `path` указывает на корень сервера).
-- **Доступные коллекции (индексы с 0):** `sections`, `blocks` (`parent` — индекс раздела), `slides`, `components` (`parent` — индекс исходного слайда), `charts` (`resources.figures`, включая изображения), `tables` и `references`. Общие ресурсы редактируйте в документе-владельце.
+- **Доступные коллекции (индексы с 0):** `sections`, `blocks` (`parent` — индекс раздела), `glossary` (`parent` — индекс раздела глоссария), `slides`, `components` (`parent` — индекс исходного слайда), `charts` (`resources.figures`, включая изображения), `tables` и `references`. Общие ресурсы редактируйте в документе-владельце.
 - **Операции `edit_collection`:**
   - `add` — добавить в конец или перед `index`
   - `update` — объединить поля верхнего уровня из `item`

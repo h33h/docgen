@@ -46,6 +46,9 @@ class Desktop:
             button.pack(side="left", padx=2)
         self.selector = ttk.Combobox(bar, state="disabled", width=25)
         self.selector.pack(side="right")
+        self.profile_selector = ttk.Combobox(bar, state="disabled", width=22)
+        self.profile_selector.pack(side="right", padx=(0, 6))
+        self.profile_selector.bind("<<ComboboxSelected>>", self.select_profile)
         self.location = ttk.Label(root, text="Укажите файл или папку проекта", padding=(16, 0, 16, 8))
         self.location.pack(fill="x")
         body = ttk.Panedwindow(root, orient="horizontal")
@@ -86,6 +89,14 @@ class Desktop:
         root.bind("<F2>", lambda event: self.choose(True))
         root.bind("<F3>", lambda event: self.new())
         root.bind("<F4>", lambda event: self.structure())
+        self.issues_frame = ttk.Frame(actions)
+        self.issues_list = ttk.Treeview(self.issues_frame, show="tree", selectmode="browse", height=5)
+        issues_scroll = ttk.Scrollbar(self.issues_frame, command=self.issues_list.yview)
+        issues_scroll.pack(side="right", fill="y")
+        self.issues_list.configure(yscrollcommand=issues_scroll.set)
+        self.issues_list.pack(fill="both", expand=True)
+        self.issues_list.bind("<Double-1>", lambda event: self.open_selected_issue())
+        self.issues_list.bind("<Return>", lambda event: self.open_selected_issue())
         self.log = _text(actions, height=8, width=35, state="disabled")
         self.log.pack(fill="both", expand=True)
         for key, task in (("F5", "build"), ("F6", "check"), ("F7", "preview")):
@@ -115,6 +126,9 @@ class Desktop:
         for button in self.actions:
             button.configure(state="normal" if not busy and self.state.projects else "disabled")
         self.selector.configure(state="readonly" if not busy and len(self.state.targets) > 1 else "disabled")
+        self.profile_selector.configure(
+            state="readonly" if not busy and len(self.state.profiles) > 1 else "disabled"
+        )
         self.show.configure(state="normal" if self.state.previews and not busy else "disabled")
 
     def select(self, event):
@@ -122,12 +136,30 @@ class Desktop:
             kind = self.tree.item(self.tree.selection()[0], "tags")[0]
             self.selector.set(self.state.targets[kind])
 
-    def open(self, source, template=None) -> bool:
+    def select_profile(self, event=None):
+        if self.busy or not self.state.projects:
+            return
+        idx = self.profile_selector.current()
+        if idx < 0:
+            return
+        chosen = list(self.state.profiles)[idx] or None
+        if chosen == self.state.profile:
+            return
+        try:
+            lines = self.state.set_profile(chosen)
+        except ERRORS as error:
+            self._message("Ошибка", str(error))
+            return
+        self._refresh_view()
+        self._toggle(False)
+        self._message("Профиль", *lines)
+
+    def open(self, source, template=None, *, keep_profile: bool = False) -> bool:
         try:
             if template:
                 lines = self.state.create(source, template)
             else:
-                lines = self.state.open(source)
+                lines = self.state.open(source, keep_profile=keep_profile)
         except ERRORS as error:
             self._message("Ошибка", str(error))
             return False
@@ -137,6 +169,23 @@ class Desktop:
             "Проект", *lines, "F5   Сборка   ·   F6   Проверка   ·   F7   Просмотр HTML   ·   F8   Экспорт"
         )
         return True
+
+    def _refresh_issues(self):
+        self.issues_list.delete(*self.issues_list.get_children())
+        issues = self.state.last_issues
+        if issues:
+            for idx, issue in enumerate(issues):
+                mark = "×" if issue.severity == "error" else "!"
+                self.issues_list.insert(
+                    "",
+                    "end",
+                    iid=str(idx),
+                    text=f"{mark}  {Path(issue.source).name} · {issue.path}   {issue.message}",
+                )
+            if not self.issues_frame.winfo_ismapped():
+                self.issues_frame.pack(fill="x", pady=(0, 6), before=self.log)
+        elif self.issues_frame.winfo_ismapped():
+            self.issues_frame.pack_forget()
 
     def _refresh_view(self):
         self.location.configure(text=str(self.state.source))
@@ -150,6 +199,13 @@ class Desktop:
         self.selector.configure(values=options)
         if self.selector.get() not in options:
             self.selector.current(0)
+        profile_map = self.state.profiles
+        profile_options = list(profile_map.values())
+        self.profile_selector.configure(values=profile_options)
+        active_key = self.state.profile or ""
+        active_idx = list(profile_map).index(active_key) if active_key in profile_map else 0
+        self.profile_selector.current(active_idx)
+        self._refresh_issues()
 
     def choose(self, folder):
         if self.busy or self.root.grab_current():
@@ -197,15 +253,38 @@ class Desktop:
         window.bind("<Return>", lambda event: create())
         window.bind("<Escape>", lambda event: window.destroy())
 
-    def structure(self):
+    def structure(self, target=None, *, initial_key: str | None = None, initial_index: int = 0):
         if self.busy or not self.state.projects or self.root.grab_current():
             return
+        chosen_target = target if target is not None else list(self.state.targets)[self.selector.current()]
         try:
             from .desktop_editor import StructureWindow
 
-            return StructureWindow(self, list(self.state.targets)[self.selector.current()])
+            return StructureWindow(
+                self, chosen_target, initial_key=initial_key, initial_index=initial_index
+            )
         except ERRORS as error:
             self._message("Ошибка", str(error))
+
+    def open_selected_issue(self):
+        selection = self.issues_list.selection()
+        if selection:
+            return self.open_issue(int(selection[0]))
+        return None
+
+    def open_issue(self, index: int):
+        if self.busy or index < 0 or index >= len(self.state.last_issues):
+            return None
+        from .structure import resolve_issue_location
+
+        location = resolve_issue_location(self.state, self.state.last_issues[index])
+        if location is None:
+            return None
+        kind, target, key, item_index = location
+        if kind == "field":
+            self.edit(key, target)
+            return None
+        return self.structure(target=target, initial_key=key, initial_index=item_index or 0)
 
     def edit(self, field, target):
         try:
@@ -232,7 +311,7 @@ class Desktop:
                 status.configure(text=str(error).splitlines()[0][:400])
                 return
             window.destroy()
-            if self.open(self.state.source):
+            if self.open(self.state.source, keep_profile=True):
                 self._message("Сохранено", str(proposal.path))
 
         ttk.Button(window, text="Сохранить", command=save, name="save").pack(side="right", padx=12, pady=12)

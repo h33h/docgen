@@ -42,7 +42,7 @@ class Preview(tk.Canvas):
             self._slide(config, index, subject == "components")
         else:
             width = self.width - 32
-            paper = self.create_rectangle(
+            paper = self._paper = self.create_rectangle(
                 12, 12, self.width + 12, self.height + 12, fill="#ffffff", outline=""
             )
             if subject == "charts":
@@ -93,9 +93,23 @@ class Preview(tk.Canvas):
                         value = section.prefix.format(number=n) + self.citations.format_entry(reference)
                         bottom = self._text(value, 28, bottom, width, "bibliography")
                 elif section.type == "glossary":
-                    for entry in section.ordered_entries():
-                        value = self._resolve(f"{entry.term} – {entry.definition}")
-                        bottom = self._text(value, 28, bottom, width, "glossary")
+                    entries = section.ordered_entries()
+                    if section.layout == "table" and entries:
+                        col_w = width / 2
+                        for entry in entries:
+                            term_text = self._resolve(entry.term)
+                            def_text = self._resolve(entry.definition)
+                            top = bottom
+                            b1 = self._text(term_text, 32, top + 4, col_w - 8, "glossary")
+                            b2 = self._text(def_text, 28 + col_w + 4, top + 4, col_w - 8, "glossary")
+                            bottom = max(b1, b2)
+                            rect = self.create_rectangle(28, top, 28 + width, bottom - 4, outline="#adbec3")
+                            self.tag_lower(rect)
+                            self.tag_raise(rect, self._paper)
+                    else:
+                        for entry in entries:
+                            value = self._resolve(f"{entry.term} – {entry.definition}")
+                            bottom = self._text(value, 28, bottom, width, "glossary")
                 elif section.type == "toc":
                     for item in config.sections:
                         if item.type == "content" and item.title and item.include_in_toc:
@@ -489,7 +503,22 @@ class Preview(tk.Canvas):
                 code_text = "\n".join(f"{n:>{pad}}  {line}" for n, line in enumerate(raw_lines, 1))
             else:
                 code_text = block.code or ""
-            return self._text(code_text, 28, y, width, "code")
+            top = y
+            y = self._text(code_text, 34, y + 4, width - 12, "code")
+            code_cfg = self.profile.code
+            if code_cfg.background_color or code_cfg.border_color:
+                rect = self.create_rectangle(
+                    28,
+                    top,
+                    28 + width,
+                    y - 4,
+                    fill=code_cfg.background_color or "",
+                    outline=code_cfg.border_color or "",
+                    width=max(1, round(code_cfg.border_width_pt)) if code_cfg.border_color else 0,
+                )
+                self.tag_lower(rect)
+                self.tag_raise(rect, self._paper)
+            return y + 4
         role = "body"
         if block.type in ("bullet_list", "numbered_list"):
             role = "list"

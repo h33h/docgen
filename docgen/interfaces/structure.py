@@ -3,17 +3,39 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+import re
 
 from .editing import json_text
 from .presets import presets
 from .workspace import Workspace
+
+_SECTION_BLOCK_RE = re.compile(r"^sections\.(\d+)\.content\.(\d+)(?:\.|$)")
+_SECTION_RE = re.compile(r"^sections\.(\d+)(?:\.|$)")
+_SLIDE_COMP_RE = re.compile(r"^slides\.(\d+)\.components\.(\d+)(?:\.|$)")
+_SLIDE_RE = re.compile(r"^slides\.(\d+)(?:\.|$)")
+_REF_RE = re.compile(r"^references\.(\d+)(?:\.|$)")
+_TABLE_RE = re.compile(r"^resources\.tables\.(\d+)(?:\.|$)")
+_FIG_RE = re.compile(r"^resources\.figures\.(\d+)(?:\.|$)")
 
 
 def label(item: dict) -> str:
     name = next(
         (
             item[key]
-            for key in ("title", "text", "caption", "ref", "source", "id", "role")
+            for key in (
+                "title",
+                "term",
+                "text",
+                "caption",
+                "expression",
+                "code",
+                "ref",
+                "source",
+                "id",
+                "role",
+                "variant",
+            )
             if isinstance(item.get(key), str) and item[key].strip()
         ),
         "",
@@ -21,10 +43,74 @@ def label(item: dict) -> str:
     return "  ·  ".join(filter(None, (item.get("type"), " ".join(name.split())[:85])))
 
 
+def resolve_issue_location(state: Workspace, issue) -> tuple[str, str, str, int | None] | None:
+    """Map a check Issue to an editor destination: ('structure'|'field', target, key, index)."""
+    if not state.projects:
+        return None
+    issue_source = Path(issue.source).resolve(strict=False)
+    project = None
+    for candidate in state.projects:
+        if candidate.source.resolve(strict=False) == issue_source:
+            project = candidate
+            break
+        if any(origin.resolve(strict=False) == issue_source for origin in candidate.origins.values()):
+            project = candidate
+            break
+    if project is None:
+        # Infer by path prefix if source wasn't matched directly
+        if issue.path.startswith("slides."):
+            project = next((p for p in state.projects if p.config.kind == "presentation"), state.projects[0])
+        elif issue.path.startswith(("sections.", "references.")):
+            project = next((p for p in state.projects if p.config.kind == "document"), state.projects[0])
+        else:
+            project = state.projects[0]
+
+    target = project.target_name
+    path = issue.path or ""
+
+    if path.startswith("variables"):
+        return ("field", target, "variables", None)
+    if path.startswith("style_profile"):
+        return ("field", target, "style_profile", None)
+
+    if project.config.kind == "document":
+        if match := _SECTION_BLOCK_RE.match(path):
+            sec_idx, blk_idx = int(match[1]), int(match[2])
+            try:
+                col = state.collection("blocks", target, sec_idx)
+                idx = 0 if col.markdown else min(blk_idx, max(0, len(col.items) - 1))
+                return ("structure", target, f"blocks.{sec_idx}", idx)
+            except ValueError:
+                return ("structure", target, "sections", sec_idx)
+        if match := _SECTION_RE.match(path):
+            return ("structure", target, "sections", int(match[1]))
+        if path == "sections":
+            return ("structure", target, "sections", 0)
+        if match := _REF_RE.match(path):
+            return ("structure", target, "references", int(match[1]))
+    else:
+        if match := _SLIDE_COMP_RE.match(path):
+            slide_idx, comp_idx = int(match[1]), int(match[2])
+            try:
+                col = state.collection("components", target, slide_idx)
+                return ("structure", target, f"components.{slide_idx}", min(comp_idx, max(0, len(col.items) - 1)))
+            except ValueError:
+                return ("structure", target, "slides", slide_idx)
+        if match := _SLIDE_RE.match(path):
+            return ("structure", target, "slides", int(match[1]))
+
+    if match := _TABLE_RE.match(path):
+        return ("structure", target, "tables", int(match[1]))
+    if match := _FIG_RE.match(path):
+        return ("structure", target, "charts", int(match[1]))
+    primary = "sections" if project.config.kind == "document" else "slides"
+    return ("structure", target, primary, 0)
+
+
 class Structure:
     """Present source indexes even when a slide expands to several generated slides."""
 
-    def __init__(self, state: Workspace, target=None):
+    def __init__(self, state: Workspace, target=None, *, initial_key: str | None = None, initial_index: int = 0):
         self.state = state
         selected = (
             state.projects[0]
@@ -37,8 +123,8 @@ class Structure:
         self.target = selected.target_name
         self.kind = selected.config.kind
         self.primary = "sections" if self.kind == "document" else "slides"
-        self.key = self.primary
-        self.reload()
+        self.key = initial_key or self.primary
+        self.reload(initial_index)
 
     def reload(self, index=0):
         top = self.state.collection(self.primary, self.target)
@@ -48,6 +134,9 @@ class Structure:
                 if section["type"] == "content":
                     name = section.get("title") or section.get("role") or section.get("content_file") or ""
                     self.menu[f"blocks.{i}"] = f"Блоки · {i + 1}  {name}"
+                elif section["type"] == "glossary":
+                    name = section.get("title") or "Глоссарий"
+                    self.menu[f"glossary.{i}"] = f"Глоссарий · {i + 1}  {name}"
             self.menu["references"] = "Источники"
         else:
             self.menu = {"slides": "Слайды"}
@@ -71,9 +160,16 @@ class Structure:
 
     @property
     def child(self) -> str | None:
-        child = "blocks" if self.primary == "sections" else "components"
-        key = f"{child}.{self.index}"
-        return key if self.key == self.primary and key in self.menu else None
+        if self.key != self.primary or self.index is None:
+            return None
+        if self.primary == "sections":
+            for prefix in ("blocks", "glossary"):
+                key = f"{prefix}.{self.index}"
+                if key in self.menu:
+                    return key
+            return None
+        key = f"components.{self.index}"
+        return key if key in self.menu else None
 
     def select(self, index):
         self.items = self.collection.items

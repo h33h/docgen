@@ -71,6 +71,13 @@ def test_runtime_sources_belong_to_one_distribution():
     assert "docgen/config/svg.py" in groups["docgen-core"]
     assert "docgen/document/sections/lists.py" in groups["docgen-doc"]
     assert "docgen/document/blocks/callout.py" in groups["docgen-doc"]
+    assert "docgen/document/style_extract.py" in groups["docgen-doc"]
+    assert "docgen/document/docx_import.py" in groups["docgen-doc"]
+    assert "docgen/presentation/style_extract.py" in groups["docgen-slides"]
+    assert "docgen/diagrams/cache.py" in groups["docgen-charts"]
+    assert "docgen/project/markdown_import.py" in groups["docgen-core"]
+    assert "docgen/serve.py" in groups["docgen-core"]
+    assert "docgen/bundle.py" in groups["docgen-core"]
     joined = [file for files in groups.values() for file in files]
     assert len(joined) == len(set(joined))
     assert {str(p) for p in Path("docgen").rglob("*.py")} <= set(joined)

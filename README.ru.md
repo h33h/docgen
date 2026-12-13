@@ -12,7 +12,7 @@
 - **Единый источник данных** — общие таблицы CSV/TSV/JSON/Excel (с декларативными `join`, `computed_columns`, предикатами `where` и статистическими метриками вроде `{{metric:change|+comma:.1f}}` и `percentile`), диаграммы, библиография (`.bib`, `.ris`, `.csl.json`) и текстовые блоки для комплекта материалов (диплом, слайды, раздатка, автореферат, речь доклада).
 - **Редактируемые файлы Office** — создаёт нативные `.docx` (стили абзацев Word, настраиваемые колонтитулы, списки рисунков/таблиц/листингов, цитаты и врезки-callout, листинги с подсветкой синтаксиса, таблицы `booktabs`/«зебра», кликабельные ссылки и `{{pageref:id}}`, формулы Office Math, сноски, редактируемые диаграммы включая `area`/`combo`, векторный SVG `<asvg:svgBlip>`, расширенные бланки, международная и двуязычная Библиография 3.0) и `.pptx` (типизированные слайды включая `code` с подсветкой синтаксиса, цветовые варианты `variant` и карточки, вложенные/нумерованные списки, Таблицы 2.0, Markdown-разметка, формулы OMML, цитаты `{{cite:...}}` из `source_document`, навигация с полосой прогресса и заголовком раздела, встроенные таблицы данных, векторный SVG, заметки докладчика).
 - **Строгая проверка до рендеринга** — валидация всех полей по схемам Pydantic (`extra="forbid"`), контроль границ путей, проверка ссылок и настраиваемые правила оформления.
-- **Удобно и вручную, и в автоматизации** — редактируйте проект в терминале (`docgen ui`) или окне (`docgen gui`), смотрите живой HTML (`docgen watch`) или подключайте CLI `--json`, локальный MCP и Python-расширения.
+- **Удобно и вручную, и в автоматизации** — импортируйте существующие `.docx`/`.md` (`docgen import`), извлекайте профили стилей из шаблонов Office (`docgen extract-style`), редактируйте проект в терминале (`docgen ui`) или окне (`docgen gui`), смотрите живой предпросмотр в браузере (`docgen serve`), собирайте версии по профилям/тегам/`--var`, упаковывайте воспроизводимые `.zip`-архивы (`docgen bundle`) и подключайте CLI `--json`, `--release-manifest`, локальный MCP и Python-расширения.
 
 ```mermaid
 flowchart LR
@@ -77,9 +77,15 @@ docgen build ./report
 | Проверить схемы, пути и ссылки | `docgen validate ./report` |
 | Проверить правила проекта и переполнение слайдов | `docgen check ./report` |
 | Сгенерировать автономный HTML-предпросмотр | `docgen preview ./report` |
+| Запустить локальный live-reload сервер предпросмотра | `docgen serve ./report --open --speech` |
 | Пересобирать при каждом сохранении | `docgen watch ./report --html` |
+| Извлечь JSON-профиль оформления из шаблона Office | `docgen extract-style ./template.docx -o ./styles/document.json` |
+| Импортировать существующий `.docx` или `.md` в проект | `docgen import docx ./draft.docx -o ./project` · `docgen import markdown ./book.md -o ./project` |
+| Собрать редакцию по профилю, тегам и переменным | `docgen build ./report --profile public --var edition=2026` |
 | Экспортировать PDF (через LibreOffice или Microsoft Office на macOS/Windows) | `docgen build ./report --pdf` |
 | Сгенерировать речь доклада DOCX из заметок презентации | `docgen build ./report --speech --html` |
+| Упаковать проект и все зависимости в воспроизводимый `.zip` | `docgen bundle ./report -o ./report-src.zip` |
+| Записать `release-manifest.json` с SHA-256 и метриками | `docgen build ./report --release-manifest` |
 | Автоматически подобрать `break_before_rows` для длинных таблиц | `docgen check ./report --layout --fix-tables` |
 | Проинспектировать макеты/заполнители или стили/маркеры шаблона Office | `docgen inspect-template ./template.pptx --json` |
 | Выгрузить диаграммы в SVG или PNG | `docgen charts export ./report --format svg` |
@@ -136,12 +142,12 @@ docgen build ./report
 
 | Раздел | Руководство | О чём рассказывает |
 |---|---|---|
-| **Проекты** | [Проекты, оформление и PDF](docgen/project/REFERENCE.ru.md) | Парные и мультицелевые проекты `project.json`, экспорт речи `--speech`, наследование `extends` и `docgen.templates`, движки PDF (Office на macOS/Windows и LibreOffice) |
+| **Проекты** | [Проекты, оформление и PDF](docgen/project/REFERENCE.ru.md) | Парные и мультицелевые проекты `project.json`, профили/теги/`--var`, `extract-style`, `import docx`/`markdown`, live-сервер `serve`, `bundle` и `--release-manifest`, кэш диаграмм, экспорт речи `--speech`, `extends` и `docgen.templates`, движки PDF |
 | **Word (DOCX)** | [Документы Word](docgen/document/REFERENCE.ru.md) | Разделы (`content`, `toc`, `list_of_figures`/`tables`/`listings`, `glossary`, `bibliography`), блоки (`blockquote`, `callout`, `figure_group`, `code` с подсветкой), колонтитулы, стили, кликабельные `{{ref}}`/`{{pageref}}`, бланки, Таблицы 2.0 (`booktabs`/«зебра»/`column_formats`), формулы, Markdown (`~~strike~~`/`^sup^`/`~sub~`), сноски, Библиография 3.0 (пресеты и локали), шаблоны Word |
 | **PowerPoint (PPTX)** | [Презентации PowerPoint](docgen/presentation/REFERENCE.ru.md) | Каталог слайдов (`code`, `section_divider`, `formula`), варианты `variant` и карточки, вложенные/нумерованные списки, Таблицы 2.0, цитаты `{{cite:...}}`, навигационный chrome (`progress_bar`, `section_header`, номера слайдов/колонтитул/логотип), координатная сетка, редактируемые графики (`area`, `combo`) и векторный SVG, `from_document` для содержания/источников, инспекция шаблонов |
 | **Данные и графика** | [Данные, расчёты и диаграммы](docgen/data/REFERENCE.ru.md) | Источники CSV/TSV/JSON/Excel, `join`, `computed_columns`, предикаты `where`, `limit`, метрики `stdev`/`variance`/`percentile`, 21+ типов графиков (`radar`, `stacked_horizontal_bar`, `stacked_bar_100`, `multi_scatter`, `combo`, логарифмические оси, полосы, выноски, векторный SVG), офлайн-Mermaid 2.0 (`flowchart` с `subgraph`, `sequenceDiagram` с блоками/активациями, `erDiagram`, `classDiagram`, `stateDiagram-v2`), экспорт |
 | **Контроль качества** | [Проверки, правила и контроль вёрстки](docgen/checks/REFERENCE.ru.md) | Отличие `validate` от `check`, декларативные правила `rules` (включая `require_slide_notes`), лимиты страниц/слов, типографика и `--fix`, PDF `--layout` и `--fix-tables`, HTML-отчёты |
-| **Редакторы** | [Редактор в терминале и в окне](docgen/interfaces/INTERACTIVE.ru.md) | `docgen ui` (Textual TUI) и `docgen gui` (оконный Tk), горячие клавиши, редактирование структуры |
+| **Редакторы** | [Редактор в терминале и в окне](docgen/interfaces/INTERACTIVE.ru.md) | `docgen ui` (Textual TUI) и `docgen gui` (оконный Tk), именованные цели и профили сборки, пресеты v1.1–v1.5, действия типографики/таблиц/речи и переход по клику на ошибку |
 | **Автоматизация** | [CLI, отдельные пакеты и MCP](docgen/interfaces/AUTOMATION.ru.md) | Машиночитаемый `--json`, раздельные wheel-пакеты, локальный MCP 2.0 (`describe_component`, `batch_edit`, `render_preview_pages`), внешние пакеты `docgen.templates` и проверок |
 | **Расширение** | [Расширения и SDK (API 1)](docgen/interfaces/SDK.ru.md) | Создание собственных типов блоков, разделов, слайдов и диаграмм Matplotlib |
 | **Выпуски** | [История версий (англ.)](CHANGELOG.md) | Список изменений по версиям |

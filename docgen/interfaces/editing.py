@@ -15,18 +15,19 @@ from docgen.config.paths import resolve_project_path
 from docgen.io import staged_outputs
 from docgen.project.files import inherit, merge, proposed_files, proposed_json, read_json
 
-Subject = Literal["sections", "blocks", "slides", "components", "charts", "tables", "references"]
+Subject = Literal["sections", "blocks", "glossary", "slides", "components", "charts", "tables", "references"]
 Operation = Literal["add", "update", "replace", "move", "remove"]
 ConfigFieldName = Literal[
-    "variables", "datasets", "metrics", "units", "footnotes", "style_profile", "rules"
+    "variables", "datasets", "metrics", "units", "footnotes", "style_profile", "rules", "profiles"
 ]
 FieldOperation = Literal["set", "merge", "delete"]
 _CONFIG_FIELDS = frozenset(
-    {"variables", "datasets", "metrics", "units", "footnotes", "style_profile", "rules"}
+    {"variables", "datasets", "metrics", "units", "footnotes", "style_profile", "rules", "profiles"}
 )
 _NAMES = {
     "sections": "sections",
     "blocks": "sections",
+    "glossary": "sections",
     "slides": "slides",
     "components": "slides",
     "charts": "resources",
@@ -120,6 +121,12 @@ def _locate(project: LoadedProject, subject: Subject, parent: int | None):
         if parent in project.origins:
             return project.origins[parent], ()
         return path, (*keys, parent, "content")
+    if subject == "glossary":
+        raw_sections = _items(read_json(path), keys)
+        entry = raw_sections[_position(parent, len(raw_sections))]
+        if isinstance(entry, dict) and isinstance(entry.get("entries"), str):
+            return resolve_project_path(project.root, Path(entry["entries"])), ()
+        return path, (*keys, parent, "entries")
     return path, keys
 
 
@@ -156,6 +163,7 @@ class Collection:
         required = {
             "sections": "document",
             "blocks": "document",
+            "glossary": "document",
             "references": "document",
             "slides": "presentation",
             "components": "presentation",
@@ -164,13 +172,17 @@ class Collection:
         project = load_targets(source, only, tool=tool)[0]
         if (required and project.config.kind != required) or (tool and project.config.kind != tool):
             raise ValueError("Выбранный формат не поддерживает эту операцию.")
-        if subject in ("blocks", "components"):
+        if subject in ("blocks", "glossary", "components"):
             if type(parent) is not int or parent < 0:
                 raise ValueError("Выберите раздел или слайд.")
             if subject == "blocks":
                 sections = project.config.sections
                 if sections[_position(parent, len(sections))].type != "content":
                     raise ValueError("Для блоков нужен раздел content.")
+            elif subject == "glossary":
+                sections = project.config.sections
+                if sections[_position(parent, len(sections))].type != "glossary":
+                    raise ValueError("Для терминов нужен раздел glossary.")
             else:
                 slides = cls.open(source, "slides", only, tool=tool).items
                 if slides[_position(parent, len(slides))]["type"] != "composition":
@@ -683,13 +695,14 @@ def apply_batch(
                 required = {
                     "sections": "document",
                     "blocks": "document",
+                    "glossary": "document",
                     "references": "document",
                     "slides": "presentation",
                     "components": "presentation",
                 }.get(subject)
                 project = _pick_target(projects, op.get("target"), required)
                 parent = op.get("parent")
-                if subject in ("blocks", "components"):
+                if subject in ("blocks", "glossary", "components"):
                     if type(parent) is not int or parent < 0:
                         raise ValueError(f"operations[{op_index}]: {subject} requires non-negative integer parent")
                 elif parent is not None:
@@ -706,6 +719,17 @@ def apply_batch(
                             keys: tuple[str | int, ...] = ()
                         else:
                             file_path, keys = sec_path, (*sec_keys, parent, "content")
+                    elif subject == "glossary":
+                        sec_path, sec_keys = _owner(project, "sections", None)
+                        sec_list = _items(read_json(sec_path), sec_keys)
+                        sec_obj = sec_list[_position(parent, len(sec_list))]
+                        if not isinstance(sec_obj, dict) or sec_obj.get("type") != "glossary":
+                            raise ValueError("Термины есть только у разделов glossary.")
+                        if isinstance(sec_obj.get("entries"), str):
+                            file_path = resolve_project_path(project.root, Path(sec_obj["entries"]))
+                            keys = ()
+                        else:
+                            file_path, keys = sec_path, (*sec_keys, parent, "entries")
                     elif subject == "components":
                         slide_path, slide_keys = _owner(project, "slides", None)
                         slide_list = _items(read_json(slide_path), slide_keys)

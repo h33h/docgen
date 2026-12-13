@@ -14,24 +14,68 @@ from .workspace import ERRORS
 _LABELS = {
     "type": "Тип",
     "title": "Заголовок",
+    "subtitle": "Подзаголовок",
     "text": "Текст",
     "notes": "Заметки",
     "id": "Идентификатор",
     "role": "Роль",
+    "tags": "Теги",
     "slot": "Область",
     "caption": "Подпись",
+    "note": "Примечание",
     "level": "Уровень",
     "ref": "Ресурс",
     "source": "Источник",
-    "content_file": "Файл главы",
+    "content_file": "Файл содержимого",
     "duration_seconds": "Время, с",
+    "code": "Код",
+    "language": "Язык",
+    "line_numbers": "Нумерация строк",
+    "lines_per_page": "Строк на страницу",
+    "break_before_lines": "Разрывы перед строками",
+    "expression": "Формула",
+    "format": "Формат",
+    "punctuation": "Знак препинания",
+    "explanations": "Пояснения",
+    "explanations_prefix": "Префикс пояснений",
+    "variant": "Вариант",
+    "attribution": "Авторство",
+    "subfigures": "Подрисунки",
+    "columns": "Колонок",
+    "entries": "Термины",
+    "term": "Термин",
+    "definition": "Определение",
+    "sort": "Сортировка",
+    "layout": "Макет",
+    "number": "Номер",
+    "markup": "Разметка",
+    "math": "Формулы",
+    "list_style": "Стиль списка",
+    "include_in_toc": "В оглавлении",
+    "numbered": "Нумерация",
+    "appendix_status": "Статус приложения",
+    "items": "Элементы",
+    "left": "Левая колонка",
+    "right": "Правая колонка",
+    "left_title": "Заголовок слева",
+    "right_title": "Заголовок справа",
+    "components": "Компоненты",
+    "width_inches": "Ширина, дюймы",
+    "rows_per_page": "Строк на страницу",
+    "break_before_rows": "Разрывы перед строками",
+    "number_columns": "Нумеровать столбцы",
+    "repeat_column_numbers": "Повторять номера столбцов",
+    "column_alignments": "Выравнивание столбцов",
+    "zebra_fill_color": "Цвет зебры",
+    "highlight_rows": "Выделенные строки",
+    "highlight_columns": "Выделенные столбцы",
 }
 
 
 class StructureWindow:
-    def __init__(self, desktop, target):
+    def __init__(self, desktop, target, *, initial_key: str | None = None, initial_index: int = 0):
         self.desktop = desktop
-        self.view = Structure(desktop.state, target)
+        self.view = Structure(desktop.state, target, initial_key=initial_key, initial_index=initial_index)
         self.drag_index = self.drag_slot = None
         self.pending = None
         window = self.window = tk.Toplevel(desktop.root, name="structure")
@@ -218,7 +262,11 @@ class StructureWindow:
             title = _LABELS.get(key, key) + ("" if isinstance(value, str) else " · JSON")
             ttk.Label(self.form, text=title, font="TkHeadingFont").pack(anchor="w", pady=(6, 3))
             text = value if isinstance(value, str) else json_text(value).strip()
-            multiline = key in ("text", "notes") or isinstance(value, (list, dict)) or "\n" in text
+            multiline = (
+                key in ("text", "notes", "code", "expression", "attribution", "definition")
+                or isinstance(value, (list, dict))
+                or "\n" in text
+            )
             if multiline:
                 height = 22 if self.view.collection.markdown else min(12, max(5, text.count("\n") + 2))
                 widget = tk.Text(self.form, height=height, width=10, wrap="word", undo=True, padx=5, pady=5)
@@ -384,4 +432,4 @@ class StructureWindow:
         if self.pending:
             self.window.after_cancel(self.pending)
         self.window.destroy()
-        self.desktop.open(self.desktop.state.source)
+        self.desktop.open(self.desktop.state.source, keep_profile=True)

@@ -78,11 +78,56 @@ When a project produces a full publication or defense kit — for example, a the
 
 ### Defense speech export (`--speech`)
 
-Pass `--speech` to `docgen build` / `docgen watch` / `docgen preview` (or add `"speech"` to `Workspace.exports`) to generate an editable `<slides>-speech.docx` (and `<slides>-speech.html` when `--html` is enabled) from every presentation target:
+Pass `--speech` to `docgen build` / `docgen watch` / `docgen preview` / `docgen serve` (or add `"speech"` to `Workspace.exports`) to generate an editable `<slides>-speech.docx` (and `<slides>-speech.html` when `--html` is enabled) from every presentation target:
 
 - Header displays total slide count and cumulative presentation duration.
 - Each slide heading prints its number, cumulative timing interval from `duration_seconds` (e.g. `Слайд 3 · 01:15–02:00`), and slide title, followed by its speaker `notes`.
 - Uses the linked `source_document`'s `DocumentStyleProfile` (or neutral defaults) and imports `python-docx` lazily.
+
+### Build profiles, tags & variable overrides
+
+Keep multiple editions (e.g. public vs internal, short vs full) in a single source project without duplicating files:
+
+- Add optional `"tags": ["public", "short"]` to any DOCX section, block, or PPTX slide.
+- Define named `"profiles"` in `project.json` or any target config (`include_tags`, `exclude_tags`, `variables`; conflicting tags are rejected before rendering):
+
+```json
+{
+  "kind": "project",
+  "document": "document.json",
+  "presentation": "presentation.json",
+  "profiles": {
+    "public": {
+      "include_tags": ["public"],
+      "exclude_tags": ["internal"],
+      "variables": {"edition": "Public 2026"}
+    }
+  }
+}
+```
+
+- Pass `--profile <name>`, repeatable `--tag <tag>`, `--exclude-tag <tag>`, and `--var KEY=VALUE` (with dot-separated nested keys like `--var author.name=Alice`) to `build`, `preview`, `check`, `validate`, `inspect`, `watch`, `serve`, or `bundle`.
+- Tag filtering runs before numbering, counts, and citation resolution without modifying files on disk; referencing a filtered-out `{{ref:...}}` or filtering out all sections/slides produces a clear error.
+
+### Live-reload browser preview (`docgen serve`)
+
+Start a local zero-dependency preview server bound to `127.0.0.1` by default:
+
+```bash
+docgen serve ./report --host 127.0.0.1 --port 8765 --speech --open
+```
+
+The server renders all tabs strictly in memory with a locked-down CSP (`document`, `presentation`/named targets, optional `speech`, `report`, and `metrics`), displays live build/validation errors, and automatically reloads the active tab over Server-Sent Events whenever a watched input changes.
+
+### Onboarding from existing files (`extract-style` & `import`)
+
+| Task | Command |
+|---|---|
+| Extract a validated DOCX or PPTX style profile | `docgen extract-style ./template.docx -o ./styles/document.json` · `docgen extract-style ./deck.pptx -o ./styles/presentation.json` |
+| Import an existing `.docx` draft into an editable project | `docgen import docx ./draft.docx -o ./project` |
+| Split a Markdown document by `# Heading` into a project | `docgen import markdown ./book.md -o ./project` |
+
+`extract-style` validates the extracted `DocumentStyleProfile` or `PresentationStyleProfile` before atomic saving (clamping PPTX placeholder geometry into `SlideBox` `layout.compositions`). `import docx` extracts headings, inline formatting, lists, merged tables, and embedded images into `assets/`; `import markdown` splits by level-1 headings outside fenced blocks and copies local images safely inside the source directory while rejecting `..` and symlink escapes.
 
 ### Try a live edit
 
@@ -213,21 +258,25 @@ See [Installed extensions](../interfaces/AUTOMATION.md#installed-extensions) for
 | Inspect resolved config, computed metrics, units, and `style_sources` | `docgen inspect ./report --json` |
 | Build only one target or format from a workspace | `docgen build ./report --only slides` · `docgen build ./report --only document` |
 | Write a single output outside the workspace | `docgen build ./report --only document -o ./result.docx` |
-| Export HTML previews, defense speech, check report, and PNG charts | `docgen build ./report --html --speech --report --charts` |
+| Export HTML previews, defense speech, check report, PNG charts, and release manifest | `docgen build ./report --html --speech --report --charts --release-manifest` |
+| Package a project and all tracked inputs into a reproducible `.zip` | `docgen bundle ./report -o ./report-src.zip` |
+| Bypass the content-addressable chart render cache (`DOCGEN_CACHE_DIR`) | `docgen build ./report --no-cache` · `docgen charts export ./report --no-cache` |
 | Inspect accepted JSON fields for any schema or component | `docgen schema document` · `docgen describe slide composition` |
 
-### Default workspace exports
+### Default workspace exports & release manifest
 
-Add `"exports"` (`html`, `pdf`, `report`, `charts`, `speech`) to `project.json` to generate extra artifacts on every `docgen build`:
+Add `"exports"` (`html`, `pdf`, `report`, `charts`, `speech`, `manifest`) to `project.json` to generate extra artifacts on every `docgen build`:
 
 ```json
 {
   "kind": "project",
   "document": "document.json",
   "presentation": "presentation.json",
-  "exports": ["html", "report"]
+  "exports": ["html", "report", "manifest"]
 }
 ```
+
+Passing `--release-manifest` (or including `"manifest"` in `exports`) atomically writes `release-manifest.json` alongside the outputs with file paths, byte sizes, SHA-256 checksums, `docgen` version, active profile/tags, and computed metrics. Chart renders are cached locally by content SHA-256 (set `DOCGEN_CACHE_DIR` to customize the cache location, or pass `--no-cache` to bypass).
 
 ### Path safety & draft builds
 
