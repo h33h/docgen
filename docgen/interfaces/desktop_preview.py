@@ -66,6 +66,14 @@ class Preview(tk.Canvas):
                 self.citations = CitationRegistry.from_document(config)
                 self.footnotes = config.footnotes
                 bottom = 28
+                eff_page = next(
+                    (config.sections[i].page for i in range(number, -1, -1) if config.sections[i].page is not None),
+                    None,
+                )
+                eff_header = eff_page.resolve_header(self.profile) if eff_page else self.profile.header
+                eff_footer = eff_page.resolve_footer(self.profile) if eff_page else self.profile.footer
+                if eff_header.is_active:
+                    bottom = self._band(eff_header, bottom, width, "header")
                 if getattr(section, "title", None):
                     title = self._resolve(section.title)
                     is_appendix = section.type == "content" and section.role == "appendix"
@@ -92,6 +100,22 @@ class Preview(tk.Canvas):
                     for item in config.sections:
                         if item.type == "content" and item.title and item.include_in_toc:
                             bottom = self._text(self._resolve(item.title), 28, bottom, width, "toc_entry")
+                elif section.type in ("list_of_figures", "list_of_tables", "list_of_listings"):
+                    for item in config.sections:
+                        if item.type != "content":
+                            continue
+                        for block in item.content or ():
+                            caption = ""
+                            if section.type == "list_of_figures" and block.type == "figure":
+                                caption = self.plan.caption(block, self.resources.figure(block.ref).caption)
+                            elif section.type == "list_of_figures" and block.type == "figure_group":
+                                caption = self.plan.caption(block)
+                            elif section.type == "list_of_tables" and block.type == "table":
+                                caption = self.plan.caption(block, self.resources.table(block.ref).caption)
+                            elif section.type == "list_of_listings" and block.type == "code":
+                                caption = self.plan.caption(block)
+                            if caption:
+                                bottom = self._text(self._resolve(caption), 28, bottom, width, "toc_entry")
                 elif (custom := preview_text("section", section)) is not None:
                     bottom = self._text(custom, 28, bottom, width)
                 blocks = section.content if section.type == "content" else ()
@@ -99,6 +123,8 @@ class Preview(tk.Canvas):
                     blocks = [blocks[index]]
                 for block in blocks:
                     bottom = self._block(block, bottom, width)
+                if eff_footer.is_active:
+                    bottom = self._band(eff_footer, max(bottom + 8, self.height - 28), width, "footer")
             self.coords(paper, 12, 12, self.width + 12, max(bottom + 18, self.height + 12))
         bounds = self.bbox("all")
         if bounds:
@@ -194,9 +220,15 @@ class Preview(tk.Canvas):
         for ri, row in enumerate(rows):
             top = y + row_height * ri
             header = ri == 0 and bool(data.headers)
+            body_idx = ri - int(bool(data.headers))
             if isinstance(self.profile, DocumentStyleProfile):
-                fill = self.profile.tables.header_fill_color if header else None
-                outline = "#adbec3" if self.profile.tables.borders == "grid" else ""
+                tbl_style = self.profile.tables
+                fill = (
+                    tbl_style.header_fill_color
+                    if header
+                    else (tbl_style.zebra_fill_color if body_idx % 2 == 1 else None)
+                )
+                outline = (tbl_style.border_color or "#adbec3") if tbl_style.borders == "grid" else ""
             else:
                 fill = self.profile.table_header_fill_color if header else self.profile.table_cell_fill_color
                 outline = "#adbec3"
@@ -222,7 +254,56 @@ class Preview(tk.Canvas):
                     text=cell_text[: max(1, int(column_width / 7))],
                     **appearance,
                 )
+            if isinstance(self.profile, DocumentStyleProfile) and self.profile.tables.borders == "booktabs":
+                rule_color = self.profile.tables.border_color or "#000000"
+                if ri == 0:
+                    self.create_line(x, top, x + width, top, fill=rule_color, width=2)
+                if header:
+                    self.create_line(x, top + row_height, x + width, top + row_height, fill=rule_color, width=1)
+                if ri == len(rows) - 1:
+                    self.create_line(x, top + row_height, x + width, top + row_height, fill=rule_color, width=2)
         return y + len(rows) * row_height + 12
+
+    def _band(self, band, y, width, role):
+        def render_text(value: str | None) -> str:
+            if not value:
+                return ""
+            return (
+                value.replace("{{field:page}}", "1")
+                .replace("{{field:page_count}}", "…")
+                .replace("{{field:pages}}", "…")
+            )
+
+        if role == "footer":
+            self.create_line(28, y - 4, 28 + width, y - 4, fill=band.border_color or "#d0d7de")
+        appearance = self._appearance(role)
+        max_bottom = y + 14
+        zones = (
+            ("left", 28, "nw"),
+            ("center", 28 + width / 2, "n"),
+            ("right", 28 + width, "ne"),
+        )
+        for name, x_pos, anchor in zones:
+            text = render_text(getattr(band, name))
+            if band.logo is not None and band.logo.position == name and band.logo.path.is_file():
+                with Image.open(band.logo.path) as source:
+                    source.thumbnail((max(16, int(width * 0.25)), 24))
+                    picture = ImageTk.PhotoImage(source, master=self)
+                self.images.append(picture)
+                img_x = x_pos + (picture.width() / 2 if name == "left" else (-picture.width() / 2 if name == "right" else 0))
+                self.create_image(img_x, y + 12, image=picture)
+                max_bottom = max(max_bottom, y + 26)
+                if name == "left" and text:
+                    x_pos += picture.width() + 6
+                elif name == "right" and text:
+                    x_pos -= picture.width() + 6
+            if text:
+                item = self.create_text(x_pos, y, text=text, anchor=anchor, **appearance)
+                max_bottom = max(max_bottom, self.bbox(item)[3] + 6)
+        if role == "header":
+            self.create_line(28, max_bottom, 28 + width, max_bottom, fill=band.border_color or "#d0d7de")
+            max_bottom += 10
+        return max_bottom
 
     def _text(self, value, x, y, width, role="body"):
         text = str(value)
@@ -243,6 +324,7 @@ class Preview(tk.Canvas):
             f" ({part})" if is_note else part for is_note, part in note_fragments(text, self.footnotes)
         )
         value = value.replace("{{field:page_count}}", "…").replace("{{field:pages}}", "…")
+        value = self.plan.strip_pagerefs(value)
         return self.citations.replace(self.plan.resolve(value))
 
     def _block(self, block, y, width):
@@ -275,6 +357,46 @@ class Preview(tk.Canvas):
                 y = self._text(self._resolve(caption), 28, y, width, "table_caption")
             y = self._table(block.ref, 28, y, width, block=block)
             return self._text(self._resolve(block.note), 28, y, width, "note") if block.note else y
+        if block.type == "blockquote":
+            bq = self.profile.blockquote
+            top = y
+            y = self._text(self._resolve(visible_text(block.text, block.markup, block.math)), 40, y + 4, width - 16, "blockquote")
+            if block.attribution:
+                y = self._text(
+                    self._resolve(visible_text(block.attribution, block.markup, block.math)),
+                    40,
+                    y - 4,
+                    width - 16,
+                    "blockquote_attribution",
+                )
+            rect = self.create_rectangle(30, top, 28 + width, y - 4, fill=bq.background_color or "", outline="")
+            bar = self.create_rectangle(30, top, 34, y - 4, fill=bq.border_color, outline="")
+            self.tag_lower(rect)
+            self.tag_raise(bar, rect)
+            return y + 4
+        if block.type == "callout":
+            co = self.profile.callout.for_variant(block.variant)
+            top = y
+            y += 4
+            title = block.resolved_title()
+            if title:
+                y = self._text(self._resolve(visible_text(title, block.markup)), 40, y, width - 16, "callout_title")
+            if block.text is not None:
+                y = self._text(
+                    self._resolve(visible_text(block.text, block.markup, block.math)),
+                    40,
+                    y - 4,
+                    width - 16,
+                    "callout",
+                )
+            elif block.content:
+                for child in block.content:
+                    y = self._block(child, y - 4, width - 16)
+            rect = self.create_rectangle(30, top, 28 + width, y - 4, fill=co.background_color, outline="")
+            bar = self.create_rectangle(30, top, 35, y - 4, fill=co.border_color, outline="")
+            self.tag_lower(rect)
+            self.tag_raise(bar, rect)
+            return y + 4
         if block.type == "code":
             caption = self.plan.caption(block)
             if caption:

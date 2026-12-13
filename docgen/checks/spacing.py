@@ -18,8 +18,9 @@ _COMPACT_INITIALS_BEFORE = re.compile(r"(?<![\w\u00a0])([А-ЯЁA-Z]\.[А-ЯЁA-
 _COMPACT_INITIALS_AFTER = re.compile(r"([А-ЯЁA-Z][а-яёa-z]+)[ ]+([А-ЯЁA-Z]\.[А-ЯЁA-Z]\.)")
 _COMPOUND_ABBR = re.compile(r"(?<!\w)([Тт]\.)[ ]+(е\.|д\.|п\.)")
 _AND_ABBR = re.compile(r"(?<!\w)([Ии])[ ]+(др\.|пр\.|т\.[ \u00a0]+(?:д\.|п\.))")
-_LIST_LEAD = re.compile(r"^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]+)+")
-_INDENT_LEAD = re.compile(r"^[ \t]+")
+_LIST_LEAD = re.compile(r"^[ \t]*(?:>[ \t]*)*(?:(?:[-+*]|\d+[.)])[ \t]+)+")
+_QUOTE_OR_INDENT_LEAD = re.compile(r"^[ \t]*(?:>[ \t]*)+|^[ \t]+")
+_ALERT_LINE = re.compile(r"^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+.*)?$", re.IGNORECASE)
 
 
 def _quantity(match):
@@ -121,12 +122,24 @@ def normalize_markdown(text: str, typography: bool = False) -> str:
         chunk_lines = lines[start:end]
         leads: list[str] = []
         bodies: list[str] = []
+        alert_mask: list[bool] = []
         for offset, line in enumerate(chunk_lines):
-            pattern = _LIST_LEAD if (start + offset) in list_starts else _INDENT_LEAD
+            pattern = _LIST_LEAD if (start + offset) in list_starts else _QUOTE_OR_INDENT_LEAD
             match = pattern.match(line)
             lead = match[0] if match else ""
+            body = line[len(lead) :]
             leads.append(lead)
-            bodies.append(line[len(lead) :])
+            bodies.append(body)
+            alert_mask.append(offset == 0 and bool(_ALERT_LINE.fullmatch(body.strip())))
+        if any(alert_mask):
+            # Keep the [!NOTE]/[!WARNING] alert line intact, normalize remaining lines.
+            rest_bodies = bodies[1:]
+            if rest_bodies:
+                updated_rest = normalize("".join(rest_bodies), typography).splitlines(keepends=True)
+                if len(updated_rest) == len(rest_bodies):
+                    for offset, (lead, body) in enumerate(zip(leads[1:], updated_rest), start=1):
+                        lines[start + offset] = lead + body
+            continue
         updated = normalize("".join(bodies), typography)
         updated_lines = updated.splitlines(keepends=True)
         if len(updated_lines) == len(chunk_lines):
@@ -137,9 +150,21 @@ def normalize_markdown(text: str, typography: bool = False) -> str:
 
 def _fix_blocks(blocks, typography):
     for block in blocks:
-        if block.get("type") == "paragraph":
+        kind = block.get("type")
+        if kind == "paragraph":
             block["text"] = normalize(block["text"], typography)
-        if block.get("type") in ("bullet_list", "numbered_list"):
+        elif kind == "blockquote":
+            block["text"] = normalize(block["text"], typography)
+            if isinstance(block.get("attribution"), str):
+                block["attribution"] = normalize(block["attribution"], typography)
+        elif kind == "callout":
+            if isinstance(block.get("title"), str):
+                block["title"] = normalize(block["title"], typography)
+            if isinstance(block.get("text"), str):
+                block["text"] = normalize(block["text"], typography)
+            if isinstance(block.get("content"), list):
+                _fix_blocks(block["content"], typography)
+        elif kind in ("bullet_list", "numbered_list"):
             block["items"] = [normalize(item, typography) for item in block["items"]]
 
 

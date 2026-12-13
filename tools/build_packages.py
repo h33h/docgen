@@ -87,6 +87,7 @@ dependencies = {json.dumps(dependencies)}
 [project.optional-dependencies]
 math = {json.dumps(extra["math"])}
 mcp = {json.dumps(extra["mcp"])}
+highlight = {json.dumps(extra["highlight"])}
 
 [project.scripts]
 {command} = "{project["scripts"][command]}"

@@ -20,7 +20,7 @@ from docgen.project.files import inherit, read_json
 from docgen.project.inputs import profile
 
 
-_DOC_TOKEN = re.compile(r"\{\{(?=(?:cite|ref|footnote|field):)")
+_DOC_TOKEN = re.compile(r"\{\{(?=(?:cite|ref|pageref|footnote|field):)")
 
 
 def _safe_speech_text(text: str) -> str:

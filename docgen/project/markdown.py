@@ -8,9 +8,58 @@ from urllib.parse import urlsplit
 
 from markdown_it import MarkdownIt
 
-_DIRECTIVE = re.compile(r"\{\{(figure|table):([\w.-]+)\}\}")
-_INLINE_TOKEN = re.compile(r"\{\{(?:cite|footnote|ref|field):[^{}]+\}\}")
-_PARSER = MarkdownIt("commonmark", {"html": False}).enable("table")
+_DIRECTIVE = re.compile(r"\{\{(figure|table):([\w.-]+)(?:\|((?:[^{}]|\{\{[^{}]*\}\})*))?\}\}")
+_ALERT = re.compile(r"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+(.+))?$", re.IGNORECASE)
+_INLINE_TOKEN = re.compile(r"\{\{(?:cite|footnote|ref|pageref|field):[^{}]+\}\}")
+
+
+def _make_script_rule(marker: str, tag: str):
+    def rule(state, silent: bool) -> bool:
+        src = state.src
+        pos = state.pos
+        maximum = state.posMax
+        if src[pos] != marker:
+            return False
+        if marker == "~" and pos + 1 < maximum and src[pos + 1] == "~":
+            return False
+        if pos + 2 >= maximum:
+            return False
+        if silent:
+            return False
+        i = pos + 1
+        found = False
+        while i < maximum:
+            ch = src[i]
+            if ch == "\\" and i + 1 < maximum:
+                i += 2
+                continue
+            if ch.isspace():
+                return False
+            if ch == marker:
+                if i == pos + 1:
+                    return False
+                found = True
+                break
+            i += 1
+        if not found:
+            return False
+        raw_inner = src[pos + 1 : i]
+        content = re.sub(r"\\([ \t^~\\])", r"\1", raw_inner)
+        if not content:
+            return False
+        state.push(f"{tag}_open", tag, 1).markup = marker
+        tok = state.push("text", "", 0)
+        tok.content = content
+        state.push(f"{tag}_close", tag, -1).markup = marker
+        state.pos = i + 1
+        return True
+
+    return rule
+
+
+_PARSER = MarkdownIt("commonmark", {"html": False}).enable("table").enable("strikethrough")
+_PARSER.inline.ruler.after("emphasis", "sub", _make_script_rule("~", "sub"))
+_PARSER.inline.ruler.after("sub", "sup", _make_script_rule("^", "sup"))
 
 
 @dataclass(frozen=True)
@@ -20,6 +69,9 @@ class InlineSpan:
     emphasis: bool = False
     code: bool = False
     href: str | None = None
+    strike: bool = False
+    superscript: bool = False
+    subscript: bool = False
 
 
 def _safe_link(value: str) -> str:
@@ -60,7 +112,7 @@ def inline_spans(value: str, markup: str | None) -> list[InlineSpan]:
             return text
         return restore_pattern.sub(lambda m: saved[int(m[1])], text)
 
-    strong = emphasis = 0
+    strong = emphasis = strike = superscript = subscript = 0
     link = None
     spans = []
     for token in _PARSER.parseInline(masked)[0].children or []:
@@ -68,6 +120,12 @@ def inline_spans(value: str, markup: str | None) -> list[InlineSpan]:
             strong += token.nesting
         elif token.tag == "em":
             emphasis += token.nesting
+        elif token.tag == "s":
+            strike += token.nesting
+        elif token.tag == "sup":
+            superscript += token.nesting
+        elif token.tag == "sub":
+            subscript += token.nesting
         elif token.type == "link_open":
             link = _safe_link(restore(token.attrGet("href") or ""))
         elif token.type == "link_close":
@@ -77,7 +135,14 @@ def inline_spans(value: str, markup: str | None) -> list[InlineSpan]:
             if text:
                 spans.append(
                     InlineSpan(
-                        restore(text), bool(strong), bool(emphasis), token.type == "code_inline", link
+                        restore(text),
+                        bool(strong),
+                        bool(emphasis),
+                        token.type == "code_inline",
+                        link,
+                        bool(strike),
+                        bool(superscript),
+                        bool(subscript),
                     )
                 )
         elif token.type == "image":
@@ -168,14 +233,72 @@ def _table(tokens, tables: list[dict], section: int, ordinal: int) -> dict:
     return {"type": "table", "ref": key, "column_alignments": alignments}
 
 
-def markdown_blocks(text: str, *, tables: list[dict] | None = None, section: int = 1) -> list[dict]:
-    tokens = iter(_PARSER.parse(text))
+def _collect_blockquote(tokens) -> list:
+    inner = []
+    depth = 1
+    for token in tokens:
+        if token.type == "blockquote_open":
+            depth += 1
+            inner.append(token)
+        elif token.type == "blockquote_close":
+            depth -= 1
+            if depth == 0:
+                break
+            inner.append(token)
+        else:
+            inner.append(token)
+    return inner
+
+
+def _blockquote_block(inner_blocks: list[dict]) -> dict:
+    if not inner_blocks:
+        raise ValueError("empty blockquote in Markdown")
+    first = inner_blocks[0]
+    if first.get("type") == "paragraph":
+        first_line, _, rest = first["text"].partition("\n")
+        if match := _ALERT.fullmatch(first_line.strip()):
+            variant = match[1].lower()
+            custom_title = match[2].strip() if match[2] else None
+            remaining = list(inner_blocks[1:])
+            if rest.strip():
+                remaining.insert(0, {"type": "paragraph", "text": rest.strip(), "markup": "markdown"})
+            if not remaining:
+                raise ValueError("empty callout alert in Markdown")
+            result: dict = {"type": "callout", "variant": variant}
+            if custom_title:
+                result["title"] = custom_title
+            if len(remaining) == 1 and remaining[0].get("type") == "paragraph":
+                result["text"] = remaining[0]["text"]
+                result["markup"] = "markdown"
+            else:
+                allowed = {"paragraph", "bullet_list", "numbered_list", "code", "formula", "blockquote"}
+                for child in remaining:
+                    if child.get("type") not in allowed:
+                        raise ValueError(f"unsupported block inside Markdown callout: {child.get('type')}")
+                result["content"] = remaining
+            return result
+    if any(b.get("type") != "paragraph" for b in inner_blocks):
+        raise ValueError("Markdown blockquotes support paragraphs or GitHub alert syntax")
+    return {
+        "type": "blockquote",
+        "text": "\n\n".join(b["text"] for b in inner_blocks),
+        "markup": "markdown",
+    }
+
+
+def _parse_tokens(token_list, *, tables: list[dict] | None, section: int, table_counter: list[int]) -> list[dict]:
+    tokens = iter(token_list)
     blocks = []
     lists: list[_List] = []
     heading = None
-    count = 0
     for token in tokens:
-        if token.type in {"bullet_list_open", "ordered_list_open"}:
+        if token.type == "blockquote_open":
+            inner_tokens = _collect_blockquote(tokens)
+            inner_blocks = _parse_tokens(
+                inner_tokens, tables=tables, section=section, table_counter=table_counter
+            )
+            blocks.append(_blockquote_block(inner_blocks))
+        elif token.type in {"bullet_list_open", "ordered_list_open"}:
             start = token.attrGet("start")
             lists.append(
                 _List(
@@ -196,7 +319,13 @@ def markdown_blocks(text: str, *, tables: list[dict] | None = None, section: int
             elif lists:
                 lists[-1].append(value, len(lists) - 1, blocks)
             elif match := _DIRECTIVE.fullmatch(value):
-                blocks.append({"type": match[1], "ref": match[2]})
+                directive = {"type": match[1], "ref": match[2]}
+                if match[3] is not None:
+                    caption = match[3].strip()
+                    if not caption:
+                        raise ValueError(f"empty caption in directive: {value!r}")
+                    directive["caption"] = caption
+                blocks.append(directive)
             elif value == "{{page_break}}":
                 blocks.append({"type": "page_break"})
             else:
@@ -204,8 +333,8 @@ def markdown_blocks(text: str, *, tables: list[dict] | None = None, section: int
         elif token.type == "table_open":
             if tables is None:
                 raise ValueError("Markdown tables require a resource collection")
-            count += 1
-            blocks.append(_table(tokens, tables, section, count))
+            table_counter[0] += 1
+            blocks.append(_table(tokens, tables, section, table_counter[0]))
         elif token.type == "fence":
             info = token.info.strip()
             if info in {"math", "latex", "math-unicode"}:
@@ -223,3 +352,7 @@ def markdown_blocks(text: str, *, tables: list[dict] | None = None, section: int
         elif token.tag not in {"li", "p"}:
             raise ValueError(f"unsupported Markdown element: {token.type}")
     return blocks
+
+
+def markdown_blocks(text: str, *, tables: list[dict] | None = None, section: int = 1) -> list[dict]:
+    return _parse_tokens(_PARSER.parse(text), tables=tables, section=section, table_counter=[0])

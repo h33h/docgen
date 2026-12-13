@@ -15,6 +15,9 @@ class CodePart:
     caption: str
     continued: bool
     lines: list[str]
+    start_line: int = 1
+    raw_lines: list[str] | None = None
+    line_number_width: int = 1
 
 
 def code_parts(block: CodeBlock, plan: NumberingPlan) -> Iterator[CodePart]:
@@ -30,13 +33,17 @@ def code_parts(block: CodeBlock, plan: NumberingPlan) -> Iterator[CodePart]:
         return [f"{number:>{width}}  {line}" for number, line in enumerate(chunk, start)]
 
     if not raw_lines:
-        yield CodePart(caption=caption, continued=False, lines=[])
+        yield CodePart(caption=caption, continued=False, lines=[], start_line=1, raw_lines=[], line_number_width=width)
         return
     breaks = block.breaks(total)
     boundaries = chain([0], breaks, [total])
     for first, end in pairwise(boundaries):
+        chunk = raw_lines[first:end]
         yield CodePart(
             caption=continued if first else caption,
             continued=bool(first),
-            lines=format_lines(first + 1, raw_lines[first:end]),
+            lines=format_lines(first + 1, chunk),
+            start_line=first + 1,
+            raw_lines=chunk,
+            line_number_width=width,
         )

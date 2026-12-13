@@ -421,6 +421,11 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
         language = _clean_tex(lang_raw) if lang_raw else None
         url = _valid_url(fields.get("url"))
         accessed = _parse_date(fields.get("urldate") or fields.get("accessed"))
+        doi = _clean_tex(fields["doi"]) if fields.get("doi") else None
+        volume = _clean_tex(fields["volume"]) if fields.get("volume") else None
+        edition = _clean_tex(fields["edition"]) if fields.get("edition") else None
+        isbn = _clean_tex(fields["isbn"]) if fields.get("isbn") else None
+        issn = _clean_tex(fields["issn"]) if fields.get("issn") else None
 
         common: dict[str, Any] = {"id": ref_id}
         if language:
@@ -428,11 +433,13 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
         repo_url = _valid_url(fields.get("repository_url"))
         if repo_url:
             common["repository_url"] = repo_url
+        structured_extra = {"doi": doi} if doi else {}
 
         candidate: dict[str, Any] | None = None
         if entry_type == "book":
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "book",
                 "authors": authors,
                 "title": title,
@@ -440,15 +447,16 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
                 "publisher": publisher,
                 "year": year,
                 "pages": _parse_positive_int(fields.get("pages") or fields.get("pagetotal")),
+                **({"volume": volume} if volume else {}),
+                **({"edition": edition} if edition else {}),
+                **({"isbn": isbn} if isbn else {}),
             }
         elif entry_type == "article":
-            issue = (
-                _clean_tex(fields.get("number", ""))
-                or _clean_tex(fields.get("volume", ""))
-                or None
-            )
+            number_val = _clean_tex(fields.get("number", "")) or None
+            issue = number_val or volume or None
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "article",
                 "authors": authors,
                 "title": title,
@@ -456,10 +464,13 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
                 "issue": issue,
                 "pages": _parse_page_range(fields.get("pages")),
                 "year": year,
+                **({"volume": volume} if volume else {}),
+                **({"issn": issn} if issn else {}),
             }
         elif entry_type in {"inproceedings", "conference"}:
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "conference",
                 "authors": authors,
                 "title": title,
@@ -467,10 +478,14 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
                 "city": city,
                 "year": year,
                 "pages": _parse_page_range(fields.get("pages")),
+                **({"volume": volume} if volume else {}),
+                **({"isbn": isbn} if isbn else {}),
+                **({"issn": issn} if issn else {}),
             }
         elif entry_type in {"incollection", "inbook"}:
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "chapter",
                 "authors": authors,
                 "title": title,
@@ -479,11 +494,15 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
                 "publisher": publisher,
                 "year": year,
                 "pages": _parse_page_range(fields.get("pages")),
+                **({"volume": volume} if volume else {}),
+                **({"edition": edition} if edition else {}),
+                **({"isbn": isbn} if isbn else {}),
             }
         elif entry_type in {"phdthesis", "mastersthesis", "thesis"}:
             default_degree = "PhD thesis" if entry_type == "phdthesis" else "Master's thesis"
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "thesis",
                 "authors": authors,
                 "title": title,
@@ -496,6 +515,7 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
         elif entry_type == "patent":
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "patent",
                 "authors": authors,
                 "title": title,
@@ -508,6 +528,7 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
             site = _clean_tex(fields.get("organization") or fields.get("howpublished") or fields.get("site", "")) or None
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "web",
                 "title": title,
                 "url": url,
@@ -593,7 +614,11 @@ def parse_ris(text: str) -> list[dict[str, Any]]:
         city = _first(record, "CY")
         publisher = _first(record, "PB")
         year = _parse_year(_first(record, "PY", "Y1"))
-        issue = _first(record, "IS", "VL")
+        volume = _first(record, "VL")
+        issue = _first(record, "IS") or volume
+        edition = _first(record, "ET")
+        doi = _first(record, "DO")
+        sn = _first(record, "SN")
         sp = _first(record, "SP")
         ep = _first(record, "EP")
         page_raw = f"{sp}–{ep}" if sp and ep else sp
@@ -621,11 +646,13 @@ def parse_ris(text: str) -> list[dict[str, Any]]:
         common: dict[str, Any] = {"id": ref_id}
         if language:
             common["language"] = language
+        structured_extra = {"doi": doi} if doi else {}
 
         candidate: dict[str, Any] | None = None
         if ris_type in {"BOOK", "EBOOK"}:
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "book",
                 "authors": authors,
                 "title": title,
@@ -633,10 +660,14 @@ def parse_ris(text: str) -> list[dict[str, Any]]:
                 "publisher": publisher,
                 "year": year,
                 "pages": _parse_positive_int(sp),
+                **({"volume": volume} if volume else {}),
+                **({"edition": edition} if edition else {}),
+                **({"isbn": sn} if sn else {}),
             }
         elif ris_type in {"JOUR", "EJOUR"}:
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "article",
                 "authors": authors,
                 "title": title,
@@ -644,10 +675,13 @@ def parse_ris(text: str) -> list[dict[str, Any]]:
                 "issue": issue,
                 "pages": _parse_page_range(page_raw),
                 "year": year,
+                **({"volume": volume} if volume else {}),
+                **({"issn": sn} if sn else {}),
             }
         elif ris_type in {"CONF", "CPAPER"}:
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "conference",
                 "authors": authors,
                 "title": title,
@@ -655,10 +689,13 @@ def parse_ris(text: str) -> list[dict[str, Any]]:
                 "city": city,
                 "year": year,
                 "pages": _parse_page_range(page_raw),
+                **({"volume": volume} if volume else {}),
+                **({"isbn": sn} if sn else {}),
             }
         elif ris_type == "CHAP":
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "chapter",
                 "authors": authors,
                 "title": title,
@@ -667,10 +704,14 @@ def parse_ris(text: str) -> list[dict[str, Any]]:
                 "publisher": publisher,
                 "year": year,
                 "pages": _parse_page_range(page_raw),
+                **({"volume": volume} if volume else {}),
+                **({"edition": edition} if edition else {}),
+                **({"isbn": sn} if sn else {}),
             }
         elif ris_type == "THES":
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "thesis",
                 "authors": authors,
                 "title": title,
@@ -683,6 +724,7 @@ def parse_ris(text: str) -> list[dict[str, Any]]:
         elif ris_type == "PAT":
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "patent",
                 "authors": authors,
                 "title": title,
@@ -694,6 +736,7 @@ def parse_ris(text: str) -> list[dict[str, Any]]:
         elif ris_type in {"ELEC", "WEB"} and url and accessed:
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "web",
                 "title": title,
                 "url": url,
@@ -789,7 +832,12 @@ def parse_csl_json(text: str) -> list[dict[str, Any]]:
             else None
         )
         year = _csl_year(item.get("issued"))
-        issue = str(item.get("issue") or item.get("volume") or "").strip() or None
+        volume = str(item.get("volume") or "").strip() or None
+        issue = str(item.get("issue") or "").strip() or volume
+        edition = str(item.get("edition") or "").strip() or None
+        doi = str(item.get("DOI") or item.get("doi") or "").strip() or None
+        isbn = str(item.get("ISBN") or item.get("isbn") or "").strip() or None
+        issn = str(item.get("ISSN") or item.get("issn") or "").strip() or None
         pages_raw = item.get("page") or item.get("number-of-pages")
         total_pages = _parse_positive_int(item.get("number-of-pages")) or _parse_positive_int(item.get("page"))
         url = _valid_url(item.get("URL") or item.get("url"))
@@ -803,11 +851,13 @@ def parse_csl_json(text: str) -> list[dict[str, Any]]:
         common: dict[str, Any] = {"id": ref_id}
         if language:
             common["language"] = language
+        structured_extra = {"doi": doi} if doi else {}
 
         candidate: dict[str, Any] | None = None
         if csl_type == "book":
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "book",
                 "authors": authors,
                 "title": title,
@@ -815,10 +865,14 @@ def parse_csl_json(text: str) -> list[dict[str, Any]]:
                 "publisher": publisher,
                 "year": year,
                 "pages": total_pages,
+                **({"volume": volume} if volume else {}),
+                **({"edition": edition} if edition else {}),
+                **({"isbn": isbn} if isbn else {}),
             }
         elif csl_type in {"article-journal", "article"}:
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "article",
                 "authors": authors,
                 "title": title,
@@ -826,10 +880,13 @@ def parse_csl_json(text: str) -> list[dict[str, Any]]:
                 "issue": issue,
                 "pages": _parse_page_range(pages_raw),
                 "year": year,
+                **({"volume": volume} if volume else {}),
+                **({"issn": issn} if issn else {}),
             }
         elif csl_type == "paper-conference":
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "conference",
                 "authors": authors,
                 "title": title,
@@ -837,10 +894,14 @@ def parse_csl_json(text: str) -> list[dict[str, Any]]:
                 "city": city,
                 "year": year,
                 "pages": _parse_page_range(pages_raw),
+                **({"volume": volume} if volume else {}),
+                **({"isbn": isbn} if isbn else {}),
+                **({"issn": issn} if issn else {}),
             }
         elif csl_type == "chapter":
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "chapter",
                 "authors": authors,
                 "title": title,
@@ -849,10 +910,14 @@ def parse_csl_json(text: str) -> list[dict[str, Any]]:
                 "publisher": publisher,
                 "year": year,
                 "pages": _parse_page_range(pages_raw),
+                **({"volume": volume} if volume else {}),
+                **({"edition": edition} if edition else {}),
+                **({"isbn": isbn} if isbn else {}),
             }
         elif csl_type == "thesis":
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "thesis",
                 "authors": authors,
                 "title": title,
@@ -865,6 +930,7 @@ def parse_csl_json(text: str) -> list[dict[str, Any]]:
         elif csl_type == "patent":
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "patent",
                 "authors": authors,
                 "title": title,
@@ -876,6 +942,7 @@ def parse_csl_json(text: str) -> list[dict[str, Any]]:
             adopted = _parse_date(item.get("issued")) or (str(year) if year else None)
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "law",
                 "title": title,
                 "kind": str(item.get("genre") or "Law").strip(),
@@ -888,6 +955,7 @@ def parse_csl_json(text: str) -> list[dict[str, Any]]:
         elif csl_type == "standard":
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "standard",
                 "designation": str(item.get("number") or "").strip() or None,
                 "title": title,
@@ -895,10 +963,13 @@ def parse_csl_json(text: str) -> list[dict[str, Any]]:
                 "publisher": publisher,
                 "year": year,
                 "pages": _parse_positive_int(pages_raw),
+                **({"edition": edition} if edition else {}),
+                **({"isbn": isbn} if isbn else {}),
             }
         elif csl_type in {"webpage", "post-weblog", "post"} and url and accessed:
             candidate = {
                 **common,
+                **structured_extra,
                 "type": "web",
                 "title": title,
                 "url": url,

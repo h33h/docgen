@@ -8,6 +8,8 @@
     "footer_distance_cm": 0.5
   },
   "page_number": {"position": "off", "show_on_first_page": true, "start": 1},
+  "header": {"left": null, "center": null, "right": null, "show_on_first_page": true, "different_odd_even": false},
+  "footer": {"left": null, "center": null, "right": null, "show_on_first_page": true, "different_odd_even": false},
   "styles": {
     "body": {
       "font_name": "Arial",
@@ -47,7 +49,13 @@
     "glossary": {"alignment": "left", "first_line_indent_cm": 0},
     "note": {"alignment": "left", "first_line_indent_cm": 0, "keep_together": true},
     "footnote": {"alignment": "left", "line_spacing": 1, "first_line_indent_cm": 0, "space_before_pt": 0, "space_after_pt": 0},
-    "page_number": {"alignment": "center", "first_line_indent_cm": 0, "space_before_pt": 0, "space_after_pt": 0}
+    "page_number": {"alignment": "center", "first_line_indent_cm": 0, "space_before_pt": 0, "space_after_pt": 0},
+    "header": {"alignment": "left", "first_line_indent_cm": 0, "space_before_pt": 0, "space_after_pt": 0},
+    "footer": {"alignment": "left", "first_line_indent_cm": 0, "space_before_pt": 0, "space_after_pt": 0},
+    "blockquote": {"italic": true, "alignment": "left", "first_line_indent_cm": 0, "space_before_pt": 6, "space_after_pt": 6},
+    "blockquote_attribution": {"italic": false, "alignment": "right", "first_line_indent_cm": 0, "space_before_pt": 0, "space_after_pt": 6},
+    "callout": {"alignment": "left", "first_line_indent_cm": 0, "space_before_pt": 3, "space_after_pt": 3},
+    "callout_title": {"bold": true, "alignment": "left", "first_line_indent_cm": 0, "space_before_pt": 3, "space_after_pt": 3, "keep_with_next": true}
   },
   "inline": {"code_font_name": "Consolas", "link_color": "#195789", "link_underline": true},
   "lists": {
@@ -61,5 +69,30 @@
     "letter_suffix": ")"
   },
   "tables": {"borders": "grid"},
-  "figures": {"width_inches": 6, "alignment": "center"}
+  "figures": {"width_inches": 6, "alignment": "center"},
+  "code": {
+    "background_color": null,
+    "border_color": null,
+    "border_width_pt": 0.5,
+    "padding_cm": 0.2,
+    "syntax_highlight": false,
+    "syntax_theme": "light"
+  },
+  "blockquote": {
+    "indent_cm": 1.0,
+    "border_color": "#8C98A4",
+    "border_width_pt": 2.25,
+    "background_color": "#F7F8FA",
+    "padding_cm": 0.25
+  },
+  "callout": {
+    "indent_cm": 0.0,
+    "border_width_pt": 3.0,
+    "padding_cm": 0.25,
+    "note": {"border_color": "#2563EB", "background_color": "#EFF6FF", "title_color": "#1E40AF"},
+    "tip": {"border_color": "#16A34A", "background_color": "#F0FDF4", "title_color": "#166534"},
+    "important": {"border_color": "#7C3AED", "background_color": "#F5F3FF", "title_color": "#5B21B6"},
+    "warning": {"border_color": "#D97706", "background_color": "#FFFBEB", "title_color": "#92400E"},
+    "caution": {"border_color": "#DC2626", "background_color": "#FEF2F2", "title_color": "#991B1B"}
+  }
 }

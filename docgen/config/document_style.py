@@ -1,6 +1,8 @@
 """Reusable DOCX appearance, independent of document composition."""
 
 import json
+import re
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import Field, FiniteFloat, PositiveInt, model_validator
@@ -17,6 +19,15 @@ from .style_common import (
 
 _DEFAULT = json.loads((PROFILE_DIR / "document.json").read_text(encoding="utf-8"))
 _STYLES = _DEFAULT["styles"]
+_HEADER_FIELD = re.compile(r"\{\{field:(page|page_count|pages)\}\}")
+
+
+def validate_header_footer_text(value: str | None) -> None:
+    if not value or "{{field:" not in value:
+        return
+    remainder = _HEADER_FIELD.sub("", value)
+    if "{{field:" in remainder:
+        raise ValueError("header/footer supports only {{field:page}} and {{field:page_count}}")
 
 
 class DocumentTextStyle(StrictModel):
@@ -64,6 +75,12 @@ class DocumentTextStyles(RoleDefaultsModel):
     note: DocumentTextStyle = DocumentTextStyle(**_STYLES["note"])
     footnote: DocumentTextStyle = DocumentTextStyle(**_STYLES["footnote"])
     page_number: DocumentTextStyle = DocumentTextStyle(**_STYLES["page_number"])
+    header: DocumentTextStyle = DocumentTextStyle(**_STYLES["header"])
+    footer: DocumentTextStyle = DocumentTextStyle(**_STYLES["footer"])
+    blockquote: DocumentTextStyle = DocumentTextStyle(**_STYLES["blockquote"])
+    blockquote_attribution: DocumentTextStyle = DocumentTextStyle(**_STYLES["blockquote_attribution"])
+    callout: DocumentTextStyle = DocumentTextStyle(**_STYLES["callout"])
+    callout_title: DocumentTextStyle = DocumentTextStyle(**_STYLES["callout_title"])
 
     def resolved(self, role: str) -> DocumentTextStyle:
         """Resolve Word's Normal style inheritance for non-Word previews."""
@@ -108,6 +125,76 @@ class DocumentPageNumbers(StrictModel):
     position: Literal["off", "header", "footer"] = _DEFAULT["page_number"]["position"]
     show_on_first_page: bool = _DEFAULT["page_number"]["show_on_first_page"]
     start: PositiveInt = _DEFAULT["page_number"]["start"]
+
+
+class HeaderFooterLogo(StrictModel):
+    path: Path
+    position: Literal["left", "center", "right"] = "left"
+    width_cm: PositiveNumber | None = None
+    height_cm: PositiveNumber | None = None
+
+
+class HeaderFooterZones(StrictModel):
+    left: str | None = None
+    center: str | None = None
+    right: str | None = None
+    logo: HeaderFooterLogo | None = None
+
+    @property
+    def is_active(self) -> bool:
+        return bool(self.left) or bool(self.center) or bool(self.right) or self.logo is not None
+
+    @property
+    def has_page_field(self) -> bool:
+        return any(
+            bool(value and _HEADER_FIELD.search(value))
+            for value in (self.left, self.center, self.right)
+        )
+
+    @model_validator(mode="after")
+    def valid_fields(self):
+        for value in (self.left, self.center, self.right):
+            validate_header_footer_text(value)
+        return self
+
+    def mirrored(self) -> "HeaderFooterZones":
+        mirrored_logo = None
+        if self.logo is not None:
+            pos = {"left": "right", "right": "left", "center": "center"}[self.logo.position]
+            mirrored_logo = self.logo.model_copy(update={"position": pos})
+        return HeaderFooterZones(
+            left=self.right,
+            center=self.center,
+            right=self.left,
+            logo=mirrored_logo,
+        )
+
+
+class DocumentHeaderFooter(HeaderFooterZones):
+    show_on_first_page: bool = _DEFAULT["header"]["show_on_first_page"]
+    different_odd_even: bool = _DEFAULT["header"]["different_odd_even"]
+    even: HeaderFooterZones | None = None
+    border_color: HexColor | None = None
+    border_width_pt: PositiveNumber | None = None
+
+    @property
+    def is_active(self) -> bool:
+        return super().is_active or (self.even is not None and self.even.is_active)
+
+    @property
+    def has_page_field(self) -> bool:
+        return super().has_page_field or (self.even is not None and self.even.has_page_field)
+
+    def even_zones(self) -> HeaderFooterZones:
+        if self.even is not None:
+            return self.even
+        return self.mirrored()
+
+    @model_validator(mode="after")
+    def even_requires_odd_even(self):
+        if self.even is not None and not self.different_odd_even:
+            raise ValueError("even header/footer requires different_odd_even=true")
+        return self
 
 
 ListNumberFormat = Literal["decimal", "letter"]
@@ -176,8 +263,12 @@ class DocumentListStyle(StrictModel):
 
 
 class DocumentTableStyle(StrictModel):
-    borders: Literal["grid", "none"] = _DEFAULT["tables"]["borders"]
+    borders: Literal["grid", "none", "booktabs"] = _DEFAULT["tables"]["borders"]
+    border_color: HexColor | None = None
+    border_width_pt: PositiveNumber | None = None
     header_fill_color: HexColor | None = None
+    zebra_fill_color: HexColor | None = None
+    cell_padding_cm: NonNegativeNumber | None = None
 
 
 class DocumentFigureStyle(StrictModel):
@@ -191,12 +282,69 @@ class DocumentInlineStyle(StrictModel):
     link_underline: bool = _DEFAULT["inline"]["link_underline"]
 
 
+SyntaxTheme = Literal["light", "dark", "monochrome"]
+
+
+class DocumentCodeStyle(StrictModel):
+    background_color: HexColor | None = _DEFAULT["code"]["background_color"]
+    border_color: HexColor | None = _DEFAULT["code"]["border_color"]
+    border_width_pt: PositiveNumber = _DEFAULT["code"]["border_width_pt"]
+    padding_cm: NonNegativeNumber = _DEFAULT["code"]["padding_cm"]
+    syntax_highlight: bool = _DEFAULT["code"]["syntax_highlight"]
+    syntax_theme: SyntaxTheme = _DEFAULT["code"]["syntax_theme"]
+
+
+class DocumentBlockquoteStyle(StrictModel):
+    indent_cm: NonNegativeNumber = _DEFAULT["blockquote"]["indent_cm"]
+    border_color: HexColor = _DEFAULT["blockquote"]["border_color"]
+    border_width_pt: PositiveNumber = _DEFAULT["blockquote"]["border_width_pt"]
+    background_color: HexColor | None = _DEFAULT["blockquote"]["background_color"]
+    padding_cm: NonNegativeNumber = _DEFAULT["blockquote"]["padding_cm"]
+
+
+class CalloutVariantStyle(StrictModel):
+    border_color: HexColor
+    background_color: HexColor
+    title_color: HexColor | None = None
+
+
+class DocumentCalloutStyle(RoleDefaultsModel):
+    indent_cm: NonNegativeNumber = _DEFAULT["callout"]["indent_cm"]
+    border_width_pt: PositiveNumber = _DEFAULT["callout"]["border_width_pt"]
+    padding_cm: NonNegativeNumber = _DEFAULT["callout"]["padding_cm"]
+    note: CalloutVariantStyle = CalloutVariantStyle(**_DEFAULT["callout"]["note"])
+    tip: CalloutVariantStyle = CalloutVariantStyle(**_DEFAULT["callout"]["tip"])
+    important: CalloutVariantStyle = CalloutVariantStyle(**_DEFAULT["callout"]["important"])
+    warning: CalloutVariantStyle = CalloutVariantStyle(**_DEFAULT["callout"]["warning"])
+    caution: CalloutVariantStyle = CalloutVariantStyle(**_DEFAULT["callout"]["caution"])
+
+    def for_variant(self, variant: str) -> CalloutVariantStyle:
+        return getattr(self, variant)
+
+
 class DocumentStyleProfile(RootConfigModel):
     kind: Literal["document_style"]
     page: DocumentPageStyle = Field(default_factory=DocumentPageStyle)
     page_number: DocumentPageNumbers = Field(default_factory=DocumentPageNumbers)
+    header: DocumentHeaderFooter = Field(default_factory=DocumentHeaderFooter)
+    footer: DocumentHeaderFooter = Field(default_factory=DocumentHeaderFooter)
     styles: DocumentTextStyles = Field(default_factory=DocumentTextStyles)
     inline: DocumentInlineStyle = Field(default_factory=DocumentInlineStyle)
     lists: DocumentListStyle = Field(default_factory=DocumentListStyle)
     tables: DocumentTableStyle = Field(default_factory=DocumentTableStyle)
     figures: DocumentFigureStyle = Field(default_factory=DocumentFigureStyle)
+    code: DocumentCodeStyle = Field(default_factory=DocumentCodeStyle)
+    blockquote: DocumentBlockquoteStyle = Field(default_factory=DocumentBlockquoteStyle)
+    callout: DocumentCalloutStyle = Field(default_factory=DocumentCalloutStyle)
+
+    @model_validator(mode="after")
+    def header_footer_compatible_with_page_number(self):
+        if self.page_number.position == "header" and self.header.is_active:
+            raise ValueError(
+                "cannot combine page_number.position='header' with header; use {{field:page}} in header"
+            )
+        if self.page_number.position == "footer" and self.footer.is_active:
+            raise ValueError(
+                "cannot combine page_number.position='footer' with footer; use {{field:page}} in footer"
+            )
+        return self

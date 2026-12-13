@@ -11,9 +11,11 @@ from docx.shared import Cm, Emu
 
 from docgen.config.document import FormBlock, FormCell
 from docgen.config.document_style import DocumentTextStyle
+from docgen.config.resources import ImageFigure
 from docgen.document.formatter import STYLE_NAMES, DocumentFormatter
 
 from .base import BlockRendererRegistry, RenderContext
+from .figure import add_figure_media
 from .table import _prevent_row_split, apply_table_borders
 
 
@@ -49,6 +51,28 @@ def _signature(cell) -> None:
     cell._tc.get_or_add_tcPr().insert_element_before(borders, "w:vAlign")
 
 
+def _add_cell_image(paragraph, value: FormCell, span_width_emu: int, context: RenderContext) -> None:
+    figure_ids = {f.id for f in context.config.resources.figures}
+    if value.image in figure_ids:
+        resource = context.resources.figure(value.image)
+        if isinstance(resource, ImageFigure):
+            image_path = resource.path
+        else:
+            width = Cm(value.image_width_cm) if value.image_width_cm is not None else Emu(span_width_emu)
+            add_figure_media(paragraph, resource, width, native=False, context=context)
+            return
+    else:
+        image_path = value.image
+    kwargs = {}
+    if value.image_width_cm is not None:
+        kwargs["width"] = Cm(value.image_width_cm)
+    if value.image_height_cm is not None:
+        kwargs["height"] = Cm(value.image_height_cm)
+    if not kwargs:
+        kwargs["width"] = Emu(max(1, span_width_emu))
+    paragraph.add_run().add_picture(str(image_path), **kwargs)
+
+
 @BlockRendererRegistry.register("form")
 def render_form(block: FormBlock, context: RenderContext) -> None:
     widths = block.widths or [1] * block.columns
@@ -66,29 +90,40 @@ def render_form(block: FormBlock, context: RenderContext) -> None:
     maximum = max(widths)
     weights = [value / maximum for value in widths]
     total = sum(weights)
-    for column, weight in zip(table.columns, weights):
-        column.width = Emu(round(weight / total * available))
-    styles = {}
-    for index, (row, values) in enumerate(zip(table.rows, block.rows)):
+    col_widths = [Emu(round(weight / total * available)) for weight in weights]
+    for column, col_width in zip(table.columns, col_widths):
+        column.width = col_width
+    for index, row in enumerate(table.rows):
         _prevent_row_split(row)
         if block.row_heights_cm and block.row_heights_cm[index] is not None:
             row.height = Cm(block.row_heights_cm[index])
             row.height_rule = (
                 WD_ROW_HEIGHT_RULE.EXACTLY if block.height_rule == "exact" else WD_ROW_HEIGHT_RULE.AT_LEAST
             )
-        cells = row.cells
-        for column, cell in zip(table.columns, cells):
-            cell.width = column.width
-        start = 0
-        for value in values:
-            cell = cells[start]
-            start += value.column_span
-            if value.column_span > 1:
-                cell = cell.merge(cells[start - 1])
-            if value.vertical_alignment:
-                cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT[value.vertical_alignment.upper()]
-            if value.signature_line:
-                _signature(cell)
-            paragraph = cell.paragraphs[0]
-            paragraph.style = _cell_style(value, context, styles)
-            paragraph.add_run(context.resolve(value.text))
+        for col_width, cell in zip(col_widths, row.cells):
+            cell.width = col_width
+
+    styles = {}
+    for row_index, col_index, value in block.layout_cells():
+        cell = table.cell(row_index, col_index)
+        if value.column_span > 1 or value.row_span > 1:
+            end_cell = table.cell(row_index + value.row_span - 1, col_index + value.column_span - 1)
+            cell = cell.merge(end_cell)
+        if value.vertical_alignment:
+            cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT[value.vertical_alignment.upper()]
+        if value.signature_line:
+            _signature(cell)
+        style_name = _cell_style(value, context, styles)
+        paragraph = cell.paragraphs[0]
+        paragraph.style = style_name
+        markup = block.effective_markup(value)
+        math = block.effective_math(value)
+        if value.image is not None:
+            span_emu = sum(int(col_widths[c]) for c in range(col_index, col_index + value.column_span))
+            _add_cell_image(paragraph, value, span_emu, context)
+            if value.text:
+                text_para = cell.add_paragraph(style=style_name)
+                context.inline(text_para, value.text, markup=markup, math=math)
+        elif value.text:
+            context.inline(paragraph, value.text, markup=markup, math=math)
+    context.register_node(block, table.cell(0, 0).paragraphs[0])

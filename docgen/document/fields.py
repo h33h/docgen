@@ -27,16 +27,26 @@ def enable_updates(doc) -> None:
     update.set(qn("w:val"), "true")
 
 
-def bookmark(paragraph, number: int) -> str:
-    name = f"_DocgenHeading{number}"
+def bookmark(paragraph, number: int, *, name: str | None = None) -> str:
+    bookmark_name = name or f"_DocgenHeading{number}"
     start = OxmlElement("w:bookmarkStart")
     start.set(qn("w:id"), str(number))
-    start.set(qn("w:name"), name)
+    start.set(qn("w:name"), bookmark_name)
     end = OxmlElement("w:bookmarkEnd")
     end.set(qn("w:id"), str(number))
     paragraph._p.get_or_add_pPr().addnext(start)
     paragraph._p.append(end)
-    return name
+    return bookmark_name
+
+
+def add_tc_field(paragraph, text: str, level: int = 1, *, identifier: str | None = None) -> None:
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+    run = paragraph.add_run()
+    instruction = OxmlElement("w:instrText")
+    instruction.set(qn("xml:space"), "preserve")
+    flag = f" \\f {identifier}" if identifier else ""
+    instruction.text = f' TC "{escaped}"{flag} \\l {level} '
+    run._r.extend((field_mark("begin"), instruction, field_mark("end")))
 
 
 def add_count_field(paragraph, field: str, context) -> None:

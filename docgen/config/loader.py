@@ -12,7 +12,7 @@ from docgen.project.files import inherit, read_json, read_text, validation_error
 from docgen.project.inputs import prepare
 
 from .citations import FOOTNOTE_PATTERN, iter_citation_ids, iter_citation_text
-from .document import CodeBlock, ContentSection, DocumentConfig, section_blocks
+from .document import CalloutBlock, CodeBlock, ContentSection, DocumentConfig, FormBlock, section_blocks
 from .document_style import DocumentStyleProfile
 from .images import validate_image
 from .numbering import plan_document
@@ -69,6 +69,27 @@ class LoadedProject:
         return target
 
 
+def _resolve_header_footer_logos(band, root: Path, target_kind: str, label: str):
+    updates = {}
+    if band.logo is not None:
+        try:
+            logo_path = resolve_project_path(root, band.logo.path)
+            validate_image(logo_path, target_kind)
+        except ValueError as error:
+            raise ConfigLoadError(f"{label}.logo: {error}") from error
+        updates["logo"] = band.logo.model_copy(update={"path": logo_path})
+    if band.even is not None and band.even.logo is not None:
+        try:
+            even_logo_path = resolve_project_path(root, band.even.logo.path)
+            validate_image(even_logo_path, target_kind)
+        except ValueError as error:
+            raise ConfigLoadError(f"{label}.even.logo: {error}") from error
+        updates["even"] = band.even.model_copy(
+            update={"logo": band.even.logo.model_copy(update={"path": even_logo_path})}
+        )
+    return band.model_copy(update=updates) if updates else band
+
+
 def _resolve_images(config: ProjectConfig, root: Path, target_kind: str) -> ProjectConfig:
     figures = []
     for figure in config.resources.figures:
@@ -93,7 +114,102 @@ def _resolve_images(config: ProjectConfig, root: Path, target_kind: str) -> Proj
             updates["style_profile"] = config.style_profile.model_copy(
                 update={"logo": logo.model_copy(update={"path": logo_path})}
             )
+    elif isinstance(config, DocumentConfig) and isinstance(config.style_profile, DocumentStyleProfile):
+        sp = config.style_profile
+        sp_updates = {}
+        new_header = _resolve_header_footer_logos(sp.header, root, target_kind, "style_profile.header")
+        if new_header is not sp.header:
+            sp_updates["header"] = new_header
+        new_footer = _resolve_header_footer_logos(sp.footer, root, target_kind, "style_profile.footer")
+        if new_footer is not sp.footer:
+            sp_updates["footer"] = new_footer
+        if sp_updates:
+            updates["style_profile"] = sp.model_copy(update=sp_updates)
+        figure_ids = {f.id for f in resources.figures}
+        sections = []
+        sections_changed = False
+        for idx, section in enumerate(config.sections):
+            sec_updates = {}
+            if section.page is not None and (section.page.header is not None or section.page.footer is not None):
+                page_updates = {}
+                if section.page.header is not None:
+                    nh = _resolve_header_footer_logos(
+                        section.page.header, root, target_kind, f"sections.{idx}.page.header"
+                    )
+                    if nh is not section.page.header:
+                        page_updates["header"] = nh
+                if section.page.footer is not None:
+                    nf = _resolve_header_footer_logos(
+                        section.page.footer, root, target_kind, f"sections.{idx}.page.footer"
+                    )
+                    if nf is not section.page.footer:
+                        page_updates["footer"] = nf
+                if page_updates:
+                    sec_updates["page"] = section.page.model_copy(update=page_updates)
+            if isinstance(section, ContentSection) and section.content:
+                new_blocks = []
+                blocks_changed = False
+                for b_idx, block in enumerate(section.content):
+                    if isinstance(block, FormBlock):
+                        new_rows = []
+                        form_changed = False
+                        for r_idx, row in enumerate(block.rows):
+                            new_row = []
+                            for c_idx, cell in enumerate(row):
+                                if cell.image is not None and cell.image not in figure_ids:
+                                    try:
+                                        img_path = resolve_project_path(root, Path(cell.image))
+                                        if not img_path.is_file():
+                                            raise ValueError(f"image not found: {cell.image}")
+                                        validate_image(img_path, target_kind)
+                                    except ValueError as error:
+                                        raise ConfigLoadError(
+                                            f"sections.{idx}.content.{b_idx}.rows.{r_idx}.{c_idx}.image: {error}"
+                                        ) from error
+                                    cell = cell.model_copy(update={"image": str(img_path)})
+                                    form_changed = True
+                                new_row.append(cell)
+                            new_rows.append(new_row)
+                        if form_changed:
+                            block = block.model_copy(update={"rows": new_rows})
+                            blocks_changed = True
+                    new_blocks.append(block)
+                if blocks_changed:
+                    sec_updates["content"] = new_blocks
+            if sec_updates:
+                section = section.model_copy(update=sec_updates)
+                sections_changed = True
+            sections.append(section)
+        if sections_changed:
+            updates["sections"] = sections
     return config.model_copy(update=updates)
+
+
+def _resolve_single_code_block(block, root: Path):
+    if isinstance(block, CodeBlock) and block.content_file is not None:
+        path = resolve_project_path(root, block.content_file)
+        if not path.is_file():
+            raise ConfigLoadError(f"code file not found: {path}")
+        try:
+            text = read_text(path)
+        except UnicodeDecodeError as error:
+            raise ConfigLoadError(f"code file is not UTF-8: {path}") from error
+        return (
+            CodeBlock.model_validate(
+                {**block.model_dump(exclude={"content_file", "code"}), "code": text}
+            ),
+            True,
+        )
+    if isinstance(block, CalloutBlock) and block.content:
+        children = []
+        child_changed = False
+        for child in block.content:
+            updated, changed = _resolve_single_code_block(child, root)
+            children.append(updated)
+            child_changed = child_changed or changed
+        if child_changed:
+            return block.model_copy(update={"content": children}), True
+    return block, False
 
 
 def _resolve_code_blocks(config: DocumentConfig, root: Path) -> DocumentConfig:
@@ -106,19 +222,9 @@ def _resolve_code_blocks(config: DocumentConfig, root: Path) -> DocumentConfig:
         blocks = []
         section_changed = False
         for block in section.content:
-            if isinstance(block, CodeBlock) and block.content_file is not None:
-                path = resolve_project_path(root, block.content_file)
-                if not path.is_file():
-                    raise ConfigLoadError(f"code file not found: {path}")
-                try:
-                    text = read_text(path)
-                except UnicodeDecodeError as error:
-                    raise ConfigLoadError(f"code file is not UTF-8: {path}") from error
-                block = CodeBlock.model_validate(
-                    {**block.model_dump(exclude={"content_file", "code"}), "code": text}
-                )
-                section_changed = True
-            blocks.append(block)
+            updated, block_changed = _resolve_single_code_block(block, root)
+            blocks.append(updated)
+            section_changed = section_changed or block_changed
         if section_changed:
             changed = True
             sections.append(section.model_copy(update={"content": blocks}))
@@ -148,6 +254,7 @@ def _document_resolver(document: DocumentConfig):
 
     def resolve(value: str) -> str:
         value = value.replace("{{field:page_count}}", "…").replace("{{field:pages}}", "…")
+        value = numbers.strip_pagerefs(value)
         return numbers.resolve(citations.replace(FOOTNOTE_PATTERN.sub("", value)))
 
     return resolve
@@ -162,10 +269,16 @@ def _resolve_resource_captions(document: DocumentConfig) -> DocumentConfig:
 
     def resolve(value: str) -> str:
         value = value.replace("{{field:page_count}}", "…").replace("{{field:pages}}", "…")
+        value = numbers.strip_pagerefs(value)
         return numbers.resolve(citations.replace(FOOTNOTE_PATTERN.sub("", value)))
 
     def resolve_optional(value: str) -> str:
         text = FOOTNOTE_PATTERN.sub("", value).replace("{{field:page_count}}", "…").replace("{{field:pages}}", "…")
+        if "{{pageref:" in text:
+            try:
+                text = numbers.strip_pagerefs(text)
+            except ValueError:
+                pass
         if "{{cite:" in text:
             try:
                 if all(cid in known_refs for cid in iter_citation_ids(text)):
@@ -244,8 +357,17 @@ def _slide_sources(document: DocumentConfig):
             item["title"] = resolve(item["title"])
         blocks = item.get("content", []) if section.type == "content" else []
         for block in blocks:
-            if block["type"] in ("paragraph", "heading"):
+            if block["type"] in ("paragraph", "heading", "blockquote"):
                 block["text"] = resolve(visible_text(block["text"], block.get("markup"), block.get("math")))
+                if block["type"] == "blockquote" and block.get("attribution"):
+                    block["attribution"] = resolve(
+                        visible_text(block["attribution"], block.get("markup"), block.get("math"))
+                    )
+            if block["type"] == "callout":
+                if block.get("title"):
+                    block["title"] = resolve(visible_text(block["title"], block.get("markup")))
+                if block.get("text"):
+                    block["text"] = resolve(visible_text(block["text"], block.get("markup"), block.get("math")))
             if block["type"] == "figure":
                 caption = block.get("caption", figure_captions[block["ref"]])
                 if caption:

@@ -26,6 +26,7 @@ List sections in reading order inside `sections`:
 |---|---|---|
 | `content` | Chapter or body section | `title`, optional `id` / `role`, and **exactly one** of `content` (block array) or `content_file` (`.json` or `.md`) |
 | `toc` | Word Table of Contents field | Optional `title`, `min_level`, `max_level`, `page_break_before` |
+| `list_of_figures`, `list_of_tables`, `list_of_listings` | Word lists of figures, tables, and listings | Optional `title`, `include_in_toc` (`false` default), `page_break_before`; bookmarks captions and builds cached `PAGEREF` entries |
 | `glossary` | Abbreviations and glossary list/table | Optional `title`, `entries` (inline `[{term, definition}]` or JSON file path), `sort: "alphabetical" \| "none"`, `layout: "list" \| "table"` |
 | `bibliography` | Cited sources list | Optional `title`, `prefix` (e.g. `"[{number}] "`) |
 
@@ -37,13 +38,15 @@ List sections in reading order inside `sections`:
 
 | Block `type` | Required / main fields | Notes |
 |---|---|---|
-| `paragraph` | `text` | Supports `markup: "markdown"`, `math`, `{{ref:...}}`, `{{cite:...}}`, `{{footnote:...}}` |
+| `paragraph` | `text` | Supports `markup: "markdown"`, `math`, `{{ref:...}}`, `{{pageref:...}}`, `{{cite:...}}`, `{{footnote:...}}` |
 | `heading` | `text`, `level` (`1`–`6`) | Optional `numbered`, `include_in_toc`, `alignment` |
 | `bullet_list`, `numbered_list` | `items` (list of strings) | Nested levels `0`–`8`; numbered lists support `start` and `format: "decimal" \| "letter"` |
+| `blockquote` | `text` | Indented quote with left accent rule, optional `attribution`, `markup`, `math` |
+| `callout` | `text` or `content` | Highlighted alert box with `variant` (`"note" \| "tip" \| "important" \| "warning" \| "caution"`), optional `title`, `markup`, `math` |
 | `table`, `figure` | `ref` (resource ID) | Matches `resources.tables` or `resources.figures`; tables support `markup`, `math`, `number_columns`, `repeat_column_numbers`, and `note`; figures support `note` |
 | `figure_group` | `subfigures` (2+ items) | Multi-column subfigure grid (`columns`, `alphabet`, `caption`, `note`) with shared figure numbering and group/subfigure `{{ref:...}}` targets |
-| `code` | `code` or `content_file` | Code listing with optional `language`, `caption`, `line_numbers`, `lines_per_page`, `break_before_lines` |
-| `form` | `rows` | Editable grid/borderless layout table (see [Pages, forms & TOC](#pages-forms-and-contents)) |
+| `code` | `code` or `content_file` | Code listing with optional `language`, `caption`, `line_numbers`, `lines_per_page`, `break_before_lines`, and optional Pygments syntax highlighting |
+| `form` | `rows` | Editable grid/borderless layout table with `column_span`, `row_span`, `markup`, `math`, and cell `image` (see [Pages, forms & TOC](#pages-forms-and-contents)) |
 | `formula` | `expression` | Editable Office Math object with optional `punctuation`, `explanations_prefix`, `explanations_markup`, `explanations_math` |
 | `page_break` | *(type only)* | Inserts an explicit Word page break |
 
@@ -71,7 +74,10 @@ This concise profile overrides only the body font, level-1 heading, and table he
 
 ### How style inheritance works
 
-- **Word paragraph styles:** `docgen` maps roles (`body`, `heading_1`–`heading_6`, `list`, `table_header`, `table_cell`, `table_caption`, `figure_caption`, `listing_caption`, `code`, `form`, `formula`, `formula_explanation`, `toc_entry`, `appendix_label`, `bibliography`, `glossary`, `note`, `footnote`, `page_number`) to real Word styles rather than hardcoded inline formatting. Each role supports `all_caps` (OOXML `<w:caps/>` and CSS `text-transform: uppercase`).
+- **Word paragraph styles:** `docgen` maps roles (`body`, `heading_1`–`heading_6`, `list`, `table_header`, `table_cell`, `table_caption`, `figure_caption`, `listing_caption`, `code`, `form`, `formula`, `formula_explanation`, `toc_entry`, `appendix_label`, `bibliography`, `glossary`, `note`, `footnote`, `page_number`, `header`, `footer`, `blockquote`, `blockquote_attribution`, `callout`, `callout_title`) to real Word styles rather than hardcoded inline formatting. Each role supports `all_caps` (OOXML `<w:caps/>` and CSS `text-transform: uppercase`).
+- **Headers & footers (`header` / `footer`):** Configure three zones (`left`, `center`, `right`) with variables (`{{var:...}}`), dynamic fields (`{{field:page}}`, `{{field:page_count}}`), an optional project-local `logo` (`path`, `position`, `width_cm`, `height_cm` with path-safety and image validation), optional separator line (`border_color`, `border_width_pt`), `show_on_first_page`, and `different_odd_even` (with explicit `even` zones or automatic left/right mirroring via `<w:evenAndOddHeaders/>`). Active `header`/`footer` cannot occupy the same band as `page_number.position` (validated pre-render).
+- **Blockquotes, callouts & code blocks:** Configure `blockquote` (`indent_cm`, `border_color`, `border_width_pt`, `background_color`, `padding_cm`), `callout` (`indent_cm`, `border_width_pt`, `padding_cm`, plus per-variant `note`/`tip`/`important`/`warning`/`caution` colors), and `code` (`background_color`, `border_color`, `border_width_pt`, `padding_cm`, `syntax_highlight: true`, `syntax_theme: "light" | "dark" | "monochrome"`).
+- **Tables 2.0 (`tables`):** Choose `borders: "grid" | "none" | "booktabs"` (top, header-bottom, and table-bottom rules without vertical grid lines), plus optional `border_color`, `border_width_pt`, `header_fill_color`, `zebra_fill_color`, and `cell_padding_cm`.
 - **Partial overrides:** Omitted fields keep their role defaults. Set a secondary role property to `null` (for example `"heading_1": {"font_size_pt": null}`) to inherit from `body`.
 - **Priority:** Explicit block settings take priority over resource settings, which take priority over the profile (for example, figure width checks block → resource → profile).
 - **Flow control:** Use `keep_with_next` (keep heading glued to next paragraph), `keep_together` (prevent splitting a paragraph across pages), and `widow_control` (avoid single orphan/widow lines).
@@ -133,7 +139,8 @@ In the complete example below, the same table resource (`times`) is placed twice
 | `appendix_status` | Optional string on `content` section (`role: "appendix"`) | Renders a status line (e.g. `"(mandatory)"` or `"(informative)"`) using the `appendix_label` style |
 | `figures`, `tables`, `formulas`, `listings` | `"off"` (default), `"global"`, `"chapter"` | Appendices reset their own object counters (`A.1`, `B.1`, ...). Set `single_global: true` to number a lone object outside appendices as `1` |
 | Labels & alphabet | `figure_label`, `table_label`, `table_continuation_label`, `listing_label`, `listing_continuation_label`, `appendix_label`, `alphabet`, `subfigure_alphabet`, `subfigure_label_suffix`, `subfigure_ref_separator`, `separator` | Defaults are Russian (`Рисунок`, `Таблица`, `Листинг`, `Приложение`, Cyrillic alphabets). Override them together for English or other languages |
-| `{{ref:id}}` | Any section/block ID (or resource ID for a single placement) | Inserts only the number or appendix letter — keep words like `"Table "` in surrounding text. Works in paragraphs, headings, lists, titles, table cells, form cells, captions, and formula explanations |
+| `{{ref:id}}` & `link_references` | Any section/block ID (or resource ID for a single placement); `numbering.link_references: true` | Inserts only the number or appendix letter — keep words like `"Table "` in surrounding text. With `link_references: true`, renders internal `<w:hyperlink w:anchor="...">` links in DOCX and `<a href="#...">` links in HTML |
+| `{{pageref:id}}` | Any section/block ID (or unique resource ID) | Inserts the target's page number via Word bookmark + `PAGEREF` field (preserved in PDF layout export) and an anchor link in HTML; validated before rendering |
 
 > [!TIP]
 > Give reused placements explicit block `id` values instead of relying on the resource ID. Use `role` (e.g. `intro`, `chapter`, `appendix`, `finding`) to tag sections and blocks for [quality checks](../checks/REFERENCE.md) and [linked presentations](../presentation/REFERENCE.md#linking-a-deck-to-a-document).
@@ -188,6 +195,8 @@ Control physical Word sections (page size, landscape sheets, custom margins, hid
 | Start a new Word section | Add `page: {...}` to a section (supersedes `page_break_before`). Use `page: {}` to restore profile defaults and continue numbering |
 | Hide or restart page numbers | Set `page.show_number: false` for that Word section, or `page.start: <N>` on a later section |
 | Change size, orientation, margins | `page.size` (`"A3"`, `"A4"`, `"LETTER"`), `page.orientation` (`"portrait"`, `"landscape"`), `page.margins` (`left_cm`, `right_cm`, `top_cm`, `bottom_cm`) |
+| Override headers/footers per section | Set `page.header` / `page.footer` on a section (`enabled: false` disables the band for that Word section; omit fields to inherit from `style_profile`) |
+| Add lists of figures, tables, listings | Insert `{"type": "list_of_figures"}`, `{"type": "list_of_tables"}`, or `{"type": "list_of_listings"}` in `sections` (bookmarks captions and generates cached `PAGEREF` entries) |
 | Hide heading from TOC | Set `include_in_toc: false` — preserves full visual styling while setting Word outline level `9` |
 | Align a section title only | Set `title_alignment` on the `content` section (appendix labels keep their own style) |
 | Insert dynamic page counts | `{{field:page_count}}` (logical page of the last paragraph) or `{{field:pages}}` (Word `NUMPAGES`, may count implicit blank pages). HTML shows `…` |
@@ -198,8 +207,8 @@ Control physical Word sections (page size, landscape sheets, custom margins, hid
 ### Structured forms (`form` block)
 
 A `form` renders as an editable Word table with `borders: "none"` by default (`borders: "grid"` draws borders).
-- **Table options:** `width_cm`, `alignment`, `padding_cm`, `widths` (relative column weights), `row_heights_cm` (one height per row or `null` for auto), and `height_rule` (`"at_least"` default, or `"exact"` which may clip overflowing text).
-- **Cell options:** `text`, `alignment`, `vertical_alignment` (`top` / `center` / `bottom`), `bold`, `italic`, `font_size_pt`, `space_before_pt`, `space_after_pt`, `column_span` (all rows must span the same column count), and `signature_line: true` (draws a clean bottom signature rule).
+- **Table options:** `width_cm`, `alignment`, `padding_cm`, `widths` (relative column weights), `row_heights_cm` (one height per row or `null` for auto), `height_rule` (`"at_least"` default, or `"exact"` which may clip overflowing text), plus default `markup: "markdown"` and `math: "unicode" | "latex"`.
+- **Cell options:** `text` (default `""`), `alignment`, `vertical_alignment` (`top` / `center` / `bottom`), `bold`, `italic`, `font_size_pt`, `space_before_pt`, `space_after_pt`, `column_span`, `row_span` (disjoint and rectangular across rows, validated pre-render), `markup`, `math`, `image` (local image path or figure resource ID with optional `image_width_cm` / `image_height_cm`, path-safety and image preflight), and `signature_line: true` (draws a clean bottom signature rule).
 
 ---
 
@@ -234,7 +243,8 @@ Tables support header and body cell merges plus explicit page breaks that repeat
 
 </details>
 
-- **Inline formatting in cells:** Set optional `markup: "markdown"` and/or `math: "unicode" | "latex"` on `TableResource` or override them on `TableBlock`. Headers and cells participate in reading-order resolution for `{{cite:...}}`, `{{ref:...}}`, and `{{footnote:...}}`.
+- **Inline formatting & dataset formatting (`column_formats`):** Set optional `markup: "markdown"` and/or `math: "unicode" | "latex"` on `TableResource` or override them on `TableBlock`. Headers and cells participate in reading-order resolution for `{{cite:...}}`, `{{ref:...}}`, `{{pageref:...}}`, and `{{footnote:...}}`. On `DatasetTable`, set `column_formats: {"col": {"precision": 2, "comma": true, "space": true, "plus": true, "prefix": "", "suffix": "%"}}` to format numeric columns without altering raw dataset values used by metrics and charts.
+- **Publication table styling:** Set `style_profile.tables.borders: "booktabs"` for classic horizontal-only rules (top, below header, bottom), plus `border_color`, `border_width_pt`, `zebra_fill_color`, and `cell_padding_cm` (reflected in DOCX OOXML, HTML CSS, and Tk preview).
 - **GOST column numbering & table notes:** Set `number_columns: true` on `TableBlock` to insert a centered `1, 2, 3, ...` row beneath the header; add `repeat_column_numbers: true` to repeat only the column-number row (instead of the full header) after `Продолжение таблицы N` on continuation pages. Add `note` for a note below the table kept attached to the last row (`note` style).
 - **Composite figures (`figure_group`):** Group 2+ figure resources in a `columns` grid (e.g. `1×2` or `2×2`) with local subfigure captions (`а)`, `б)`, `в)` or custom `alphabet`), shared figure numbering (`Рисунок 2.1 – ...`), optional `note`, and cross-references to both the group (`{{ref:group}}`) and individual subfigures (`{{ref:sub-a}}`). Single `figure` blocks also accept `note`.
 - **Merge coordinates:** Zero-based across the full table **including the header row** (if present). Place the cell text in the top-left cell and supply `""` in covered cells. Spans default to `1`, must be disjoint, and cannot cross between header and body.
@@ -276,7 +286,7 @@ Insert native Office Math equations (block or inline) and Excel-backed editable 
 
 - LaTeX expressions are limited to 4,096 characters; custom macros and external TeX commands are unsupported. HTML previews render expressions as plain text.
 - **Formula punctuation & explanations:** Set `punctuation` (`","`, `"."`, `";"`), `explanations_prefix` (e.g. `"where "` — aligns all explanation symbols vertically via hanging indent and tab stops), `explanations_markup`, and `explanations_math`. Explanations use the `formula_explanation` style and support `{{ref:...}}`, `{{cite:...}}`, and `{{footnote:...}}`.
-- **Code listings (`code` block):** Provide inline `code` or a project-local `content_file`, plus optional `language`, `caption`, `line_numbers: true`, and pagination via `lines_per_page` or `break_before_lines`. Styled via `code` and `listing_caption`, and numbered via `numbering.listings`.
+- **Code listings (`code` block) & syntax highlighting:** Provide inline `code` or a project-local `content_file`, plus optional `language`, `caption`, `line_numbers: true`, and pagination via `lines_per_page` or `break_before_lines`. Styled via `code` and `listing_caption`, and numbered via `numbering.listings`. Set `style_profile.code.syntax_highlight: true` (with `syntax_theme: "light" | "dark" | "monochrome"`, `background_color`, `border_color`) and install `.[highlight]` (`Pygments`, included in `.[all]`) for colored runs in DOCX and `<span>` tokens in HTML — without `Pygments` or for unknown languages, `docgen` falls back deterministically to monochrome plain text.
 
 ### Editable charts (`"native": true`)
 
@@ -315,10 +325,11 @@ Point a `content` section's `content_file` to a local `.md` or `.markdown` file 
 
 | Syntax | Result in DOCX |
 |---|---|
-| Headings `#`–`######`, bold `**`, italic `*`, inline code `` ` ``, HTTP(S) links | Styled Word headings and inline runs (configured via `style_profile.inline`: `code_font_name`, `link_color`, `link_underline`) |
+| Headings `#`–`######`, bold `**`, italic `*`, strikethrough `~~`, superscript `^`, subscript `~`, inline code `` ` ``, HTTP(S) links | Styled Word headings and inline runs (`run.font.strike`, `superscript`, `subscript`; configured via `style_profile.inline`: `code_font_name`, `link_color`, `link_underline`) |
+| Blockquotes (`> ...`) & GitHub alerts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`) | `blockquote` and `callout` blocks styled via `style_profile.blockquote` / `callout` with full `{{cite}}`, `{{ref}}`, `{{pageref}}`, `{{footnote}}`, and `--typography --fix` support |
 | Nested bullet & numbered lists (levels `0`–`8`) | Numbered lists resume properly after nested items (one paragraph per list item) |
 | Pipe tables with alignment markers | Shared table resource named `md-<section>-<table>` with `markup: "markdown"` preserving inline formatting (1-based; prefer `{{table:id}}` for stable IDs when reordering sections) |
-| Standalone directives `{{figure:id}}`, `{{table:id}}`, `{{page_break}}` | Inserts project resources or page breaks (`---` horizontal rules also create page breaks) |
+| Standalone directives `{{figure:id}}`, `{{figure:id\|Caption}}`, `{{table:id}}`, `{{table:id\|Caption}}`, `{{page_break}}` | Inserts project resources (with optional per-placement caption) or page breaks (`---` horizontal rules also create page breaks) |
 | Fenced `math` / `latex` or `math-unicode` | Native Office Math block (`math`/`latex` requires `.[math]`) |
 | Fenced code blocks (` ```python `, ` ``` `, etc.) | `code` block styled with `style_profile.styles.code` (never executed) |
 
@@ -393,32 +404,102 @@ Add sources to `references` (an inline JSON array, a project-local `.json` file,
 
 That example renders: `См. [3; 1, с. 45] и [цит. по: 2, с. 12–13].`
 
-### Ordering, grouping & formatting options (`bibliography_style`)
+### Ordering, presets, bilingual locales & formatting (`bibliography_style`)
 
 `bibliography_style` accepts an inline object or path to a JSON profile:
+- **International presets (`preset`):** Choose `"gost"`, `"apa7"`, `"ieee"`, `"harvard"`, or `"vancouver"` to populate ready-to-use templates, citation punctuation, `citation_style`, `et_al_label`, and `page_label`. Any explicit fields set in `bibliography_style` override the preset cleanly.
+- **Bilingual `locale_overrides`:** Map language codes (e.g. `"ru"`, `"en"`) to `BibliographyLocaleStyle` (`page_label`, `pages_prefix`, `pages_suffix`, `accessed_label`, `volume_label`, `issue_label`, `patent_label`, `ipc_label`, `author_separator`, `max_authors`, `et_al_label`, `date_format`, `templates`) so one document formats Russian entries with `С.`, `с.`, `[и др.]`, `дата обращения:` and English entries with `P.`, `p.`, `et al.`, `accessed:`.
 - **Ordering:** `"order": "appearance"` (default, first-use order) or `"alphabetical"` (case-insensitive sort within each language group).
 - **Language grouping (choose one):**
   - `language_order`: e.g. `["ru", "en"]` — each language forms its own sequential group.
   - `language_groups`: e.g. `[["be", "ru", "uk"], ["en", "de", "fr"]]` — sorts languages *together* within each group. Unlisted languages follow at the end; each language may appear once.
-- **Inline citation style & grouping:** Set `citation_style: "numeric"` (default) or `"author_year"` (with automatic `2024a`/`2024b` disambiguation), `sort_citations: true` to sort multi-citations, `collapse_ranges: true` to collapse 3+ consecutive page-less numbers (`{{cite:a;b;c}}` → `[1–3]`, keeping `@45` page locators separate), `max_authors` / `et_al_label` (default `" [и др.]"`), and customize `page_label`, `via_label`, `citation_open`, `citation_close`, and `citation_separator`.
+- **Inline & narrative citations:** Set `citation_style: "numeric"` (default) or `"author_year"` (with automatic `2024a`/`2024b` disambiguation), `sort_citations: true` to sort multi-citations, `collapse_ranges: true` to collapse 3+ consecutive page-less numbers (`{{cite:a;b;c}}` → `[1–3]`, keeping `@45` page locators separate), `max_authors` / `et_al_label` (default `" [и др.]"`), and customize `page_label`, `via_label`, `citation_open`, `citation_close`, and `citation_separator`. Use `{{cite:id|narrative}}` (or `{{cite:id@45|narrative}}`) for narrative in-text citations such as `Smith (2024)` / `Иванов (2024)` in `author_year` mode.
 - **Entry prefix:** Set `prefix` on the `bibliography` section (e.g. `"[{number}] "`). Only `{number}` is allowed; escape literal braces as `{{` and `}}`.
 - **Custom templates:** Provide `templates` per structured reference type using simple named placeholders from the table below. Optional `repository_url` (HTTP/S) appends the repository URL if not already present.
 
+<details>
+<summary><strong>Complete example: publication layout, lists, callout, booktabs &amp; bilingual APA7 (document.json)</strong></summary>
+
+```json
+{
+  "kind": "document",
+  "variables": {"doc_title": "Publication Report"},
+  "numbering": {
+    "headings": true,
+    "tables": "global",
+    "listings": "global",
+    "table_label": "Table",
+    "listing_label": "Listing",
+    "link_references": true
+  },
+  "style_profile": {
+    "kind": "document_style",
+    "header": {
+      "left": "{{var:doc_title}}",
+      "right": "Page {{field:page}} of {{field:page_count}}",
+      "show_on_first_page": false,
+      "border_color": "#CBD5E1"
+    },
+    "tables": {"borders": "booktabs", "border_color": "#334155", "zebra_fill_color": "#F8FAFC", "cell_padding_cm": 0.12},
+    "code": {"background_color": "#F8FAFC", "border_color": "#CBD5E1", "syntax_highlight": true, "syntax_theme": "light"}
+  },
+  "datasets": {
+    "bench": {"columns": ["method", "delta"], "rows": [["Baseline", 12.345], ["Optimized", -4.5]]}
+  },
+  "resources": {
+    "tables": [{
+      "id": "perf",
+      "dataset": "bench",
+      "headers": ["Method", "Delta"],
+      "caption": "Performance summary",
+      "column_formats": {"delta": {"precision": 1, "plus": true, "suffix": "%"}}
+    }]
+  },
+  "bibliography_style": {
+    "preset": "apa7",
+    "locale_overrides": {"ru": {"page_label": "с. ", "et_al_label": " и др."}}
+  },
+  "references": [
+    {"id": "smith", "type": "article", "authors": ["J. Smith"], "title": "Fast pipelines", "journal": "Systems",
+     "year": 2024, "volume": 12, "issue": "3", "pages": "10–18", "doi": "10.1000/sys.2024", "language": "en"},
+    {"id": "ivanov", "type": "book", "authors": ["А. А. Иванов"], "title": "Алгоритмы",
+     "city": "Минск", "publisher": "Наука", "year": 2023, "pages": 240, "isbn": "978-5-00000-000-0", "language": "ru"}
+  ],
+  "sections": [
+    {"type": "list_of_tables"},
+    {"type": "list_of_listings"},
+    {"type": "content", "id": "overview", "title": "Overview", "content": [
+      {"type": "paragraph", "markup": "markdown",
+       "text": "{{cite:smith|narrative}} compares ~~old~~ O(n^2^) and H~2~O; see Table {{ref:perf-tbl}} on p. {{pageref:perf-tbl}} and {{cite:ivanov@15}}."},
+      {"type": "blockquote", "text": "Measure before optimizing.", "attribution": "Engineering maxim"},
+      {"type": "callout", "variant": "tip", "title": "Reproducibility",
+       "text": "Keep raw CSV numbers untouched and format display cells via column_formats."},
+      {"type": "table", "id": "perf-tbl", "ref": "perf"},
+      {"type": "code", "id": "snippet", "language": "python", "caption": "Helper", "line_numbers": true,
+       "code": "def scale(x):\n    return x * 2\n"}
+    ]},
+    {"type": "bibliography"}
+  ]
+}
+```
+
+</details>
+
 ### Reference types & required fields
 
-An unstructured entry `{"id": "a", "text": "Ready-made description."}` is rendered verbatim. Structured entries require `id`, `type`, and the fields below (plus optional `language` and `repository_url`):
+An unstructured entry `{"id": "a", "text": "Ready-made description."}` is rendered verbatim. Structured entries require `id`, `type`, and the fields below (plus optional `language`, `repository_url`, and `doi`, as well as optional `volume`, `edition`, `isbn`, `issn` where applicable — all preserved when importing `.bib`, `.ris`, or `.csl.json`):
 
-| `type` | Required fields (and available template placeholders) |
+| `type` | Required fields (and optional bibliographic metadata) |
 |---|---|
-| `book` | `authors`, `title`, `city`, `publisher`, `year`, `pages` |
-| `web` | `title`, `url`, `accessed` (optional: `authors`, `year`, `site`) |
-| `article` | `authors`, `title`, `journal`, `year`, `issue`, `pages` |
-| `conference` | `authors`, `title`, `proceedings`, `city`, `year`, `pages` |
-| `chapter` | `authors`, `title`, `book_title`, `city`, `publisher`, `year`, `pages` |
-| `thesis` | `authors`, `title`, `degree`, `institution`, `city`, `year`, `pages` |
-| `standard` | `designation`, `title`, `city`, `publisher`, `year`, `pages` |
-| `law` | `title`, `kind`, `number`, `adopted`, `source` (optional: `url`, `accessed`) |
-| `patent` | `authors`, `title`, `number`, `country`, `year` (optional: `ipc`) |
+| `book` | `authors`, `title`, `city`, `publisher`, `year`, `pages` (optional: `volume`, `edition`, `isbn`, `doi`) |
+| `web` | `title`, `url`, `accessed` (optional: `authors`, `year`, `site`, `doi`) |
+| `article` | `authors`, `title`, `journal`, `year`, `issue`, `pages` (optional: `volume`, `issn`, `doi`) |
+| `conference` | `authors`, `title`, `proceedings`, `city`, `year`, `pages` (optional: `volume`, `isbn`, `issn`, `doi`) |
+| `chapter` | `authors`, `title`, `book_title`, `city`, `publisher`, `year`, `pages` (optional: `volume`, `edition`, `isbn`, `doi`) |
+| `thesis` | `authors`, `title`, `degree`, `institution`, `city`, `year`, `pages` (optional: `doi`) |
+| `standard` | `designation`, `title`, `city`, `publisher`, `year`, `pages` (optional: `edition`, `isbn`, `doi`) |
+| `law` | `title`, `kind`, `number`, `adopted`, `source` (optional: `url`, `accessed`, `doi`) |
+| `patent` | `authors`, `title`, `number`, `country`, `year` (optional: `ipc`, `doi`) |
 
 > [!NOTE]
 > `authors` is a string array joined by `author_separator` (truncated after `max_authors` with `et_al_label`). `accessed` (and ISO `adopted` dates) use ISO format (`"2025-01-21"`) and render as `DD.MM.YYYY`. `pages` is a string range (`"21–23"`) for `article`, `conference`, and `chapter`, and a positive integer for other types. Always review bibliography formatting against your organization's specific guidelines before submission.

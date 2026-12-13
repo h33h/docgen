@@ -609,6 +609,15 @@ class ResourcesConfig(StrictModel):
         return self
 
 
+class ColumnFormat(StrictModel):
+    precision: Precision | None = None
+    comma: bool = False
+    space: bool = False
+    plus: bool = False
+    prefix: str = ""
+    suffix: str = ""
+
+
 class DatasetTable(StrictModel):
     id: str
     dataset: Key
@@ -616,6 +625,7 @@ class DatasetTable(StrictModel):
     headers: Labels | None = None
     caption: str | None = None
     column_widths_cm: list[PositiveNumber] | None = None
+    column_formats: dict[Column, ColumnFormat] = Field(default_factory=dict)
     markup: Literal["markdown"] | None = None
     math: MathFormat | None = None
 

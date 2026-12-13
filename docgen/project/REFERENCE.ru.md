@@ -46,12 +46,12 @@ flowchart TB
 | Файл в `report/` | За что отвечает |
 |---|---|
 | `project.json` | Связывает `document.json` и `presentation.json`, задаёт список `exports` по умолчанию |
-| `variables.json` | Общие название, автор и пользовательские переменные для обоих файлов |
+| `variables.json` | Общие название, автор и пользовательские переменные для обоих файлов (включая колонтитулы DOCX и нижнюю строку PPTX) |
 | `structure.json` | Базовый порядок и нумерация разделов, подключаемые через `template` |
 | `content/intro.json`, `results.json`, `conclusion.json` | Главы отчёта, списки и вставки таблиц и рисунков |
 | `content/slides.json` | Порядок слайдов и ссылки (`linked` / `source`) на блоки документа |
 | `resources/results.csv` | Исходные числа для таблицы, диаграммы и расчётов |
-| `resources/metrics.json`, `resources/objects.json` | Формулы показателей, определения таблиц и графиков |
+| `resources/metrics.json`, `resources/objects.json` | Формулы показателей, определения таблиц (включая декларативное форматирование `column_formats`) и графиков |
 | `document.json`, `presentation.json` | Корневые конфиги форматов, объединяющие стили, правила, ресурсы и пути вывода |
 
 ### Мультицелевые проекты (`targets`)
@@ -97,7 +97,7 @@ flowchart TB
 ## Профили стилей и наследование
 
 Все настройки дизайна хранятся в папке `report/styles/`:
-- `styles/document.json` — [параметры страниц и стили Word](../document/REFERENCE.ru.md#оформление)
+- `styles/document.json` — [параметры страниц, колонтитулы, таблицы, подсветка кода и стили Word](../document/REFERENCE.ru.md#оформление)
 - `styles/presentation.json` — [шрифты, палитра и сетка слайдов](../presentation/REFERENCE.ru.md#оформление)
 - `styles/charts.json` — [палитра и разрешение диаграмм Matplotlib](../data/REFERENCE.ru.md#оформление)
 

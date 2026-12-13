@@ -46,12 +46,12 @@ flowchart TB
 | File in `report/` | Responsibility |
 |---|---|
 | `project.json` | Connects `document.json` and `presentation.json`; optional default `exports` |
-| `variables.json` | Shared title, author, and custom fields used in both targets |
+| `variables.json` | Shared title, author, and custom fields used in both targets (including DOCX headers/footers and PPTX footers) |
 | `structure.json` | Base section order and numbering inherited via `template` |
 | `content/intro.json`, `results.json`, `conclusion.json` | Document chapters, lists, and table/figure placements |
 | `content/slides.json` | Slide sequence and links (`linked` / `source`) to document blocks |
 | `resources/results.csv` | Tabular numbers feeding tables, charts, and calculated metrics |
-| `resources/metrics.json`, `resources/objects.json` | Metric formulas, table definitions, and chart configurations |
+| `resources/metrics.json`, `resources/objects.json` | Metric formulas, table definitions (including declarative `column_formats`), and chart configurations |
 | `document.json`, `presentation.json` | Entry configs tying together styles, rules, resources, and output paths |
 
 ### Multi-target workspaces (`targets`)
@@ -97,7 +97,7 @@ Pass `--speech` to `docgen build` / `docgen watch` / `docgen preview` (or add `"
 ## Style profiles and inheritance
 
 Design lives in `report/styles/`:
-- `styles/document.json` — [Word page geometry and paragraph styles](../document/REFERENCE.md#page-and-text-styles)
+- `styles/document.json` — [Word page geometry, headers/footers, tables, code highlighting, and paragraph styles](../document/REFERENCE.md#page-and-text-styles)
 - `styles/presentation.json` — [PowerPoint fonts, colors, and layout grid](../presentation/REFERENCE.md#fonts-and-layout)
 - `styles/charts.json` — [Matplotlib chart palette and DPI](../data/REFERENCE.md#chart-appearance)
 

@@ -54,7 +54,7 @@ python -m docgen --help
 
 Основная точка входа — команда `docgen` либо `python -m docgen`. Не используйте прямой запуск внутренних модулей как пользовательский API.
 
-Полную установку даёт `.[all]`, отдельные движки доступны через `.[document]` и `.[presentation]`. Следите за ленивыми импортами. В отдельном окружении сборка одного формата должна проходить без второго движка, включая связанный PPTX по JSON документа.
+Полную установку даёт `.[all]`, отдельные движки доступны через `.[document]` и `.[presentation]`, а опциональная подсветка синтаксиса `Pygments` — через `.[highlight]`. Следите за ленивыми импортами. В отдельном окружении сборка одного формата должна проходить без второго движка и без `Pygments`, включая связанный PPTX по JSON документа.
 
 Для PDF и `check --layout` используйте `docgen.pdf`. Приоритет выбора задают `--engine`, затем `DOCGEN_PDF_ENGINE`, затем явный путь `DOCGEN_SOFFICE` для LibreOffice. По умолчанию `auto` независимо выбирает Word и PowerPoint на macOS и Windows (COM через PowerShell с `try/finally` и таймаутом), с переходом на LibreOffice при отсутствии приложения или известной проблеме доступа macOS до конвертации. При ошибке конвертации сохраняйте предыдущие файлы и сообщайте об ошибке. Один экземпляр `PdfRenderer` должен обслуживать полную и текстовую версии одной цели. Диагностика `doctor` не запускает приложения и не запрашивает разрешений (на Windows проверяет реестр и стандартные пути Office).
 
@@ -132,6 +132,7 @@ docgen/
 ├── sdk.py                 # публичный контракт Component API 1
 ├── components.py          # расширение типизированных моделей и вызов обработчиков
 ├── data/                  # наборы данных и вычисления
+├── highlight.py           # ленивый модуль подсветки синтаксиса (Pygments + детерминированный fallback)
 ├── charts.py              # отдельный пакетный экспорт графиков
 ├── resources.py           # общий поиск ресурсов по ID
 ├── io.py                  # атомарное сохранение
@@ -151,11 +152,11 @@ docgen/
 │   └── loader.py          # JSON, внешнее содержимое, пути, graph validation
 ├── document/
 │   ├── generator.py       # DOCX orchestration
-│   ├── formatter.py       # страницы, стили, номера страниц
+│   ├── formatter.py       # страницы, колонтитулы, стили, номера страниц
 │   ├── citations.py       # {{cite:id}} -> [N]
 │   ├── resources.py       # lookup по ID
-│   ├── sections/          # content, toc, bibliography
-│   └── blocks/            # обработчики блоков
+│   ├── sections/          # content, toc, lists (figures/tables/listings), glossary, bibliography
+│   └── blocks/            # обработчики блоков (включая callout.py для blockquote/callout)
 ├── diagrams/              # chart registry и Matplotlib renderers
 └── presentation/          # PPTX generator и slides с профилем оформления
 tests/                     # unit, integration, CLI и smoke tests
@@ -178,7 +179,7 @@ tests/                     # unit, integration, CLI и smoke tests
 
 Профиль описывает только оформление, без обязательных разделов или предметной логики. Поля `formatting`, `theme` и старые классы форматирования удалены; слой обратной совместимости не добавлять.
 
-DOCX использует Word paragraph styles для body, заголовков 1–6, списков, ячеек/подписей таблиц, подписей рисунков и листингов, блоков кода, пояснений к формулам, глоссария, примечаний (`note`), библиографии и номеров страниц (включая `all_caps` через `<w:caps/>`). Не подменяйте профиль прямым форматированием runs. `None` у вторичного свойства означает наследование body; явно заданные параметры блока имеют приоритет. Исключённый из TOC заголовок сохраняет оформление и получает outline level 9. `DocumentListStyle` поддерживает форматы `decimal` и `letter` (`letter_alphabet`, `letter_suffix`) и поуровневые переопределения `levels` для уровней 0–8.
+DOCX использует Word paragraph styles для body, заголовков 1–6, списков, ячеек/подписей таблиц, подписей рисунков и листингов, блоков кода, пояснений к формулам, глоссария, примечаний (`note`), цитат (`blockquote`, `blockquote_attribution`), врезок (`callout`, `callout_title`), колонтитулов (`header`, `footer`), библиографии и номеров страниц (включая `all_caps` через `<w:caps/>`). Не подменяйте профиль прямым форматированием runs. `None` у вторичного свойства означает наследование body; явно заданные параметры блока имеют приоритет. Исключённый из TOC заголовок сохраняет оформление и получает outline level 9. `DocumentListStyle` поддерживает форматы `decimal` и `letter` (`letter_alphabet`, `letter_suffix`) и поуровневые переопределения `levels` для уровней 0–8. `DocumentStyleProfile` задаёт колонтитулы `header`/`footer` (зоны `left`/`center`/`right`, `{{var:...}}`, `{{field:page}}`, `{{field:page_count}}`, локальный `logo` с проверкой границ и `validate_image`, `show_on_first_page`, `different_odd_even` с `<w:evenAndOddHeaders/>`, `border_color`/`border_width_pt`, переопределения на `SectionPage` и проверку конфликтов с `page_number`), оформление `code` (`background_color`, `border_color`, `border_width_pt`, `padding_cm`, `syntax_highlight`, `syntax_theme`), `blockquote`, `callout` и `tables` (`borders: "grid" | "none" | "booktabs"`, `border_color`, `border_width_pt`, `zebra_fill_color`, `cell_padding_cm`).
 
 Для PPTX свойство роли `color_role` выбирает цвет палитры (`text`, `title`, `accent`). Явный `color` имеет приоритет. Для HTML и Tk используйте те же профили и наследование, что и для вывода Office.
 
@@ -188,15 +189,17 @@ PPTX использует типизированные текстовые рол
 
 Для DOCX:
 
-- секции: `content`, `toc`, `glossary`, `bibliography`;
-- блоки: `paragraph`, `heading`, `bullet_list`, `numbered_list`, `table`, `figure`, `figure_group`, `code`, `form`, `formula`, `page_break`;
+- секции: `content`, `toc`, `list_of_figures`, `list_of_tables`, `list_of_listings`, `glossary`, `bibliography`;
+- блоки: `paragraph`, `heading`, `bullet_list`, `numbered_list`, `blockquote`, `callout`, `table`, `figure`, `figure_group`, `code`, `form`, `formula`, `page_break`;
 - `content`-секция содержит ровно одно из `content` или `content_file`; для `role == "appendix"` допускается `appendix_status`;
+- `list_of_figures`, `list_of_tables` и `list_of_listings` ставят Word-закладки на подписи объектов, генерируют кэшированные записи с табуляцией и `PAGEREF` (с поддержкой `prepare_for_pdf`), отображаются в HTML/Tk и учитываются в `rules`/`structure`/`inspect`;
+- `blockquote` (`text`, `attribution`, `markup`, `math`) и `callout` (`variant: "note" | "tip" | "important" | "warning" | "caution"`, `title`, `text` или `content`, `markup`, `math`) поддерживаются в JSON и Markdown (`> ...`, `> [!NOTE]`..`> [!CAUTION]`), участвуют в обходе `{{cite:...}}`, `{{ref:...}}`, `{{pageref:...}}`, `{{footnote:...}}`, `{{var:...}}`, проверках и `--typography --fix`;
 - `glossary`-секция принимает встроенный список `entries` (`{term, definition}`) либо путь к JSON-файлу, `sort` (`none` / `alphabetical`) и `layout` (`list` / `table`);
-- внешний content использует тот же массив блоков либо поддерживаемое подмножество Markdown (включая fenced-блоки кода и inline-разметку в ячейках таблиц);
-- таблицы и рисунки вставляются явно по `ref`, совпадающему с resource ID; таблицы поддерживают `markup`, `math`, `number_columns`, `repeat_column_numbers`, `note` и обход `{{cite:...}}`, `{{ref:...}}`, `{{footnote:...}}`; составные рисунки `figure_group` поддерживают сетку `columns`, подписи подрисунков (`subfigure_alphabet`, `subfigure_label_suffix`, `subfigure_ref_separator`), `note` и ссылки на группу/подрисунок;
-- блоки `code` принимают `code` или локальный `content_file`, поддерживают нумерацию `listings`, `{{count:listings}}`, `line_numbers` и разбиение `lines_per_page` / `break_before_lines`;
+- внешний content использует тот же массив блоков либо поддерживаемое подмножество Markdown (включая `~~strikethrough~~`, `^superscript^`, `~subscript~`, цитаты и GitHub alerts, fenced-блоки кода, inline-разметку в ячейках таблиц и блочные директивы с опциональной подписью `{{figure:id|Подпись}}` и `{{table:id|Подпись}}`);
+- таблицы и рисунки вставляются явно по `ref`, совпадающему с resource ID; таблицы поддерживают `markup`, `math`, `number_columns`, `repeat_column_numbers`, `note`, обход `{{cite:...}}`, `{{ref:...}}`, `{{pageref:...}}`, `{{footnote:...}}`, стили `booktabs`/zebra/padding в OOXML и CSS, а `DatasetTable` поддерживает `column_formats` (`precision`, `comma`, `space`, `plus`, `prefix`, `suffix`) без изменения сырого датасета; `FormCell`/`FormBlock` поддерживают `row_span` (с валидацией пересечений и границ), `markup`, `math` и вставку `image` (локальный путь или ресурс с проверкой границ и preflight); составные рисунки `figure_group` поддерживают сетку `columns`, подписи подрисунков (`subfigure_alphabet`, `subfigure_label_suffix`, `subfigure_ref_separator`), `note` и ссылки на группу/подрисунок;
+- блоки `code` принимают `code` или локальный `content_file`, поддерживают нумерацию `listings`, `{{count:listings}}`, `line_numbers`, разбиение `lines_per_page` / `break_before_lines`, заливку/рамку (`w:shd`, `w:pBdr`) и ленивую подсветку синтаксиса через `docgen/highlight.py` (`Pygments` в `.[highlight]`) с детерминированным fallback;
 - формулы поддерживают `punctuation`, выравнивание пояснений с `explanations_prefix`, а также `explanations_markup` и `explanations_math`;
-- `{{cite:id}}` ссылается на источник (поддерживаются `sort_citations`, `collapse_ranges`, `max_authors`, `et_al_label`, `citation_style: "numeric" | "author_year"`, структурированные типы `book`, `web`, `article`, `conference`, `chapter`, `thesis`, `standard`, `law`, `patent`, а также прямое подключение `.bib`, `.ris`, `.csl.json` и `docgen import references`), `{{ref:id}}` подставляет номер объекта или раздела; `DocumentNumbering` поддерживает `chapter_prefix` и `appendix_in_toc` (Word `TC` field + `\f`, кэш TOC и HTML). Нумерацию и цитаты разрешайте до рендеринга.
+- `{{cite:id}}` ссылается на источник (поддерживаются `preset: "gost" | "apa7" | "ieee" | "harvard" | "vancouver"`, `locale_overrides: dict[str, BibliographyLocaleStyle]`, нарративные ссылки `{{cite:id|narrative}}`, `sort_citations`, `collapse_ranges`, `max_authors`, `et_al_label`, `citation_style: "numeric" | "author_year"`, структурированные типы `book`, `web`, `article`, `conference`, `chapter`, `thesis`, `standard`, `law`, `patent` с опциональными `doi`, `volume`, `edition`, `isbn`, `issn`, а также прямое подключение `.bib`, `.ris`, `.csl.json` и `docgen import references`); `{{ref:id}}` подставляет номер объекта или раздела (при `numbering.link_references: true` — кликабельный `<w:hyperlink w:anchor="...">` в DOCX и `<a href="#...">` в HTML), `{{pageref:id}}` вставляет номер страницы через Word bookmark + `PAGEREF` и HTML-якорь; `DocumentNumbering` поддерживает `chapter_prefix` и `appendix_in_toc` (Word `TC` field + `\f`, кэш TOC и HTML). Нумерацию и цитаты разрешайте до рендеринга.
 - `{{count:...|plural:...}}` поддерживает 2 формы (en) и 3 формы (ru/be/uk); `{{metric:...}}` поддерживает безопасные комбинируемые модификаторы `+`, `comma`, `space` (`\u00a0`) и `.Nf` (например `{{metric:delta|+comma:.1f}}`). Сохраняйте в `LoadedProject.metrics` числовые значения и используйте один синтаксис переменных в текстах и шаблонах Word.
 - диаграммы поддерживают `multi_line` (Matplotlib + нативные DOCX/PPTX), `combo` (столбцы + линия, опционально `secondary_ylabel`/`secondary_ylim`), `ChartOptions.reference_lines`, `ChartOptions.error_bars` (для `bar`, `grouped_bar`, `line`, `multi_line`), а офлайн-парсер `data/mermaid.py` и `diagrams/mermaid_diagrams.py` поддерживают `flowchart`/`graph`, `sequenceDiagram` и `erDiagram` без Node.js/JS.
 - `{{footnote:id}}` в абзацах, списках, ячейках таблиц и пояснениях к формулам создаёт сноску Word. `footnotes` и `bibliography_style` принимают объект или путь к JSON. `language_order` и `language_groups` задают разные способы группировки. `repository_url` дополняет запись адресом репозитория.

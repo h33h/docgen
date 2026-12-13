@@ -9,11 +9,11 @@ from docgen.config.citations import (
     used_footnote_ids,
 )
 from docgen.config.document import GlossarySection, section_blocks
-from docgen.config.numbering import REF_PATTERN
+from docgen.config.numbering import PAGEREF_PATTERN, REF_PATTERN
 from docgen.config.rules import ListPunctuationRules
 from docgen.project.markdown import inline_spans, paragraph_inline_chunks, visible_text
 
-_INLINE_TAG = re.compile(r"\{\{(?:cite|ref|footnote|field):[^{}]*\}\}")
+_INLINE_TAG = re.compile(r"\{\{(?:cite|ref|pageref|footnote|field):[^{}]*\}\}")
 _LEADING_PUNCT = ' \t«"\'([—–-'
 _URL = re.compile(r"https?://\S+")
 _ABBR = re.compile(r"(?<![A-Za-zА-Яа-яЁё0-9_])([A-ZА-ЯЁ]{2,})(?![A-Za-zА-Яа-яЁё0-9_])")
@@ -73,12 +73,27 @@ def _block_ref_texts(block, footnotes: dict[str, str], tables: dict | None = Non
         for value in values:
             for _, fragment in note_fragments(value, footnotes):
                 yield fragment
+    elif block.type == "blockquote":
+        for value in (block.text, *([block.attribution] if block.attribution else [])):
+            for _, fragment in note_fragments(value, footnotes):
+                yield fragment
+    elif block.type == "callout":
+        if block.title:
+            yield block.title
+        if block.text is not None:
+            for _, fragment in note_fragments(block.text, footnotes):
+                yield fragment
+        elif block.content:
+            for child in block.content:
+                yield from _block_ref_texts(child, footnotes, tables)
     elif block.type == "heading":
         yield block.text
     elif block.type == "form":
         for row in block.rows:
             for cell in row:
-                yield cell.text
+                if cell.text:
+                    for _, fragment in note_fragments(cell.text, footnotes):
+                        yield fragment
     elif block.type == "formula":
         for explanation in block.explanations:
             for _, fragment in note_fragments(explanation, footnotes):
@@ -98,6 +113,10 @@ def _block_ref_texts(block, footnotes: dict[str, str], tables: dict | None = Non
             yield fragment
 
 
+def _find_ref_keys(text: str) -> list[str]:
+    return [*REF_PATTERN.findall(text), *PAGEREF_PATTERN.findall(text)]
+
+
 def referenced_ids(config) -> set[str]:
     """Collect object references from prose, headings, footnotes, forms, tables, formulas, captions, and glossary."""
     refs: set[str] = set()
@@ -105,34 +124,34 @@ def referenced_ids(config) -> set[str]:
     figures = {item.id: item for item in config.resources.figures}
     for section in config.sections:
         if section.title:
-            refs.update(REF_PATTERN.findall(section.title))
+            refs.update(_find_ref_keys(section.title))
         if getattr(section, "appendix_status", None):
-            refs.update(REF_PATTERN.findall(section.appendix_status))
+            refs.update(_find_ref_keys(section.appendix_status))
         if isinstance(section, GlossarySection):
             for entry in section.ordered_entries():
                 for _, fragment in note_fragments(entry.definition, config.footnotes):
-                    refs.update(REF_PATTERN.findall(fragment))
+                    refs.update(_find_ref_keys(fragment))
             continue
         for block in section_blocks(section):
             for text in _block_ref_texts(block, config.footnotes, tables):
-                refs.update(REF_PATTERN.findall(text))
+                refs.update(_find_ref_keys(text))
             if block.type == "table":
                 cap = block.caption if block.caption is not None else tables[block.ref].caption
                 if cap:
-                    refs.update(REF_PATTERN.findall(cap))
+                    refs.update(_find_ref_keys(cap))
             elif block.type == "figure":
                 cap = block.caption if block.caption is not None else figures[block.ref].caption
                 if cap:
-                    refs.update(REF_PATTERN.findall(cap))
+                    refs.update(_find_ref_keys(cap))
             elif block.type == "figure_group":
                 if block.caption:
-                    refs.update(REF_PATTERN.findall(block.caption))
+                    refs.update(_find_ref_keys(block.caption))
                 for sub in block.subfigures:
                     cap = sub.caption if sub.caption is not None else figures[sub.ref].caption
                     if cap:
-                        refs.update(REF_PATTERN.findall(cap))
+                        refs.update(_find_ref_keys(cap))
             elif block.type == "code" and block.caption:
-                refs.update(REF_PATTERN.findall(block.caption))
+                refs.update(_find_ref_keys(block.caption))
     return refs
 
 
@@ -261,6 +280,18 @@ def _is_expanded_at(text: str, start: int, end: int) -> bool:
 def _abbr_texts(block, footnotes: dict[str, str], tables: dict):
     if block.type == "paragraph":
         yield from _prose_fragments(block.text, footnotes, block.markup, block.math)
+    elif block.type == "blockquote":
+        yield from _prose_fragments(block.text, footnotes, block.markup, block.math)
+        if block.attribution:
+            yield from _prose_fragments(block.attribution, footnotes, block.markup, block.math)
+    elif block.type == "callout":
+        if block.title:
+            yield from _prose_fragments(block.title, {}, block.markup)
+        if block.text is not None:
+            yield from _prose_fragments(block.text, footnotes, block.markup, block.math)
+        elif block.content:
+            for child in block.content:
+                yield from _abbr_texts(child, footnotes, tables)
     elif block.type in ("bullet_list", "numbered_list"):
         for item in block.items:
             yield from _prose_fragments(item, footnotes, block.markup)
@@ -367,6 +398,12 @@ def _check_forbid_unused(
                     used_figures.add(block.ref)
                 elif block.type == "figure_group":
                     used_figures.update(sub.ref for sub in block.subfigures)
+                elif block.type == "form":
+                    figure_ids = {f.id for f in config.resources.figures}
+                    for row in block.rows:
+                        for cell in row:
+                            if cell.image in figure_ids:
+                                used_figures.add(cell.image)
         if "tables" in categories:
             for i, item in enumerate(config.resources.tables):
                 if item.id not in used_tables and item.id not in inherited_tables:
@@ -451,7 +488,7 @@ def structure_checks(
                 )
             push_heading(section_level, section_title_path, section.title)
             level = section_level
-            mentioned.update(REF_PATTERN.findall(section.title))
+            mentioned.update(_find_ref_keys(section.title))
             last_heading = (section_title_path, section.title) if section.type == "content" else None
         elif section.type != "content":
             last_heading = None
@@ -498,7 +535,7 @@ def structure_checks(
                     emit("figure_caption", path, f"Figure group {label} needs a caption", "error")
             if rule.mentions_before:
                 for text in _block_ref_texts(block, config.footnotes, tables):
-                    mentioned.update(REF_PATTERN.findall(text))
+                    mentioned.update(_find_ref_keys(text))
     if min_sub is not None:
         while heading_stack:
             _, h_path, h_title, count = heading_stack.pop()

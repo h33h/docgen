@@ -80,13 +80,19 @@ def render_figure_group(block: FigureGroupBlock, context: RenderContext) -> None
 
             sub_caption = context.plan.subfigure_caption(block, sub_index, resource.caption)
             cap_para = cell.add_paragraph(context.resolve(sub_caption), style=STYLE_NAMES["figure_caption"])
+            context.register_node(sub, cap_para, implicit_ref=sub.ref)
             if has_trailing:
                 cap_para.paragraph_format.keep_with_next = True
 
+    group_anchor = table.cell(0, 0).paragraphs[0]
     if caption:
-        cap_para = context.doc.add_paragraph(context.resolve(caption), style=STYLE_NAMES["figure_caption"])
+        resolved_caption = context.resolve(caption)
+        cap_para = context.doc.add_paragraph(resolved_caption, style=STYLE_NAMES["figure_caption"])
+        context.record_list_entry("figures", cap_para, resolved_caption)
+        group_anchor = cap_para
         if block.note:
             cap_para.paragraph_format.keep_with_next = True
+    context.register_node(block, group_anchor)
     if block.note:
         note = context.doc.add_paragraph(style=STYLE_NAMES["note"])
         context.inline(note, block.note)

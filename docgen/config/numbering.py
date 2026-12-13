@@ -18,9 +18,11 @@ from .document import (
     HeadingBlock,
     NumberedListBlock,
     TableBlock,
+    iter_blocks,
 )
 
 REF_PATTERN = re.compile(r"\{\{ref:([\w.-]+)\}\}")
+PAGEREF_PATTERN = re.compile(r"\{\{pageref:([\w.-]+)\}\}")
 _SCOPE_FIELD = {
     "figure": "figures",
     "figure_group": "figures",
@@ -43,10 +45,22 @@ class NumberingPlan:
 
     settings: DocumentNumbering
     numbers: dict[str, str] = field(default_factory=dict)
+    targets: dict[str, str] = field(default_factory=dict)
+    html_anchors: dict[str, str] = field(default_factory=dict)
     _nodes: dict[int, str] = field(default_factory=dict)
 
     def number(self, node: DocumentNode) -> str | None:
         return self._nodes.get(id(node))
+
+    def bookmark_name(self, key: str) -> str:
+        if key not in self.targets:
+            raise ValueError(f"unknown page reference: {key}")
+        return self.targets[key]
+
+    def html_anchor(self, key: str) -> str:
+        if key not in self.html_anchors:
+            raise ValueError(f"unknown page reference: {key}")
+        return self.html_anchors[key]
 
     def heading_prefix(self, node: ContentSection | HeadingBlock) -> str:
         number = self.number(node)
@@ -69,6 +83,26 @@ class NumberingPlan:
         if "{{ref:" in result:
             raise ValueError(f"invalid reference in {text!r}")
         return result
+
+    def validate_pagerefs(self, text: str) -> None:
+        if "{{pageref:" not in text:
+            return
+
+        def check_target(match: re.Match[str]) -> str:
+            key = match[1]
+            if key not in self.targets:
+                raise ValueError(f"unknown page reference: {key}")
+            return ""
+
+        remainder = PAGEREF_PATTERN.sub(check_target, text)
+        if "{{pageref:" in remainder:
+            raise ValueError(f"invalid page reference in {text!r}")
+
+    def strip_pagerefs(self, text: str, placeholder: str = "…") -> str:
+        if "{{pageref:" not in text:
+            return text
+        self.validate_pagerefs(text)
+        return PAGEREF_PATTERN.sub(placeholder, text)
 
     def caption(self, node: FigureBlock | FigureGroupBlock | TableBlock | CodeBlock, default: str | None = None) -> str:
         caption = node.caption if node.caption is not None else default
@@ -113,7 +147,7 @@ def _main_object_counts(config: DocumentConfig) -> Counter:
             continue
         if section.level == 1 and section.title:
             appendix = section.role == "appendix" and _numbered(section, config.numbering)
-        for block in section.content or []:
+        for block in iter_blocks(section.content or []):
             if isinstance(block, HeadingBlock) and block.level == 1:
                 if _numbered(block, config.numbering):
                     appendix = False
@@ -192,12 +226,14 @@ def plan_document(config: DocumentConfig) -> NumberingPlan:
     counters = _Counters(config)
     explicit: set[str] = set()
     implicit: dict[str, list[str]] = {}
+    implicit_target_counts: Counter[str] = Counter()
+    ordered_targets: list[str] = []
     page = config.style_profile.page
     for section in config.sections:
         if section.page is not None:
             page = section.page.layout(config.style_profile.page)
-        blocks = section.content if isinstance(section, ContentSection) else []
-        for node in (section, *(blocks or [])):
+        blocks = iter_blocks(section.content or []) if isinstance(section, ContentSection) else []
+        for node in (section, *blocks):
             if isinstance(node, FormBlock):
                 node.validate_for(page)
             if isinstance(node, NumberedListBlock):
@@ -215,6 +251,9 @@ def plan_document(config: DocumentConfig) -> NumberingPlan:
                 if node.id in explicit:
                     raise ValueError(f"duplicate document id: {node.id}")
                 explicit.add(node.id)
+                ordered_targets.append(node.id)
+            elif isinstance(node, (FigureBlock, TableBlock)):
+                implicit_target_counts[node.ref] += 1
             number = counters.next_number(node)
             if number is not None:
                 plan._nodes[id(node)] = number
@@ -230,6 +269,9 @@ def plan_document(config: DocumentConfig) -> NumberingPlan:
                         if sub.id in explicit:
                             raise ValueError(f"duplicate document id: {sub.id}")
                         explicit.add(sub.id)
+                        ordered_targets.append(sub.id)
+                    else:
+                        implicit_target_counts[sub.ref] += 1
                     if number is not None:
                         sub_number = f"{number}{sep}{alphabet[sub_index]}"
                         if sub.id:
@@ -239,6 +281,13 @@ def plan_document(config: DocumentConfig) -> NumberingPlan:
     for key, numbers in implicit.items():
         if len(numbers) == 1 and key not in explicit:
             plan.numbers[key] = numbers[0]
+    for key, count in implicit_target_counts.items():
+        if count == 1 and key not in explicit:
+            ordered_targets.append(key)
+    for idx, key in enumerate(ordered_targets, start=1):
+        plan.targets[key] = f"_DocgenRef{idx}"
+        plan.html_anchors[key] = f"doc-ref-{idx}"
     for text in iter_citation_text(config):
         plan.resolve(text)
+        plan.validate_pagerefs(text)
     return plan

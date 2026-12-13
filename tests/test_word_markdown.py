@@ -169,7 +169,7 @@ def test_json_only_renders_markdown_for_an_explicit_opt_in(tmp_path):
         ("[outside](../../document.md)", "link"),
         ("[ftp](ftp://example.org/path)", "link"),
         ("![external](https://example.org/file.png)", "image"),
-        ("> quoted", "blockquote"),
+        ("> ", "blockquote"),
         ("| Name |\n| --- |", "row"),
     ],
 )

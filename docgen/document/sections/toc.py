@@ -40,7 +40,12 @@ def render_toc(section: TocSection, context: RenderContext) -> None:
 
 
 def populate_contents(context: RenderContext) -> None:
-    if not context.contents and not context.page_references:
+    if (
+        not context.contents
+        and not context.page_references
+        and not context.object_lists
+        and not context.used_bookmarks
+    ):
         return
     root = context.doc._element
     ids = root.xpath(".//w:bookmarkStart/@w:id")
@@ -51,6 +56,7 @@ def populate_contents(context: RenderContext) -> None:
             next_id += 1
         last = Paragraph(root.body.xpath(".//w:p")[-1], context.doc)
         name = bookmark(last, next_id)
+        names.add(name)
         for ref in context.page_references:
             ref.text = f" PAGEREF {name} "
         next_id += 1
@@ -64,7 +70,9 @@ def populate_contents(context: RenderContext) -> None:
             if heading not in bookmarks:
                 while f"_DocgenHeading{next_id}" in names:
                     next_id += 1
-                bookmarks[heading] = bookmark(heading, next_id)
+                bm = bookmark(heading, next_id)
+                bookmarks[heading] = bm
+                names.add(bm)
                 next_id += 1
             if not first:
                 following = context.doc.add_paragraph(style=STYLE_NAMES["toc_entry"])
@@ -78,6 +86,37 @@ def populate_contents(context: RenderContext) -> None:
             begin_field(paragraph.add_run(), f" PAGEREF {bookmarks[heading]} \\h ")
             paragraph.add_run()._r.append(field_mark("end"))
         paragraph._p.append(end)
+    for kind, paragraph, width in context.object_lists:
+        end = paragraph.runs[-1]._r
+        first = True
+        for target_para, label in context.list_entries.get(kind, ()):
+            if target_para not in bookmarks:
+                while f"_DocgenObj{next_id}" in names:
+                    next_id += 1
+                bm = bookmark(target_para, next_id, name=f"_DocgenObj{next_id}")
+                bookmarks[target_para] = bm
+                names.add(bm)
+                next_id += 1
+            if not first:
+                following = context.doc.add_paragraph(style=STYLE_NAMES["toc_entry"])
+                paragraph._p.addnext(following._p)
+                paragraph = following
+            first = False
+            fmt = paragraph.paragraph_format
+            fmt.tab_stops.add_tab_stop(Emu(width), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
+            paragraph.add_run(label + "\t")
+            begin_field(paragraph.add_run(), f" PAGEREF {bookmarks[target_para]} \\h ")
+            paragraph.add_run()._r.append(field_mark("end"))
+        paragraph._p.append(end)
+    for key in sorted(context.used_bookmarks):
+        target_para = context.target_paragraphs.get(key)
+        if target_para is None:
+            continue
+        bm_name = context.plan.bookmark_name(key)
+        if bm_name not in names:
+            bookmark(target_para, next_id, name=bm_name)
+            names.add(bm_name)
+            next_id += 1
 
 
 def prepare_for_pdf(source: Path, destination: Path) -> None:

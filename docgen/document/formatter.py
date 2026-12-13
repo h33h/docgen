@@ -1,11 +1,13 @@
 """Apply a DOCX style profile to page settings and semantic Word styles."""
 
+import re
+
 from docx.enum.section import WD_ORIENT
 from docx.enum.style import WD_STYLE_TYPE
-from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Cm, Pt, RGBColor
+from docx.shared import Cm, Emu, Pt, RGBColor
 
 from docgen.config.common import Alignment
 from docgen.config.document import SectionPage
@@ -13,7 +15,11 @@ from docgen.config.document_style import (
     DocumentPageStyle,
     DocumentStyleProfile,
     DocumentTextStyle,
+    HeaderFooterZones,
 )
+from docgen.document.fields import begin_field, enable_updates, field_mark
+
+_BAND_FIELD = re.compile(r"(\{\{field:(?:page|page_count|pages)\}\})")
 
 STYLE_NAMES = {
     "body": "Normal",
@@ -27,6 +33,12 @@ STYLE_NAMES = {
     "bibliography": "Docgen Bibliography",
     "glossary": "Docgen Glossary",
     "page_number": "Docgen Page Number",
+    "header": "Docgen Header",
+    "footer": "Docgen Footer",
+    "blockquote": "Docgen Blockquote",
+    "blockquote_attribution": "Docgen Blockquote Attribution",
+    "callout": "Docgen Callout",
+    "callout_title": "Docgen Callout Title",
     "appendix_label": "Docgen Appendix Label",
     "toc_entry": "Docgen Contents",
     "formula": "Docgen Formula",
@@ -62,7 +74,14 @@ class DocumentFormatter:
             raise ValueError("DOCX style profile must be resolved by load_project")
         self.profile = profile
 
-    def apply(self, doc, first_page: SectionPage | None = None, *, preserve: bool = False) -> None:
+    def apply(
+        self,
+        doc,
+        first_page: SectionPage | None = None,
+        *,
+        preserve: bool = False,
+        odd_even: bool | None = None,
+    ) -> None:
         for (code, link), name in INLINE_STYLES.items():
             if preserve and name in doc.styles:
                 continue
@@ -92,13 +111,17 @@ class DocumentFormatter:
                     outline = OxmlElement("w:outlineLvl")
                     properties.append(outline)
                 outline.set(qn("w:val"), str(level - 1 if listed else 9))
+        if odd_even is None:
+            odd_even = self.profile.header.different_odd_even or self.profile.footer.different_odd_even
+        if odd_even:
+            doc.settings.odd_and_even_pages_header_footer = True
         if not preserve or first_page is not None:
-            self._apply_page(doc.sections[-1], first_page, first=True)
+            self._apply_page(doc, doc.sections[-1], first_page, first=True)
 
     def start_section(self, doc, page: SectionPage) -> None:
-        self._apply_page(doc.add_section(), page, first=False)
+        self._apply_page(doc, doc.add_section(), page, first=False)
 
-    def _apply_page(self, section, overrides: SectionPage | None, *, first: bool) -> None:
+    def _apply_page(self, doc, section, overrides: SectionPage | None, *, first: bool) -> None:
         page = overrides.layout(self.profile.page) if overrides else self.profile.page
         self._set_dimensions(section, page)
         properties = section._sectPr
@@ -109,19 +132,235 @@ class DocumentFormatter:
             align = OxmlElement("w:vAlign")
             align.set(qn("w:val"), overrides.vertical_alignment)
             properties.insert_element_before(align, "w:noEndnote", "w:titlePg", "w:docGrid")
+
+        header_cfg = overrides.resolve_header(self.profile) if overrides else self.profile.header
+        footer_cfg = overrides.resolve_footer(self.profile) if overrides else self.profile.footer
+        header_disabled = bool(overrides and overrides.header and overrides.header.enabled is False)
+        footer_disabled = bool(overrides and overrides.footer and overrides.footer.enabled is False)
+
+        if header_cfg.different_odd_even or footer_cfg.different_odd_even:
+            doc.settings.odd_and_even_pages_header_footer = True
+        odd_even = bool(doc.settings.odd_and_even_pages_header_footer)
+
         config = self.profile.page_number
-        if config.position == "off":
-            return
+        pn_on = config.position != "off"
         show = overrides.show_number if overrides else True
         explicit_show = overrides is not None and "show_number" in overrides.model_fields_set
-        section.different_first_page_header_footer = first and not explicit_show and not config.show_on_first_page
         start = overrides.start if overrides else None
-        self._set_start(section, start or (config.start if first else None))
-        container = section.header if config.position == "header" else section.footer
-        # Word otherwise links the new section to its predecessor and alters both.
-        container.is_linked_to_previous = False
-        if show:
-            self._add_page_field(container)
+
+        if pn_on:
+            self._set_start(section, start or (config.start if first else None))
+        elif start is not None or (
+            first and config.start != 1 and (header_cfg.has_page_field or footer_cfg.has_page_field)
+        ):
+            self._set_start(section, start or config.start)
+
+        if not pn_on and not header_cfg.is_active and not footer_cfg.is_active and not header_disabled and not footer_disabled:
+            return
+
+        if header_cfg.is_active:
+            header_hide_first = first and not header_cfg.show_on_first_page
+        elif config.position == "header":
+            header_hide_first = first and not explicit_show and not config.show_on_first_page
+        else:
+            header_hide_first = False
+
+        if footer_cfg.is_active:
+            footer_hide_first = first and not footer_cfg.show_on_first_page
+        elif config.position == "footer":
+            footer_hide_first = first and not explicit_show and not config.show_on_first_page
+        else:
+            footer_hide_first = False
+
+        diff_first = header_hide_first or footer_hide_first
+        section.different_first_page_header_footer = diff_first
+
+        self._apply_band(
+            doc,
+            section,
+            kind="header",
+            cfg=header_cfg,
+            disabled=header_disabled,
+            use_page_number=config.position == "header",
+            show_page_number=show,
+            diff_first=diff_first,
+            hide_first=header_hide_first,
+            odd_even=odd_even,
+        )
+        self._apply_band(
+            doc,
+            section,
+            kind="footer",
+            cfg=footer_cfg,
+            disabled=footer_disabled,
+            use_page_number=config.position == "footer",
+            show_page_number=show,
+            diff_first=diff_first,
+            hide_first=footer_hide_first,
+            odd_even=odd_even,
+        )
+
+    def _apply_band(
+        self,
+        doc,
+        section,
+        *,
+        kind: str,
+        cfg,
+        disabled: bool,
+        use_page_number: bool,
+        show_page_number: bool,
+        diff_first: bool,
+        hide_first: bool,
+        odd_even: bool,
+    ) -> None:
+        primary = section.header if kind == "header" else section.footer
+        first_container = section.first_page_header if kind == "header" else section.first_page_footer
+        even_container = section.even_page_header if kind == "header" else section.even_page_footer
+
+        if cfg.is_active:
+            primary.is_linked_to_previous = False
+            self._render_band(
+                doc,
+                section,
+                primary,
+                cfg,
+                kind=kind,
+                border_color=cfg.border_color,
+                border_width_pt=cfg.border_width_pt,
+            )
+            if diff_first:
+                first_container.is_linked_to_previous = False
+                if hide_first:
+                    self._clear_container(first_container)
+                else:
+                    self._render_band(
+                        doc,
+                        section,
+                        first_container,
+                        cfg,
+                        kind=kind,
+                        border_color=cfg.border_color,
+                        border_width_pt=cfg.border_width_pt,
+                    )
+            if odd_even:
+                even_container.is_linked_to_previous = False
+                even_zones = cfg.even_zones() if cfg.different_odd_even else cfg
+                self._render_band(
+                    doc,
+                    section,
+                    even_container,
+                    even_zones,
+                    kind=kind,
+                    border_color=cfg.border_color,
+                    border_width_pt=cfg.border_width_pt,
+                )
+        elif disabled:
+            primary.is_linked_to_previous = False
+            self._clear_container(primary)
+            if diff_first:
+                first_container.is_linked_to_previous = False
+                self._clear_container(first_container)
+            if odd_even:
+                even_container.is_linked_to_previous = False
+                self._clear_container(even_container)
+        elif use_page_number:
+            # Word otherwise links the new section to its predecessor and alters both.
+            primary.is_linked_to_previous = False
+            if show_page_number:
+                self._add_page_field(primary)
+                if diff_first and not hide_first:
+                    first_container.is_linked_to_previous = False
+                    self._add_page_field(first_container)
+                if odd_even:
+                    even_container.is_linked_to_previous = False
+                    self._add_page_field(even_container)
+
+    @staticmethod
+    def _clear_container(container) -> None:
+        paragraphs = list(container.paragraphs)
+        for extra in paragraphs[1:]:
+            extra._element.getparent().remove(extra._element)
+        if paragraphs:
+            paragraphs[0].clear()
+
+    @classmethod
+    def _render_band(
+        cls,
+        doc,
+        section,
+        container,
+        zones: HeaderFooterZones,
+        *,
+        kind: str,
+        border_color: str | None = None,
+        border_width_pt: float | None = None,
+    ) -> None:
+        cls._clear_container(container)
+        paragraph = container.paragraphs[0]
+        paragraph.style = STYLE_NAMES[kind]
+        paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        content_width = section.page_width - section.left_margin - section.right_margin
+        tabs = paragraph.paragraph_format.tab_stops
+        tabs.add_tab_stop(Emu(content_width // 2), WD_TAB_ALIGNMENT.CENTER)
+        tabs.add_tab_stop(Emu(content_width), WD_TAB_ALIGNMENT.RIGHT)
+
+        def has_zone(name: str) -> bool:
+            return bool(getattr(zones, name)) or (zones.logo is not None and zones.logo.position == name)
+
+        def write_zone(name: str) -> None:
+            text = getattr(zones, name) or ""
+            if zones.logo is not None and zones.logo.position == name:
+                run = paragraph.add_run()
+                kwargs = {}
+                if zones.logo.width_cm is not None:
+                    kwargs["width"] = Cm(zones.logo.width_cm)
+                if zones.logo.height_cm is not None:
+                    kwargs["height"] = Cm(zones.logo.height_cm)
+                if not kwargs:
+                    kwargs["height"] = Cm(0.8)
+                run.add_picture(str(zones.logo.path), **kwargs)
+                if text:
+                    paragraph.add_run(" ")
+            if text:
+                cls._add_band_text(doc, paragraph, text)
+
+        write_zone("left")
+        if has_zone("center") or has_zone("right"):
+            paragraph.add_run("\t")
+            write_zone("center")
+        if has_zone("right"):
+            paragraph.add_run("\t")
+            write_zone("right")
+
+        if border_color is not None:
+            p_pr = paragraph._p.get_or_add_pPr()
+            existing = p_pr.find(qn("w:pBdr"))
+            if existing is not None:
+                p_pr.remove(existing)
+            p_bdr = OxmlElement("w:pBdr")
+            side = OxmlElement("w:bottom" if kind == "header" else "w:top")
+            side.set(qn("w:val"), "single")
+            side.set(qn("w:sz"), str(max(1, round((border_width_pt or 0.5) * 8))))
+            side.set(qn("w:space"), "4")
+            side.set(qn("w:color"), border_color[1:])
+            p_bdr.append(side)
+            p_pr.insert_element_before(p_bdr, "w:shd", "w:tabs", "w:spacing", "w:ind", "w:jc")
+
+    @staticmethod
+    def _add_band_text(doc, paragraph, text: str) -> None:
+        for part in _BAND_FIELD.split(text):
+            if not part:
+                continue
+            if part == "{{field:page}}":
+                begin_field(paragraph.add_run(), " PAGE ")
+                paragraph.add_run()._r.append(field_mark("end"))
+            elif part in ("{{field:page_count}}", "{{field:pages}}"):
+                enable_updates(doc)
+                begin_field(paragraph.add_run(), " NUMPAGES ")
+                paragraph.add_run()._r.append(field_mark("end"))
+            else:
+                paragraph.add_run(part)
 
     @staticmethod
     def _set_dimensions(section, page: DocumentPageStyle) -> None:

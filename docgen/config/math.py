@@ -188,7 +188,7 @@ def paragraph_chunks(text: str, math: MathFormat | None):
             raise ValueError("unbalanced inline math markers")
         fragment = text[position:marker.start()]
         if equation:
-            if not fragment.strip() or "{{ref:" in fragment or "{{cite:" in fragment:
+            if not fragment.strip() or "{{ref:" in fragment or "{{cite:" in fragment or "{{pageref:" in fragment:
                 raise ValueError("inline math requires a nonempty expression without references")
             yield "math", fragment
         else:

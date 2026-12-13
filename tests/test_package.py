@@ -9,6 +9,10 @@ def test_package_exposes_version():
     assert __version__ == project["version"] == "1.3.1"
     assert project["license"] == "MIT"
     assert Path("LICENSE").is_file()
+    extras = project["optional-dependencies"]
+    assert "highlight" in extras
+    assert any(dep.startswith("Pygments") for dep in extras["highlight"])
+    assert any("highlight" in dep for dep in extras["all"])
 
 
 def test_component_metadata_identifies_each_wheel_and_its_release():
@@ -22,3 +26,4 @@ def test_component_metadata_identifies_each_wheel_and_its_release():
         assert package in component["readme"]["text"]
         assert component["readme"]["content-type"] == "text/markdown"
         assert component["urls"] == project["urls"]
+        assert component["optional-dependencies"]["highlight"] == project["optional-dependencies"]["highlight"]

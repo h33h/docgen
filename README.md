@@ -10,7 +10,7 @@ Keep reports, slide decks, tables, charts, and calculated metrics synchronized f
 ## Why docgen?
 
 - **One source of truth** — share CSV/JSON/Excel datasets, computed metrics (`{{metric:change|+comma:.1f}}`), tables, charts, bibliographies (`.bib`, `.ris`, `.csl.json`), and text blocks across multi-target kits (thesis, slides, handout, abstract, and speaker speech).
-- **Native, editable Office files** — produces real `.docx` (Word paragraph styles, Office Math equations, code listings, footnotes, editable charts, forms) and `.pptx` (typed slide layouts, Markdown runs, OMML formulas, slide chrome, embedded workbooks, speaker notes).
+- **Native, editable Office files** — produces real `.docx` (Word paragraph styles, custom headers/footers, lists of figures/tables/listings, callouts & blockquotes, syntax-highlighted code listings, booktabs/zebra tables, clickable cross-references & `{{pageref:id}}`, Office Math equations, footnotes, editable charts, rich forms, international & bilingual Bibliography 3.0) and `.pptx` (typed slide layouts, Markdown runs, OMML formulas, slide chrome, embedded workbooks, speaker notes).
 - **Strict validation before rendering** — every configuration is checked against Pydantic schemas with `extra="forbid"`, path boundary enforcement, reference verification, and optional editorial/layout rules.
 - **Built for both humans and automation** — edit visually in the terminal (`docgen ui`) or desktop app (`docgen gui`), live-preview in HTML (`docgen watch`), or automate via CLI `--json`, local MCP, and Python plugins.
 
@@ -35,8 +35,8 @@ python -m pip install '.[all]'
 
 | Install option | Command / Source | Includes |
 |---|---|---|
-| Full local install | `python -m pip install '.[all]'` | Word, PowerPoint, charts, LaTeX math, local MCP server |
-| Single Office engine | `python -m pip install '.[document]'` or `'.[presentation]'` | One Office generator + shared charts and CLI |
+| Full local install | `python -m pip install '.[all]'` | Word, PowerPoint, charts, LaTeX math, Pygments syntax highlighting, local MCP server |
+| Single Office engine | `python -m pip install '.[document]'` or `'.[presentation]'` | One Office generator + shared charts and CLI (add `'.[document,highlight]'` for code highlighting) |
 | Prebuilt release wheels | [GitHub Releases](https://github.com/h33h/docgen/releases) | Full package or standalone component wheels (`docgen-doc`, `docgen-slides`, `docgen-charts`) |
 
 > [!WARNING]
@@ -137,7 +137,7 @@ Want a single paragraph edit to update both files automatically? See [Linking a 
 | Category | Guide | What it covers |
 |---|---|---|
 | **Workspace** | [Projects, Styles & PDF](docgen/project/REFERENCE.md) | Paired & multi-target `project.json` workspaces, speech export, `extends` & `docgen.templates`, PDF engines (macOS/Windows Office & LibreOffice) |
-| **Word (DOCX)** | [DOCX Authoring Guide](docgen/document/REFERENCE.md) | Sections (`content`, `toc`, `glossary`, `bibliography`), blocks (including `figure_group` and `code`), typography profiles, auto-numbering, forms, GOST tables, Office Math, Markdown, footnotes, Bibliography 2.0, Word templates |
+| **Word (DOCX)** | [DOCX Authoring Guide](docgen/document/REFERENCE.md) | Sections (`content`, `toc`, `list_of_figures`/`tables`/`listings`, `glossary`, `bibliography`), blocks (`blockquote`, `callout`, `figure_group`, `code` with syntax highlighting), headers/footers, typography profiles, clickable `{{ref}}`/`{{pageref}}`, rich forms, Tables 2.0 (`booktabs`/zebra/`column_formats`), Office Math, Markdown (`~~strike~~`/`^sup^`/`~sub~`), footnotes, Bibliography 3.0 presets & locales, Word templates |
 | **PowerPoint (PPTX)** | [PPTX Presentation Guide](docgen/presentation/REFERENCE.md) | Slide catalog (`section_divider`, `formula`), Markdown runs, slide numbers/footer/logo, fractional grid, editable charts, `from_document` contents/sources, template inspection |
 | **Data & Visuals** | [Data, Metrics & Charts](docgen/data/REFERENCE.md) | Inline/CSV/JSON/Excel datasets, grouped views, metrics & formatters, 17+ chart types (`multi_line`, `combo`, error bars, reference lines), offline Mermaid (flowcharts, sequence, ER), batch export |
 | **Quality** | [Validation, Rules & Layout Checks](docgen/checks/REFERENCE.md) | `validate` vs `check`, declarative `rules` (including `require_slide_notes`), page/word limits, Russian typography & `--fix`, PDF `--layout` & `--fix-tables`, HTML reports |

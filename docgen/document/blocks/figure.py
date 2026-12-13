@@ -39,7 +39,10 @@ def render_figure(block: FigureBlock, context: RenderContext) -> None:
     anchor = paragraph
     if caption:
         paragraph.paragraph_format.keep_with_next = True
-        anchor = context.doc.add_paragraph(context.resolve(caption), style=STYLE_NAMES["figure_caption"])
+        resolved_caption = context.resolve(caption)
+        anchor = context.doc.add_paragraph(resolved_caption, style=STYLE_NAMES["figure_caption"])
+        context.record_list_entry("figures", anchor, resolved_caption)
+    context.register_node(block, anchor, implicit_ref=block.ref)
     if block.note:
         anchor.paragraph_format.keep_with_next = True
         note = context.doc.add_paragraph(style=STYLE_NAMES["note"])

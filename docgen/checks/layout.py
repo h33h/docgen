@@ -191,7 +191,11 @@ def page_limits(project, pages):
         resolved = citations.replace(plan.resolve(section.title))
         text = f"{prefix} {resolved}" if prefix and section.role != "appendix" else resolved
         search_from = start
-        if i and config.sections[i - 1].type == "toc" and _starts_on_new_page(config, config.sections[i - 1], section):
+        if (
+            i
+            and config.sections[i - 1].type in {"toc", "list_of_figures", "list_of_tables", "list_of_listings"}
+            and _starts_on_new_page(config, config.sections[i - 1], section)
+        ):
             search_from = min(start + 1, len(page_lines))
         for index in range(search_from, len(page_lines)):
             if " ".join(text.split()).casefold() in page_lines[index]:

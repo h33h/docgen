@@ -88,6 +88,9 @@ def presets(collection, items):
         return {
             "Раздел": {"type": "content", "title": "Новый раздел", "content": []},
             "Оглавление": {"type": "toc", "title": "Содержание"},
+            "Список иллюстраций": {"type": "list_of_figures", "title": "Список иллюстраций"},
+            "Список таблиц": {"type": "list_of_tables", "title": "Список таблиц"},
+            "Список листингов": {"type": "list_of_listings", "title": "Список листингов"},
             "Глоссарий": {"type": "glossary", "title": "Перечень сокращений", "entries": []},
             "Библиография": {"type": "bibliography", "title": "Список источников"},
         }
@@ -124,6 +127,8 @@ def presets(collection, items):
             "Список": {"type": "bullet_list", "items": ["Пункт"]},
             "Нумерованный список": {"type": "numbered_list", "items": ["Пункт"]},
             "Формула": {"type": "formula", "expression": "x = 2"},
+            "Цитата": {"type": "blockquote", "text": "Цитата", "attribution": "Автор"},
+            "Врезка": {"type": "callout", "variant": "note", "title": "Примечание", "text": "Текст врезки"},
             "Листинг": {"type": "code", "code": "print('hello')"},
             "Бланк": {"type": "form", "rows": [[{"text": "Подпись"}, {"text": "", "signature_line": True}]]},
             "Разрыв страницы": {"type": "page_break"},

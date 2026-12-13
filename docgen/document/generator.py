@@ -39,7 +39,21 @@ class DocumentGenerator:
         leading_ends = sorted(end for end in fragments if end < selected[0][0])
         for end in leading_ends:
             fragments[end].advance_section(doc)
-        DocumentFormatter(config.style_profile).apply(doc, selected[0][1].page, preserve=preserve)
+        odd_even = (
+            config.style_profile.header.different_odd_even
+            or config.style_profile.footer.different_odd_even
+            or any(
+                s.page is not None
+                and (
+                    s.page.resolve_header(config.style_profile).different_odd_even
+                    or s.page.resolve_footer(config.style_profile).different_odd_even
+                )
+                for _, s in selected
+            )
+        )
+        DocumentFormatter(config.style_profile).apply(
+            doc, selected[0][1].page, preserve=preserve, odd_even=odd_even
+        )
         for name, value in config.metadata.model_dump().items():
             if value is not None:
                 setattr(doc.core_properties, name, value)

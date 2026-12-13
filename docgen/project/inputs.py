@@ -131,6 +131,19 @@ def prepare(
             units.update({k: v for k, v in inherited.metric_units.items() if k not in current})
         units.update(resolved_units)
     metrics.update(current)
+    if "style_profile" in data:
+        from docgen.config.document_style import DocumentStyleProfile
+
+        style_obj = data["style_profile"]
+        if isinstance(style_obj, DocumentStyleProfile):
+            updates = {}
+            for band_name in ("header", "footer"):
+                band = getattr(style_obj, band_name)
+                if band.is_active:
+                    expanded_band = expand(band.model_dump(mode="python"), variables, metrics)
+                    updates[band_name] = type(band).model_validate(expanded_band)
+            if updates:
+                data["style_profile"] = style_obj.model_copy(update=updates)
     data = expand(data, variables, metrics)
     if "resources" in data:
         data["resources"] = expand_resources(spec, data["resources"], datasets, root)

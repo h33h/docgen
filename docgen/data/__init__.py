@@ -5,6 +5,7 @@ from pathlib import Path
 from docgen.config.data import DataConfig, Dataset
 from docgen.config.resources import (
     AutoBinding,
+    ColumnFormat,
     DatasetChart,
     DatasetTable,
     HeatmapBinding,
@@ -12,6 +13,7 @@ from docgen.config.resources import (
     ResourceInputs,
     ResourcesConfig,
 )
+from docgen.project.variables import _MetricFormat, _format_metric
 
 from .calculations import (
     calculate_metrics,
@@ -23,12 +25,47 @@ from .calculations import (
 from .mermaid import structure
 
 
+def _format_table_cell(value, fmt: ColumnFormat) -> str:
+    if isinstance(value, bool):
+        return display(value)
+    numeric: int | float | None = None
+    if isinstance(value, (int, float)):
+        numeric = value
+    elif isinstance(value, str):
+        stripped = value.strip()
+        if stripped:
+            try:
+                numeric = int(stripped) if stripped.lstrip("+-").isdigit() else number(stripped)
+            except ValueError:
+                numeric = None
+    if numeric is None:
+        return display(value)
+    metric_fmt = _MetricFormat(
+        plus=fmt.plus,
+        comma=fmt.comma,
+        space=fmt.space,
+        precision=fmt.precision,
+    )
+    formatted = _format_metric(numeric, metric_fmt, "column_format")
+    return f"{fmt.prefix}{formatted}{fmt.suffix}"
+
+
 def _table(table: DatasetTable, data: Dataset) -> dict:
     columns = table.columns or data.columns
+    for col in table.column_formats:
+        if col not in columns:
+            raise ValueError(f"column_formats references unknown column {col!r}")
     indexes = [column_index(data, name) for name in columns]
-    resource = table.model_dump(exclude={"dataset", "columns"}, exclude_unset=True)
+    formats = [table.column_formats.get(name) for name in columns]
+    resource = table.model_dump(exclude={"dataset", "columns", "column_formats"}, exclude_unset=True)
     resource["headers"] = table.headers or columns
-    resource["rows"] = [[display(row[i]) for i in indexes] for row in data.rows]
+    resource["rows"] = [
+        [
+            _format_table_cell(row[i], fmt) if fmt is not None else display(row[i])
+            for i, fmt in zip(indexes, formats)
+        ]
+        for row in data.rows
+    ]
     return resource
 
 

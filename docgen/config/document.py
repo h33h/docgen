@@ -14,7 +14,15 @@ from docgen.components import extend
 from .bibliography import BibliographyStyle, Reference
 from .bibliography import ReferenceConfig as ReferenceConfig
 from .common import Alignment, StrictModel
-from .document_style import DocumentPageStyle, DocumentStyleProfile, PageSize
+from .document_style import (
+    DocumentHeaderFooter,
+    DocumentPageStyle,
+    DocumentStyleProfile,
+    HeaderFooterLogo,
+    HeaderFooterZones,
+    PageSize,
+    validate_header_footer_text,
+)
 from .math import MathFormat, latex_xml, paragraph_chunks, validate_inline_syntax
 from .native_charts import NATIVE_CHARTS
 from .project import ProjectBase
@@ -32,7 +40,7 @@ from .resources import StructureFigure as StructureFigure
 from .resources import StructureNode as StructureNode
 from .resources import StructureOptions as StructureOptions
 from .resources import TableResource as TableResource
-from .style_common import NonNegativeNumber, PositiveNumber
+from .style_common import HexColor, NonNegativeNumber, PositiveNumber
 
 
 class DocumentMetadata(StrictModel):
@@ -62,6 +70,8 @@ class MarkedBlock(DocumentNode):
                     list(paragraph_inline_chunks(self.text, self.markup, self.math))
                 else:
                     inline_spans(self.text, self.markup)
+            return self
+        if isinstance(self, (BlockquoteBlock, CalloutBlock)):
             return self
         values = self.items if hasattr(self, "items") else [self.text]
         for value in values:
@@ -264,8 +274,9 @@ VerticalAlignment = Literal["top", "center", "bottom"]
 
 
 class FormCell(StrictModel):
-    text: str
+    text: str = ""
     column_span: int = Field(default=1, ge=1, le=63)
+    row_span: int = Field(default=1, ge=1)
     vertical_alignment: VerticalAlignment | None = None
     signature_line: bool = False
     alignment: Alignment | None = None
@@ -274,6 +285,11 @@ class FormCell(StrictModel):
     font_size_pt: PositiveNumber | None = None
     space_before_pt: NonNegativeNumber | None = None
     space_after_pt: NonNegativeNumber | None = None
+    markup: Literal["markdown"] | None = None
+    math: MathFormat | None = None
+    image: Annotated[str, Field(min_length=1)] | None = None
+    image_width_cm: PositiveNumber | None = None
+    image_height_cm: PositiveNumber | None = None
 
 
 class FormBlock(DocumentNode):
@@ -286,22 +302,58 @@ class FormBlock(DocumentNode):
     alignment: Literal["left", "center", "right"] | None = None
     row_heights_cm: list[PositiveNumber | None] | None = None
     height_rule: Literal["exact", "at_least"] = "at_least"
+    markup: Literal["markdown"] | None = None
+    math: MathFormat | None = None
+
+    def effective_markup(self, cell: FormCell) -> Literal["markdown"] | None:
+        return cell.markup if cell.markup is not None else self.markup
+
+    def effective_math(self, cell: FormCell) -> MathFormat | None:
+        return cell.math if cell.math is not None else self.math
 
     @property
     def columns(self) -> int:
         return sum(cell.column_span for cell in self.rows[0])
 
+    def layout_cells(self) -> list[tuple[int, int, FormCell]]:
+        columns = self.columns
+        num_rows = len(self.rows)
+        occupied: set[tuple[int, int]] = set()
+        placements: list[tuple[int, int, FormCell]] = []
+        for r, row in enumerate(self.rows):
+            col = 0
+            for cell in row:
+                while (r, col) in occupied:
+                    col += 1
+                if col + cell.column_span > columns:
+                    raise ValueError("form rows must have the same width")
+                if r + cell.row_span > num_rows:
+                    raise ValueError("form cell row_span exceeds form rows")
+                for rr in range(r, r + cell.row_span):
+                    for cc in range(col, col + cell.column_span):
+                        if (rr, cc) in occupied:
+                            raise ValueError(f"overlapping form cells at row {rr}, column {cc}")
+                        occupied.add((rr, cc))
+                placements.append((r, col, cell))
+                col += cell.column_span
+            if any((r, c) not in occupied for c in range(columns)):
+                raise ValueError("form rows must have the same width")
+        return placements
+
     @model_validator(mode="after")
     def columns_match(self):
         columns = self.columns
-        if any(sum(cell.column_span for cell in row) != columns for row in self.rows):
-            raise ValueError("form rows must have the same width")
+        self.layout_cells()
         if self.widths is not None and len(self.widths) != columns:
             raise ValueError("form widths must match row width")
         if self.row_heights_cm is not None and len(self.row_heights_cm) != len(self.rows):
             raise ValueError("row_heights_cm must match the number of form rows")
         if self.height_rule == "exact" and not any(h is not None for h in self.row_heights_cm or []):
             raise ValueError("exact height requires row_heights_cm")
+        for row in self.rows:
+            for cell in row:
+                if cell.text:
+                    validate_inline_syntax(cell.text, self.effective_markup(cell), self.effective_math(cell))
         return self
 
     def validate_for(self, page: DocumentPageStyle) -> None:
@@ -322,11 +374,72 @@ class FormBlock(DocumentNode):
             raise ValueError("form padding must leave positive content width")
 
 
+class BlockquoteBlock(MarkedBlock):
+    type: Literal["blockquote"]
+    text: str = Field(min_length=1, pattern=r"\S")
+    attribution: str | None = None
+    math: MathFormat | None = None
+
+    @model_validator(mode="after")
+    def inline_syntax(self):
+        validate_inline_syntax(self.text, self.markup, self.math)
+        if self.attribution:
+            validate_inline_syntax(self.attribution, self.markup, self.math)
+        return self
+
+
+CalloutVariant = Literal["note", "tip", "important", "warning", "caution"]
+CALLOUT_DEFAULT_TITLES = {
+    "note": "Note",
+    "tip": "Tip",
+    "important": "Important",
+    "warning": "Warning",
+    "caution": "Caution",
+}
+CalloutChildBlock = Annotated[
+    ParagraphBlock
+    | BulletListBlock
+    | NumberedListBlock
+    | CodeBlock
+    | FormulaBlock
+    | BlockquoteBlock,
+    Field(discriminator="type"),
+]
+
+
+class CalloutBlock(MarkedBlock):
+    type: Literal["callout"]
+    variant: CalloutVariant = "note"
+    title: str | None = None
+    text: str | None = None
+    content: list[CalloutChildBlock] | None = Field(default=None, min_length=1)
+    math: MathFormat | None = None
+
+    @model_validator(mode="after")
+    def valid_callout(self):
+        if (self.text is None) == (self.content is None):
+            raise ValueError("callout block requires exactly one of text or content")
+        if self.text is not None:
+            if not self.text.strip():
+                raise ValueError("callout text must not be empty")
+            validate_inline_syntax(self.text, self.markup, self.math)
+        if self.title is not None:
+            validate_inline_syntax(self.title, self.markup, None)
+        return self
+
+    def resolved_title(self) -> str | None:
+        if self.title is not None:
+            return self.title or None
+        return CALLOUT_DEFAULT_TITLES[self.variant]
+
+
 ContentBlock = Annotated[
     ParagraphBlock
     | HeadingBlock
     | BulletListBlock
     | NumberedListBlock
+    | BlockquoteBlock
+    | CalloutBlock
     | TableBlock
     | FigureBlock
     | FigureGroupBlock
@@ -346,6 +459,43 @@ class SectionMargins(StrictModel):
     bottom_cm: PositiveNumber | None = None
 
 
+class SectionHeaderFooter(StrictModel):
+    enabled: bool | None = None
+    left: str | None = None
+    center: str | None = None
+    right: str | None = None
+    logo: HeaderFooterLogo | None = None
+    show_on_first_page: bool | None = None
+    different_odd_even: bool | None = None
+    even: HeaderFooterZones | None = None
+    border_color: HexColor | None = None
+    border_width_pt: PositiveNumber | None = None
+
+    @model_validator(mode="after")
+    def valid_override(self):
+        for value in (self.left, self.center, self.right):
+            validate_header_footer_text(value)
+        if self.enabled is False and any(
+            value is not None for value in (self.left, self.center, self.right, self.logo, self.even)
+        ):
+            raise ValueError("cannot specify header/footer content when enabled=false (disabled)")
+        if self.different_odd_even is False and self.even is not None:
+            raise ValueError("even header/footer requires different_odd_even=true")
+        return self
+
+    def resolve(self, base: DocumentHeaderFooter) -> DocumentHeaderFooter:
+        if self.enabled is False:
+            return DocumentHeaderFooter()
+        merged = base.model_dump()
+        patch = self.model_dump(exclude={"enabled"}, exclude_none=True)
+        merged.update(patch)
+        if not merged.get("different_odd_even"):
+            if "even" in patch and patch["even"] is not None:
+                raise ValueError("even header/footer requires different_odd_even=true")
+            merged["even"] = None
+        return DocumentHeaderFooter.model_validate(merged)
+
+
 class SectionPage(StrictModel):
     show_number: bool = True
     start: PositiveInt | None = None
@@ -353,12 +503,20 @@ class SectionPage(StrictModel):
     orientation: Literal["portrait", "landscape"] | None = None
     margins: SectionMargins | None = None
     vertical_alignment: VerticalAlignment = "top"
+    header: SectionHeaderFooter | None = None
+    footer: SectionHeaderFooter | None = None
 
     def layout(self, defaults: DocumentPageStyle) -> DocumentPageStyle:
         overrides = self.model_dump(include={"size", "orientation"}, exclude_none=True)
         if self.margins:
             overrides["margins"] = defaults.margins.model_dump() | self.margins.model_dump(exclude_none=True)
         return DocumentPageStyle.model_validate(defaults.model_dump() | overrides)
+
+    def resolve_header(self, profile: DocumentStyleProfile) -> DocumentHeaderFooter:
+        return self.header.resolve(profile.header) if self.header is not None else profile.header
+
+    def resolve_footer(self, profile: DocumentStyleProfile) -> DocumentHeaderFooter:
+        return self.footer.resolve(profile.footer) if self.footer is not None else profile.footer
 
 
 class SectionBase(DocumentNode):
@@ -455,8 +613,32 @@ class GlossarySection(SectionBase):
         return list(self.entries)
 
 
+class ListOfFiguresSection(SectionBase):
+    type: Literal["list_of_figures"]
+    title: str | None = "List of Figures"
+    include_in_toc: bool = False
+
+
+class ListOfTablesSection(SectionBase):
+    type: Literal["list_of_tables"]
+    title: str | None = "List of Tables"
+    include_in_toc: bool = False
+
+
+class ListOfListingsSection(SectionBase):
+    type: Literal["list_of_listings"]
+    title: str | None = "List of Listings"
+    include_in_toc: bool = False
+
+
 DocumentSection = Annotated[
-    ContentSection | TocSection | BibliographySection | GlossarySection,
+    ContentSection
+    | TocSection
+    | BibliographySection
+    | GlossarySection
+    | ListOfFiguresSection
+    | ListOfTablesSection
+    | ListOfListingsSection,
     Field(discriminator="type"),
 ]
 DocumentSection = extend("section", SectionBase, DocumentSection)
@@ -465,6 +647,16 @@ DocumentSection = extend("section", SectionBase, DocumentSection)
 def section_blocks(section: DocumentSection) -> list[ContentBlock]:
     """Only content sections own the core block list. Plugins may use their own content fields."""
     return section.content or [] if isinstance(section, ContentSection) else []
+
+
+def iter_blocks(blocks) -> list[ContentBlock]:
+    """Depth-first walk of blocks, including children inside callout blocks."""
+    result = []
+    for block in blocks:
+        result.append(block)
+        if isinstance(block, CalloutBlock) and block.content:
+            result.extend(block.content)
+    return result
 
 
 NumberingScope = Literal["off", "global", "chapter"]
@@ -490,6 +682,7 @@ class DocumentNumbering(StrictModel):
     subfigure_label_suffix: str = ")"
     subfigure_ref_separator: str = ""
     single_global: bool = False
+    link_references: bool = False
 
     @model_validator(mode="after")
     def unique_letters(self):
@@ -536,6 +729,18 @@ class DocumentConfig(ProjectBase):
         for section in self.sections:
             if section.template_slot and self.base_template is None:
                 raise ValueError("template_slot requires a base_template")
+            if section.page is not None and isinstance(self.style_profile, DocumentStyleProfile):
+                pos = self.style_profile.page_number.position
+                header = section.page.resolve_header(self.style_profile)
+                footer = section.page.resolve_footer(self.style_profile)
+                if pos == "header" and header.is_active:
+                    raise ValueError(
+                        "cannot combine page_number.position='header' with section header; use {{field:page}} in header"
+                    )
+                if pos == "footer" and footer.is_active:
+                    raise ValueError(
+                        "cannot combine page_number.position='footer' with section footer; use {{field:page}} in footer"
+                    )
             for block in section_blocks(section):
                 if isinstance(block, TableBlock):
                     if block.ref not in tables:

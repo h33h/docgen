@@ -64,11 +64,26 @@ def _count(config, limit):
     if limit.measure == "listings":
         return sum(block.type == "code" for block in blocks)
     texts = []
-    for block in blocks:
+    def _collect_text(block):
         if block.type == "paragraph":
             texts.append(FOOTNOTE_PATTERN.sub("", visible_text(block.text, block.markup, block.math)))
+        elif block.type == "blockquote":
+            texts.append(FOOTNOTE_PATTERN.sub("", visible_text(block.text, block.markup, block.math)))
+            if block.attribution:
+                texts.append(FOOTNOTE_PATTERN.sub("", visible_text(block.attribution, block.markup, block.math)))
+        elif block.type == "callout":
+            if block.title:
+                texts.append(visible_text(block.title, block.markup))
+            if block.text is not None:
+                texts.append(FOOTNOTE_PATTERN.sub("", visible_text(block.text, block.markup, block.math)))
+            elif block.content:
+                for child in block.content:
+                    _collect_text(child)
         elif block.type in ("bullet_list", "numbered_list"):
             texts.extend(FOOTNOTE_PATTERN.sub("", visible_text(value, block.markup)) for value in block.items)
+
+    for block in blocks:
+        _collect_text(block)
     text = " ".join(texts)
     if limit.measure == "characters":
         return len(text)
@@ -117,11 +132,24 @@ def _rules(
                     "error",
                 )
 
+        has_doc_header = isinstance(config, DocumentConfig) and (
+            style.header.is_active
+            or any(s.page is not None and s.page.resolve_header(style).is_active for s in config.sections)
+        )
+        has_doc_footer = isinstance(config, DocumentConfig) and (
+            style.footer.is_active
+            or any(s.page is not None and s.page.resolve_footer(style).is_active for s in config.sections)
+        )
         for name, text_style in style.styles:
             if not isinstance(config, DocumentConfig):
                 if name == "slide_number" and not style.slide_number.enabled:
                     continue
                 if name == "footer" and not style.footer.text:
+                    continue
+            else:
+                if name == "header" and not has_doc_header:
+                    continue
+                if name == "footer" and not has_doc_footer:
                     continue
             size = text_style.font_size_pt or style.styles.body.font_size_pt
             verify_size(size, f"style_profile.styles.{name}.font_size_pt")
@@ -259,6 +287,12 @@ def _document(
             elif block.type == "figure_group":
                 for sub in block.subfigures:
                     used.add(("figure", sub.ref))
+            elif block.type == "form":
+                figure_ids = {f.id for f in config.resources.figures}
+                for row in block.rows:
+                    for cell in row:
+                        if cell.image in figure_ids:
+                            used.add(("figure", cell.image))
             if block.type == "table":
                 columns = resources.table(block.ref).column_widths_cm
                 if columns and sum(columns) > width + 1e-6:
@@ -294,13 +328,25 @@ def _document(
                                     f"{here}.subfigures.{sub_index}",
                                     f"Effective {dpi:.0f} dpi is below {min_dpi:g} dpi",
                                 )
-            texts = []
-            if block.type == "paragraph":
-                texts = [block.text]
-            elif block.type in ("numbered_list", "bullet_list"):
-                texts = block.items
-            for text in texts:
-                if re.search(r"\{\{(?!(?:cite|ref|field|footnote):)[\w.-]+:", text):
+            def _block_prose(item):
+                if item.type == "paragraph":
+                    return [item.text]
+                if item.type == "blockquote":
+                    return [item.text, *([item.attribution] if item.attribution else [])]
+                if item.type == "callout":
+                    out = [item.title] if item.title else []
+                    if item.text is not None:
+                        out.append(item.text)
+                    elif item.content:
+                        for child in item.content:
+                            out.extend(_block_prose(child))
+                    return out
+                if item.type in ("numbered_list", "bullet_list"):
+                    return list(item.items)
+                return []
+
+            for text in _block_prose(block):
+                if re.search(r"\{\{(?!(?:cite|ref|pageref|field|footnote):)[\w.-]+:", text):
                     emit("placeholder", here, "Unresolved placeholder", "error")
                 if normalize(text, typography) != text:
                     emit("spacing", here, f"Suggested spacing: {normalize(text, typography)}")

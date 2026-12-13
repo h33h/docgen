@@ -39,6 +39,12 @@ def _inline_html(text: str, markup: str | None) -> str:
         piece = escape(span.text)
         if span.code:
             piece = f"<code>{piece}</code>"
+        if span.strike:
+            piece = f"<s>{piece}</s>"
+        if span.superscript:
+            piece = f"<sup>{piece}</sup>"
+        if span.subscript:
+            piece = f"<sub>{piece}</sub>"
         if span.emphasis:
             piece = f"<em>{piece}</em>"
         if span.strong:

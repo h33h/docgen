@@ -192,6 +192,12 @@ class SlideFactory:
                         run.font.bold = True if span.strong else style.bold
                         run.font.italic = True if span.emphasis else style.italic
                         run.font.color.rgb = link_color if span.href else base_color
+                        if span.strike:
+                            run._r.get_or_add_rPr().set("strike", "sngStrike")
+                        if span.superscript:
+                            run._r.get_or_add_rPr().set("baseline", "30000")
+                        elif span.subscript:
+                            run._r.get_or_add_rPr().set("baseline", "-25000")
                         if span.href:
                             run.hyperlink.address = span.href
 

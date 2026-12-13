@@ -30,7 +30,11 @@ class SectionRendererRegistry:
                 DocumentFormatter(context.config.style_profile).start_section(context.doc, section.page)
         elif section.page_break_before and (not context.text_only or section is not context.first_section):
             context.doc.add_page_break()
+        before = len(context.doc.paragraphs)
         if renderer is None:
             from docgen.components import render
-            return render("section", section, context)
-        renderer(section, context)
+            render("section", section, context)
+        else:
+            renderer(section, context)
+        if section.id and section.id not in context.target_paragraphs and len(context.doc.paragraphs) > before:
+            context.register_target(section.id, context.doc.paragraphs[before])

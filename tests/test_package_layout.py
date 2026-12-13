@@ -67,9 +67,70 @@ def test_runtime_sources_belong_to_one_distribution():
     assert "docgen/presentation/generator.py" in groups["docgen-slides"]
     assert "docgen/diagrams/registry.py" in groups["docgen-charts"]
     assert "docgen/project/starters.py" in groups["docgen-core"]
+    assert "docgen/highlight.py" in groups["docgen-core"]
+    assert "docgen/document/sections/lists.py" in groups["docgen-doc"]
+    assert "docgen/document/blocks/callout.py" in groups["docgen-doc"]
     joined = [file for files in groups.values() for file in files]
     assert len(joined) == len(set(joined))
     assert {str(p) for p in Path("docgen").rglob("*.py")} <= set(joined)
+
+
+def test_document_builds_without_pptx_or_pygments(tmp_path):
+    import json
+    import shutil
+    import subprocess
+    import sys
+
+    from docx import Document
+
+    project = tmp_path / "paper"
+    project.mkdir()
+    (project / "document.json").write_text(
+        json.dumps(
+            {
+                "kind": "document",
+                "style_profile": {
+                    "kind": "document_style",
+                    "code": {"syntax_highlight": True, "background_color": "#F5F7FA"},
+                },
+                "sections": [
+                    {
+                        "type": "content",
+                        "title": "Code",
+                        "content": [
+                            {"type": "code", "language": "python", "code": "def add(a, b):\n    return a + b\n"},
+                            {"type": "callout", "variant": "tip", "text": "Fallback works cleanly."},
+                        ],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    shutil.copytree("docgen", tmp_path / "docgen", ignore=shutil.ignore_patterns("presentation", "__pycache__"))
+    script = """
+import sys
+for mod in ("pptx", "docgen.presentation", "pygments", "pygments.lexers", "pygments.token"):
+    sys.modules[mod] = None
+from docgen.cli import document_entrypoint
+document_entrypoint()
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, "build", str(project / "document.json"), "--html"],
+        cwd=tmp_path,
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+    docx_path = project / "document.docx"
+    html_path = project / "document.html"
+    assert docx_path.is_file()
+    assert html_path.is_file()
+    doc = Document(docx_path)
+    joined = "\n".join(p.text for p in doc.paragraphs)
+    assert "def add(a, b):" in joined
+    assert "Fallback works cleanly." in joined
+    assert "def add(a, b):" in html_path.read_text(encoding="utf-8")
 
 
 def test_chart_extraction_does_not_require_office_even_with_images_and_templates(tmp_path):

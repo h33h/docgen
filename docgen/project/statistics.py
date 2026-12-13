@@ -5,7 +5,7 @@ from collections import Counter
 from collections.abc import Sequence
 
 from docgen.config.citations import iter_citation_ids, iter_citation_text
-from docgen.config.document import DocumentConfig, section_blocks
+from docgen.config.document import DocumentConfig, iter_blocks, section_blocks
 
 _COUNT = re.compile(r"\{\{count:([\w-]+)(?:\|([^{}]*))?\}\}")
 
@@ -45,7 +45,7 @@ def expand_counts(config: DocumentConfig) -> DocumentConfig:
         return config
 
     counts = Counter(
-        block.type for section in config.sections for block in section_blocks(section)
+        block.type for section in config.sections for block in iter_blocks(section_blocks(section))
     )
     totals = {name + "s": counts[name] for name in ("figure", "table", "formula")}
     totals["figures"] += counts["figure_group"]
