@@ -8,6 +8,7 @@ from docgen.config.citations import note_fragments
 from docgen.config.document import (
     BibliographySection,
     BulletListBlock,
+    CodeBlock,
     ContentSection,
     DocumentConfig,
     FigureBlock,
@@ -22,10 +23,12 @@ from docgen.config.document import (
 )
 from docgen.config.loader import LoadedProject
 from docgen.config.numbering import plan_document
+from docgen.export import css_string
 from docgen.project.markdown import inline_spans, paragraph_inline_chunks, visible_text
 from docgen.resources import ResourceRegistry
 
 from .citations import CitationRegistry
+from .code import code_parts
 from .preview_styles import stylesheet, text_css
 from .tables import table_parts
 
@@ -57,8 +60,20 @@ class _Preview:
             content = f'<a href="{escape(span.href)}" rel="noreferrer">{content}</a>'
         return content
 
-    def inline(self, value: str, markup=None) -> str:
-        return "".join(self._span_html(self._notes(span.text), span) for span in inline_spans(value, markup))
+    def inline(self, value: str, markup=None, math=None) -> str:
+        if not math and "{{field:" not in value:
+            return "".join(
+                self._span_html(self._notes(span.text), span) for span in inline_spans(value, markup)
+            )
+        fragments = []
+        for kind, chunk, span in paragraph_inline_chunks(value, markup, math):
+            if kind == "field":
+                fragments.append(self._span_html("…", span))
+            elif kind == "math":
+                fragments.append(self._span_html(f"<i>{escape(chunk)}</i>", span))
+            else:
+                fragments.append(self._span_html(self._notes(chunk), span))
+        return "".join(fragments)
 
     def _notes(self, value: str) -> str:
         parts = []
@@ -74,16 +89,15 @@ class _Preview:
     def heading(self, node, value: str, level: int, listed: bool) -> str:
         markup = node.markup if isinstance(node, HeadingBlock) else None
         text = self.inline(value, markup)
-        number = self.plan.number(node)
-        if number:
-            if node.role == "appendix":
-                number = f"{self.plan.settings.appendix_label} {number}"
-            text = f"{escape(number)} {text}"
+        prefix = self.plan.heading_prefix(node) if isinstance(node, (ContentSection, HeadingBlock)) else ""
+        if prefix:
+            text = f"{escape(prefix)} {text}"
         anchor = ""
         if listed:
             key = f"doc-heading-{len(self.headings)}"
             label = self.text(visible_text(value, markup))
-            self.headings.append((level, key, f"{escape(number)} {label}" if number else label))
+            include_prefix = prefix and (node.role != "appendix" or self.plan.settings.appendix_in_toc)
+            self.headings.append((level, key, f"{escape(prefix)} {label}" if include_prefix else label))
             anchor = f' id="{key}"'
         align = (
             node.title_alignment
@@ -91,7 +105,10 @@ class _Preview:
             else (node.alignment if isinstance(node, HeadingBlock) else None)
         )
         style = f' style="text-align:{align.value}"' if align else ""
-        return f"<h{level}{anchor}{style}>{text}</h{level}>"
+        status = ""
+        if isinstance(node, ContentSection) and node.appendix_status:
+            status = f'<p class="appendix-label">{self.text(node.appendix_status)}</p>'
+        return f"{status}<h{level}{anchor}{style}>{text}</h{level}>"
 
     def toc(self, node: TocSection) -> str:
         links = "".join(
@@ -139,6 +156,8 @@ class _Preview:
 
     def table(self, node: TableBlock) -> str:
         resource = self.resources.table(node.ref)
+        markup = node.effective_markup(resource)
+        math = node.effective_math(resource)
         result = []
         for part in table_parts(node, resource, self.plan):
             if part.continued:
@@ -161,37 +180,57 @@ class _Preview:
                         continue
                     if node.column_alignments:
                         attrs += f' style="text-align:{node.column_alignments[c].value}"'
-                    result.append(f"<{tag}{attrs}>{escape(value)}</{tag}>")
+                    rendered = self.inline(value, markup, math) if value else ""
+                    result.append(f"<{tag}{attrs}>{rendered}</{tag}>")
                 result.append("</tr>")
             result.append("</table>")
         return "".join(result)
 
+    def code(self, node: CodeBlock) -> str:
+        result = []
+        lang_attr = f' data-language="{escape(node.language, quote=True)}"' if node.language else ""
+        for part in code_parts(node, self.plan):
+            if part.continued:
+                result.append("<hr>")
+            if part.caption:
+                result.append(f'<p class="listing-caption">{self.text(part.caption)}</p>')
+            body = escape("\n".join(part.lines))
+            result.append(f'<pre class="code-block"{lang_attr}><code>{body}</code></pre>')
+        return "".join(result)
+
     def block(self, node) -> str:
         if isinstance(node, ParagraphBlock):
-            fragments = []
-            for kind, value, span in paragraph_inline_chunks(node.text, node.markup, node.math):
-                if kind == "field":
-                    fragments.append(self._span_html("…", span))
-                elif kind == "math":
-                    fragments.append(self._span_html(f"<i>{escape(value)}</i>", span))
-                else:
-                    fragments.append(self._span_html(self._notes(value), span))
-            text = "".join(fragments)
+            text = self.inline(node.text, node.markup, node.math)
             css = text_css(node)
             style = f' style="{css}"' if css else ""
             return f"<p{style}>{text}</p>"
         if isinstance(node, HeadingBlock):
             return self.heading(node, node.text, node.level, node.include_in_toc)
         if isinstance(node, (BulletListBlock, NumberedListBlock)):
-            items = "".join(f"<li>{self.inline(item, node.markup)}</li>" for item in node.items)
+            lists = self.profile.lists
             indent = (
-                f' style="margin-left:{node.level * self.profile.lists.level_indent_cm:g}cm"'
+                f' style="margin-left:{node.level * lists.level_indent_cm:g}cm"'
                 if node.level
                 else ""
             )
+            level_attr = f' data-level="{node.level}"' if node.level in lists.levels else ""
             if isinstance(node, NumberedListBlock):
-                return f'<ol start="{node.start}"{indent}>{items}</ol>'
-            return f"<ul{indent}>{items}</ul>"
+                fmt = node.format if node.format is not None else lists.level_number_format(node.level)
+                if fmt == "letter":
+                    alphabet = lists.level_letter_alphabet(node.level)
+                    suffix = lists.level_letter_suffix(node.level)
+                    items = "".join(
+                        f'<li data-marker="{escape(marker, quote=True)}" '
+                        f'style="list-style-type:{escape(css_string(marker + " "), quote=True)}">'
+                        f"{self.inline(item, node.markup)}</li>"
+                        for offset, item in enumerate(node.items)
+                        for marker in (f"{alphabet[node.start - 1 + offset]}{suffix}",)
+                    )
+                    return f'<ol class="letter-list" start="{node.start}"{level_attr}{indent}>{items}</ol>'
+                items = "".join(f"<li>{self.inline(item, node.markup)}</li>" for item in node.items)
+                return f'<ol start="{node.start}"{level_attr}{indent}>{items}</ol>'
+            items = "".join(f"<li>{self.inline(item, node.markup)}</li>" for item in node.items)
+            return f"<ul{level_attr}{indent}>{items}</ul>"
         if isinstance(node, FigureBlock):
             resource = self.resources.figure(node.ref)
             caption = self.text(self.plan.caption(node, resource.caption))
@@ -206,9 +245,28 @@ class _Preview:
             return self.form(node)
         if isinstance(node, FormulaBlock):
             number = self.plan.number(node)
+            punct = escape(node.punctuation) if node.punctuation else ""
             suffix = f"<span>({escape(number)})</span>" if number else ""
-            notes = "".join(f"<p>{self.text(note)}</p>" for note in node.explanations)
-            return f'<p class="formula">{escape(node.expression)}{suffix}</p>{notes}'
+            rendered_notes = [
+                self.inline(note, node.explanations_markup, node.explanations_math) for note in node.explanations
+            ]
+            prefix_label = node.explanations_prefix.rstrip() if node.explanations_prefix else ""
+            if rendered_notes and prefix_label:
+                rows = [
+                    (
+                        f'<span class="formula-prefix">{escape(prefix_label)}</span>'
+                        if index == 0
+                        else "<span></span>"
+                    )
+                    + f'<p class="formula-explanation">{content}</p>'
+                    for index, content in enumerate(rendered_notes)
+                ]
+                notes = f'<div class="formula-explanations">{"".join(rows)}</div>'
+            else:
+                notes = "".join(f'<p class="formula-explanation">{content}</p>' for content in rendered_notes)
+            return f'<p class="formula">{escape(node.expression)}{punct}{suffix}</p>{notes}'
+        if isinstance(node, CodeBlock):
+            return self.code(node)
         if isinstance(node, PageBreakBlock):
             return "<hr>"
         from docgen.components import preview_text

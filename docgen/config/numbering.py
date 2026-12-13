@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from .citations import iter_citation_text
 from .document import (
+    CodeBlock,
     ContentSection,
     DocumentConfig,
     DocumentNode,
@@ -14,10 +15,17 @@ from .document import (
     FormBlock,
     FormulaBlock,
     HeadingBlock,
+    NumberedListBlock,
     TableBlock,
 )
 
 REF_PATTERN = re.compile(r"\{\{ref:([\w.-]+)\}\}")
+_SCOPE_FIELD = {
+    "figure": "figures",
+    "table": "tables",
+    "formula": "formulas",
+    "code": "listings",
+}
 
 
 @dataclass
@@ -31,6 +39,16 @@ class NumberingPlan:
     def number(self, node: DocumentNode) -> str | None:
         return self._nodes.get(id(node))
 
+    def heading_prefix(self, node: ContentSection | HeadingBlock) -> str:
+        number = self.number(node)
+        if not number:
+            return ""
+        if isinstance(node, ContentSection) and node.role == "appendix":
+            return f"{self.settings.appendix_label} {number}".strip()
+        if node.level == 1 and self.settings.chapter_prefix:
+            return f"{self.settings.chapter_prefix}{number}"
+        return number
+
     def resolve(self, text: str) -> str:
         def lookup(match: re.Match[str]) -> str:
             key = match[1]
@@ -43,12 +61,17 @@ class NumberingPlan:
             raise ValueError(f"invalid reference in {text!r}")
         return result
 
-    def caption(self, node: FigureBlock | TableBlock, default: str | None) -> str:
+    def caption(self, node: FigureBlock | TableBlock | CodeBlock, default: str | None = None) -> str:
         caption = node.caption if node.caption is not None else default
         number = self.number(node)
         if not number:
             return caption or ""
-        label = self.settings.figure_label if isinstance(node, FigureBlock) else self.settings.table_label
+        if isinstance(node, FigureBlock):
+            label = self.settings.figure_label
+        elif isinstance(node, TableBlock):
+            label = self.settings.table_label
+        else:
+            label = self.settings.listing_label
         prefix = f"{label} {number}".strip()
         return prefix + self.settings.separator + caption if caption else prefix
 
@@ -125,9 +148,9 @@ class _Counters:
     def next_number(self, node: DocumentNode) -> str | None:
         if isinstance(node, (ContentSection, HeadingBlock)):
             return self.heading(node)
-        if not isinstance(node, (FigureBlock, TableBlock, FormulaBlock)):
+        if not isinstance(node, (FigureBlock, TableBlock, FormulaBlock, CodeBlock)):
             return None
-        scope = getattr(self.settings, node.type + "s")
+        scope = getattr(self.settings, _SCOPE_FIELD[node.type])
         if scope == "off":
             return None
         prefix = ""
@@ -135,7 +158,8 @@ class _Counters:
             prefix = self.root + "."
         elif scope == "chapter" and not (self.settings.single_global and self.totals[node.type] == 1):
             if not self.root:
-                raise ValueError(f"{node.type} chapter numbering needs a numbered chapter")
+                kind = "listing" if node.type == "code" else node.type
+                raise ValueError(f"{kind} chapter numbering needs a numbered chapter")
             prefix = self.root + "."
         key = (node.type, prefix)
         self.objects[key] += 1
@@ -155,6 +179,13 @@ def plan_document(config: DocumentConfig) -> NumberingPlan:
         for node in (section, *(blocks or [])):
             if isinstance(node, FormBlock):
                 node.validate_for(page)
+            if isinstance(node, NumberedListBlock):
+                lists = config.style_profile.lists
+                fmt = node.format if node.format is not None else lists.level_number_format(node.level)
+                if fmt == "letter":
+                    alphabet = lists.level_letter_alphabet(node.level)
+                    if node.start - 1 + len(node.items) > len(alphabet):
+                        raise ValueError("not enough letters in list letter_alphabet")
             if node.id:
                 if node.id in explicit:
                     raise ValueError(f"duplicate document id: {node.id}")

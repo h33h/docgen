@@ -16,6 +16,7 @@ from pydantic import (
 
 from .common import StrictModel
 from .data import ChartStyle, Color, Column, Key, Precision
+from .math import MathFormat, validate_inline_syntax
 from .style_common import PositiveNumber
 
 
@@ -35,6 +36,8 @@ class TableResource(StrictModel):
     column_widths_cm: list[PositiveNumber] | None = None
     merges: list[TableMerge] = Field(default_factory=list)
     caption: str | None = None
+    markup: Literal["markdown"] | None = None
+    math: MathFormat | None = None
 
     @model_validator(mode="after")
     def rows_have_consistent_width(self):
@@ -48,6 +51,10 @@ class TableResource(StrictModel):
             raise ValueError("column_widths_cm must match table width")
         if self.merges:
             self._validate_merges(column_count)
+        if self.markup or self.math:
+            cells = [*(self.headers or []), *(cell for row in self.rows for cell in row)]
+            for cell in cells:
+                validate_inline_syntax(cell, self.markup, self.math)
         return self
 
     def _validate_merges(self, width: int) -> None:
@@ -399,6 +406,8 @@ class DatasetTable(StrictModel):
     headers: Labels | None = None
     caption: str | None = None
     column_widths_cm: list[PositiveNumber] | None = None
+    markup: Literal["markdown"] | None = None
+    math: MathFormat | None = None
 
 
 class DatasetChart(ChartBase):

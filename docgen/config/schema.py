@@ -51,6 +51,16 @@ def schema(kind: str) -> dict:
         return TypeAdapter(_chart_contract()).json_schema()
     if kind == "project":
         return Workspace.model_json_schema()
+    if kind == "document_style":
+        return create_model(
+            "DocumentStyleProfileInput", __base__=DocumentStyleProfile, extends=(Path | None, None)
+        ).model_json_schema()
+    if kind == "presentation_style":
+        return create_model(
+            "PresentationStyleProfileInput", __base__=PresentationStyleProfile, extends=(Path | None, None)
+        ).model_json_schema()
+    if kind == "rules":
+        return create_model("RuleInput", __base__=RuleSet, extends=(Path | None, None)).model_json_schema()
     if kind not in {"document", "presentation"}:
         raise ValueError(f"unknown schema kind: {kind}")
     model, style = (

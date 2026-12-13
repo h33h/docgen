@@ -15,6 +15,7 @@ from docgen.config.common import Alignment
 from docgen.config.presentation_layout import Region, bullet_paragraphs
 from docgen.config.presentation_style import PresentationStyleProfile, SlideBox
 from docgen.config.resources import TableResource
+from docgen.project.markdown import visible_text
 
 from .charts import add_chart
 from .template import select_layout
@@ -226,7 +227,8 @@ class SlideFactory:
                 cell = shape.table.cell(row_index, column_index)
                 if cell.is_spanned:
                     continue
-                cell.text = value.replace("\r\n", "\n").replace("\r", "\n")
+                plain = visible_text(value, table_resource.markup)
+                cell.text = plain.replace("\r\n", "\n").replace("\r", "\n")
                 header = row_index == 0 and has_header
                 cell.fill.solid()
                 cell.fill.fore_color.rgb = _color(

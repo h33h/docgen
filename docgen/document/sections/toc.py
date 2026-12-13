@@ -31,8 +31,10 @@ def render_toc(section: TocSection, context: RenderContext) -> None:
     page = doc.sections[-1]
     paragraph = doc.add_paragraph(style=STYLE_NAMES["toc_entry"])
     context.contents.append((section, paragraph, page.page_width - page.left_margin - page.right_margin))
-    begin_field(paragraph.add_run(style=_FIELD_STYLE),
-           f'TOC \\o "{section.min_level}-{section.max_level}" \\h \\z \\u')
+    switches = f'TOC \\o "{section.min_level}-{section.max_level}" \\h \\z \\u'
+    if context.config.numbering.appendix_in_toc:
+        switches += " \\f"
+    begin_field(paragraph.add_run(style=_FIELD_STYLE), switches)
     paragraph.add_run(style=_FIELD_STYLE)._r.append(field_mark("end"))
     enable_updates(doc)
 
@@ -56,7 +58,7 @@ def populate_contents(context: RenderContext) -> None:
     for toc, paragraph, width in context.contents:
         end = paragraph.runs[-1]._r
         first = True
-        for level, heading in context.headings:
+        for level, heading, label in context.headings:
             if not toc.min_level <= level <= toc.max_level:
                 continue
             if heading not in bookmarks:
@@ -72,7 +74,7 @@ def populate_contents(context: RenderContext) -> None:
             fmt = paragraph.paragraph_format
             fmt.left_indent = Cm((level - toc.min_level) * 0.6)
             fmt.tab_stops.add_tab_stop(Emu(width), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
-            paragraph.add_run(heading.text + "\t")
+            paragraph.add_run((label or heading.text) + "\t")
             begin_field(paragraph.add_run(), f" PAGEREF {bookmarks[heading]} \\h ")
             paragraph.add_run()._r.append(field_mark("end"))
         paragraph._p.append(end)

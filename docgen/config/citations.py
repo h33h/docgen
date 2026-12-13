@@ -7,6 +7,7 @@ from docgen.project.markdown import inline_spans
 
 from .document import (
     BulletListBlock,
+    CodeBlock,
     ContentSection,
     DocumentConfig,
     FigureBlock,
@@ -36,30 +37,46 @@ def note_fragments(text: str, notes: dict[str, str]) -> Iterator[tuple[bool, str
             yield False, value
 
 
+def _inline_text(
+    text: str, markup: str | None, math: str | None, footnotes: dict[str, str]
+) -> Iterator[str]:
+    from docgen.project.markdown import paragraph_inline_chunks
+
+    if not math:
+        for span in inline_spans(text, markup):
+            for _, value in note_fragments(span.text, footnotes):
+                yield value
+        return
+    for kind, value, _ in paragraph_inline_chunks(text, markup, math):
+        if kind == "text":
+            for _, fragment in note_fragments(value, footnotes):
+                yield fragment
+
+
 def iter_citation_text(config: DocumentConfig) -> Iterator[str]:
     for text in _citation_text(config):
         if "{{footnote:" in text:
-            raise ValueError("footnotes are only supported in paragraphs and lists")
+            raise ValueError("footnotes are only supported in paragraphs, lists, table cells, and formula explanations")
         yield text
 
 
 def _citation_text(config: DocumentConfig) -> Iterator[str]:
     """Visit each text location in the same order used to build the document."""
-    captions = {("table", item.id): item.caption for item in config.resources.tables} | {
-        ("figure", item.id): item.caption for item in config.resources.figures
-    }
+    tables = {item.id: item for item in config.resources.tables}
+    figure_captions = {item.id: item.caption for item in config.resources.figures}
     for section in config.sections:
         if section.title:
             yield section.title
+        if isinstance(section, ContentSection) and section.appendix_status:
+            yield section.appendix_status
         if not isinstance(section, ContentSection) or section.content is None:
             continue
         for block in section.content:
-            if isinstance(block, (ParagraphBlock, BulletListBlock, NumberedListBlock)):
-                texts = [block.text] if isinstance(block, ParagraphBlock) else block.items
-                for text in texts:
-                    for span in inline_spans(text, block.markup):
-                        for _, value in note_fragments(span.text, config.footnotes):
-                            yield value
+            if isinstance(block, ParagraphBlock):
+                yield from _inline_text(block.text, block.markup, block.math, config.footnotes)
+            elif isinstance(block, (BulletListBlock, NumberedListBlock)):
+                for item in block.items:
+                    yield from _inline_text(item, block.markup, None, config.footnotes)
             elif isinstance(block, HeadingBlock):
                 for span in inline_spans(block.text, block.markup):
                     yield span.text
@@ -68,13 +85,28 @@ def _citation_text(config: DocumentConfig) -> Iterator[str]:
                     for cell in row:
                         yield cell.text
             elif isinstance(block, FormulaBlock):
-                yield from block.explanations
-            elif isinstance(block, (FigureBlock, TableBlock)):
-                caption = (
-                    block.caption if block.caption is not None else captions.get((block.type, block.ref))
-                )
+                for explanation in block.explanations:
+                    yield from _inline_text(
+                        explanation, block.explanations_markup, block.explanations_math, config.footnotes
+                    )
+            elif isinstance(block, CodeBlock):
+                if block.caption:
+                    yield block.caption
+            elif isinstance(block, FigureBlock):
+                caption = block.caption if block.caption is not None else figure_captions.get(block.ref)
                 if caption:
                     yield caption
+            elif isinstance(block, TableBlock):
+                table = tables[block.ref]
+                caption = block.caption if block.caption is not None else table.caption
+                if caption:
+                    yield caption
+                markup = block.effective_markup(table)
+                math = block.effective_math(table)
+                rows = ([table.headers] if table.headers is not None else []) + table.rows
+                for row in rows:
+                    for cell in row:
+                        yield from _inline_text(cell, markup, math, config.footnotes)
 
 
 def citation_items(group: str) -> Iterator[tuple[str, str | None]]:

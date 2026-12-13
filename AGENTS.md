@@ -35,6 +35,7 @@ docgen inspect ./report
 docgen build ./report --html --report --charts
 docgen build ./report --pdf --report --engine auto
 docgen check ./report --layout --engine libreoffice
+docgen schema document -o ./schemas/document.schema.json
 docgen watch ./report --html
 docgen-doc build ./report
 docgen-slides build ./report
@@ -166,13 +167,13 @@ tests/                     # unit, integration, CLI и smoke tests
 
 `template` задаёт наследование конфигурации, `extends` задаёт наследование профиля оформления или правил, `base_template` указывает исходный файл Office. Пути считаются от каталога JSON соответствующей цели. Объекты объединяются рекурсивно, массивы заменяются целиком. Требования к структуре, объёму и оформлению находятся в `rules`. Предметные данные храните в шаблонах. `source_document` связывает слайды с исходным документом по ID и ролям.
 
-`inspect --json` показывает `style_sources` и `metric_units`. Сохраняйте происхождение унаследованных свойств, проверяйте совместимость объявленных `units` до рендеринга. Правила `section_rules`, `headings`, `mentions_before`, `require_figure_captions` применяются в `check`. Для `pages` и `text_pages` нужна проверка PDF. Объём `text_pages` оценивается отдельной временной сборкой без рисунков, таблиц и исключённых ролей.
+`inspect --json` показывает `style_sources` и `metric_units`. Сохраняйте происхождение унаследованных свойств, проверяйте совместимость объявленных `units` до рендеринга. Правила `section_rules`, `headings`, `list_punctuation`, `mentions_before`, `require_figure_captions` применяются в `check`. Для `pages` и `text_pages` нужна проверка PDF. Объём `text_pages` оценивается отдельной временной сборкой без рисунков, таблиц и исключённых ролей. `--typography --fix` расставляет `\u00a0` для инициалов, сокращений (`рис.`, `табл.`, `с.`, `г.`, `гг.`, `т. е.`, `т. д.`, `и др.`), `№`, `§` и безопасно обрабатывает подключённые `.md` файлы без изменения fenced-блоков, math-блоков, таблиц и URL.
 
 Оформление обоих форматов задаёт `style_profile`: inline объект либо путь к JSON от project root. Маркер профиля обязателен: `kind="document_style"` или `kind="presentation_style"`. Нейтральные значения берите из `config/defaults/document.json` и `config/defaults/presentation.json`. Эти же файлы `docgen init` копирует в `styles/`. В проекте `research` палитра и разрешение диаграмм вынесены в `styles/charts.json` через `chart_style`. Свойство `foreground_color` задаёт цвет текста, осей и соединительных линий Matplotlib. Режим `monochrome` имеет приоритет.
 
 Профиль описывает только оформление, без обязательных разделов или предметной логики. Поля `formatting`, `theme` и старые классы форматирования удалены; слой обратной совместимости не добавлять.
 
-DOCX использует Word paragraph styles для body, заголовков 1–6, списков, ячеек/подписей таблиц, подписей рисунков, библиографии и номеров страниц. Не подменяйте профиль прямым форматированием runs. `None` у вторичного свойства означает наследование body; явно заданные параметры блока имеют приоритет. Исключённый из TOC заголовок сохраняет оформление и получает outline level 9.
+DOCX использует Word paragraph styles для body, заголовков 1–6, списков, ячеек/подписей таблиц, подписей рисунков и листингов, блоков кода, пояснений к формулам, библиографии и номеров страниц (включая `all_caps` через `<w:caps/>`). Не подменяйте профиль прямым форматированием runs. `None` у вторичного свойства означает наследование body; явно заданные параметры блока имеют приоритет. Исключённый из TOC заголовок сохраняет оформление и получает outline level 9. `DocumentListStyle` поддерживает форматы `decimal` и `letter` (`letter_alphabet`, `letter_suffix`) и поуровневые переопределения `levels` для уровней 0–8.
 
 Для PPTX свойство роли `color_role` выбирает цвет палитры (`text`, `title`, `accent`). Явный `color` имеет приоритет. Для HTML и Tk используйте те же профили и наследование, что и для вывода Office.
 
@@ -183,13 +184,15 @@ PPTX использует типизированные текстовые рол
 Для DOCX:
 
 - секции: `content`, `toc`, `bibliography`;
-- блоки: `paragraph`, `heading`, `bullet_list`, `numbered_list`, `table`, `figure`, `form`, `formula`, `page_break`;
-- `content`-секция содержит ровно одно из `content` или `content_file`;
-- внешний content использует тот же массив блоков либо поддерживаемое подмножество Markdown.
-- таблицы и рисунки вставляются явно по `ref`, совпадающему с resource ID;
-- `{{cite:id}}` ссылается на источник, `{{ref:id}}` подставляет номер объекта или раздела. Нумерацию и цитаты разрешайте до рендеринга.
+- блоки: `paragraph`, `heading`, `bullet_list`, `numbered_list`, `table`, `figure`, `code`, `form`, `formula`, `page_break`;
+- `content`-секция содержит ровно одно из `content` или `content_file`; для `role == "appendix"` допускается `appendix_status`;
+- внешний content использует тот же массив блоков либо поддерживаемое подмножество Markdown (включая fenced-блоки кода и inline-разметку в ячейках таблиц);
+- таблицы и рисунки вставляются явно по `ref`, совпадающему с resource ID; таблицы поддерживают `markup` и `math` с наследованием/переопределением на `TableBlock` и обходом `{{cite:...}}`, `{{ref:...}}`, `{{footnote:...}}`;
+- блоки `code` принимают `code` или локальный `content_file`, поддерживают нумерацию `listings`, `{{count:listings}}`, `line_numbers` и разбиение `lines_per_page` / `break_before_lines`;
+- формулы поддерживают `punctuation`, выравнивание пояснений с `explanations_prefix`, а также `explanations_markup` и `explanations_math`;
+- `{{cite:id}}` ссылается на источник, `{{ref:id}}` подставляет номер объекта или раздела; `DocumentNumbering` поддерживает `chapter_prefix` и `appendix_in_toc` (Word `TC` field + `\f`, кэш TOC и HTML). Нумерацию и цитаты разрешайте до рендеринга.
 - `{{metric:имя|comma}}` выводит число с запятой. Сохраняйте в `LoadedProject.metrics` числовые значения и используйте один синтаксис переменных в текстах и шаблонах Word.
-- `{{footnote:id}}` в абзацах и списках создаёт сноску Word. `footnotes` и `bibliography_style` принимают объект или путь к JSON. `language_order` и `language_groups` задают разные способы группировки. `repository_url` дополняет запись адресом репозитория.
+- `{{footnote:id}}` в абзацах, списках, ячейках таблиц и пояснениях к формулам создаёт сноску Word. `footnotes` и `bibliography_style` принимают объект или путь к JSON. `language_order` и `language_groups` задают разные способы группировки. `repository_url` дополняет запись адресом репозитория.
 - В `base_template` для Word используйте либо `{{content}}`, либо упорядоченные `{{content:имя}}`. Поддерживайте `template_slot`, геометрию бланков, объединения ячеек и явные разрывы таблиц `rows_per_page` или `break_before_rows` при изменениях предпросмотра.
 - Библиография содержит только использованные источники. По умолчанию действует порядок первого упоминания.
 - `prefix` библиографии допускает только поле `{number}`; литеральные скобки экранируются как `{{` и `}}`;
@@ -199,7 +202,7 @@ PPTX использует типизированные текстовые рол
 
 Области `composition`, `metrics`, `steps`, `timeline`, `quote`, `gallery`, `charts` и привязки `template_bindings` задаёт `slide_regions` для рендера, проверок и HTML. В PPTX каждый пункт списка остаётся одним абзацем, включая переносы строк внутри пункта. Переполнение оценивается с учётом шрифтов. Общие операции редактора структуры F4 и MCP должны проверять предлагаемое содержимое через загрузчик до атомарной записи и обнаруживать устаревшие правки.
 
-Все модели наследуются от `StrictModel` с `extra="forbid"`. Опечатка в JSON должна приводить к понятной ошибке, а не игнорироваться.
+Все модели наследуются от `StrictModel` с `extra="forbid"`. Корневые конфиги (`ProjectBase`, `Workspace`, `ChartsConfig`, `DocumentStyleProfile`, `PresentationStyleProfile`, `RuleSet`) наследуются от `RootConfigModel` и принимают необязательный `"$schema"`, сохраняя `extra="forbid"` для всех остальных ключей. Опечатка в JSON должна приводить к понятной ошибке, а не игнорироваться.
 
 ## Маршрутизация изменений
 

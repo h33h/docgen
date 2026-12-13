@@ -154,10 +154,11 @@ def _table(tokens, tables: list[dict], section: int, ordinal: int) -> dict:
             style = token.attrGet("style") or "text-align:left"
             alignments.append(style.removeprefix("text-align:"))
         elif token.type == "inline":
-            rows[-1].append(visible_text(token.content, "markdown"))
+            inline_spans(token.content, "markdown")
+            rows[-1].append(token.content)
     if len(rows) < 2:
         raise ValueError("Markdown tables require at least one body row")
-    tables.append({"id": key, "headers": rows[0], "rows": rows[1:]})
+    tables.append({"id": key, "headers": rows[0], "rows": rows[1:], "markup": "markdown"})
     return {"type": "table", "ref": key, "column_alignments": alignments}
 
 
@@ -199,9 +200,18 @@ def markdown_blocks(text: str, *, tables: list[dict] | None = None, section: int
                 raise ValueError("Markdown tables require a resource collection")
             count += 1
             blocks.append(_table(tokens, tables, section, count))
-        elif token.type == "fence" and token.info.strip() in {"math", "latex", "math-unicode"}:
-            syntax = "unicode" if token.info.strip() == "math-unicode" else "latex"
-            blocks.append({"type": "formula", "format": syntax, "expression": token.content.strip()})
+        elif token.type == "fence":
+            info = token.info.strip()
+            if info in {"math", "latex", "math-unicode"}:
+                syntax = "unicode" if info == "math-unicode" else "latex"
+                blocks.append({"type": "formula", "format": syntax, "expression": token.content.strip()})
+            else:
+                language = info.split()[0] if info else None
+                code = token.content.removesuffix("\n")
+                block = {"type": "code", "code": code}
+                if language:
+                    block["language"] = language
+                blocks.append(block)
         elif token.type == "hr":
             blocks.append({"type": "page_break"})
         elif token.tag not in {"li", "p"}:

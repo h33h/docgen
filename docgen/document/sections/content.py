@@ -1,10 +1,23 @@
 """Generic content section."""
 
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+
 from docgen.config.document import ContentSection, HeadingBlock
 from docgen.document.blocks import BlockRendererRegistry, RenderContext
+from docgen.document.fields import field_mark
 from docgen.document.formatter import STYLE_NAMES
 
 from .base import SectionRendererRegistry
+
+
+def _add_tc_field(paragraph, text: str, level: int) -> None:
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+    run = paragraph.add_run()
+    instruction = OxmlElement("w:instrText")
+    instruction.set(qn("xml:space"), "preserve")
+    instruction.text = f' TC "{escaped}" \\l {level} '
+    run._r.extend((field_mark("begin"), instruction, field_mark("end")))
 
 
 @SectionRendererRegistry.register("content")
@@ -12,20 +25,36 @@ def render_content(section: ContentSection, context: RenderContext) -> None:
     if section.title:
         title = section.title
         number = context.plan.number(section)
+        appendix_label = None
         if number and section.role == "appendix":
-            label = f"{context.config.numbering.appendix_label} {number}".strip()
-            context.doc.add_paragraph(label, style=STYLE_NAMES["appendix_label"])
-        elif number:
-            title = f"{number} {title}"
+            appendix_label = f"{context.config.numbering.appendix_label} {number}".strip()
+            context.doc.add_paragraph(appendix_label, style=STYLE_NAMES["appendix_label"])
+        if section.appendix_status:
+            context.doc.add_paragraph(
+                context.resolve(section.appendix_status), style=STYLE_NAMES["appendix_label"]
+            )
+        if number and section.role != "appendix":
+            prefix = context.plan.heading_prefix(section)
+            title = f"{prefix} {title}"
+        use_tc = bool(appendix_label and section.include_in_toc and context.config.numbering.appendix_in_toc)
         BlockRendererRegistry.render(
             HeadingBlock(
                 type="heading",
                 text=title,
                 level=section.level,
                 alignment=section.title_alignment,
-                include_in_toc=section.include_in_toc,
+                include_in_toc=section.include_in_toc and not use_tc,
             ),
             context,
+        )
+        if use_tc:
+            heading = context.doc.paragraphs[-1]
+            toc_text = f"{appendix_label} {heading.text}".strip()
+            _add_tc_field(heading, toc_text, section.level)
+            context.headings.append((section.level, heading, toc_text))
+    elif section.appendix_status:
+        context.doc.add_paragraph(
+            context.resolve(section.appendix_status), style=STYLE_NAMES["appendix_label"]
         )
     for block in section.content or []:
         BlockRendererRegistry.render(block, context)

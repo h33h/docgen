@@ -35,7 +35,7 @@ class RenderContext:
     footnotes: Footnotes = field(init=False)
     resources: ResourceRegistry = field(init=False)
     page_references: list = field(init=False, default_factory=list)
-    headings: list[tuple[int, Paragraph]] = field(init=False, default_factory=list)
+    headings: list[tuple[int, Paragraph, str | None]] = field(init=False, default_factory=list)
     contents: list[tuple[TocSection, Paragraph, int]] = field(init=False, default_factory=list)
 
     def __post_init__(self):
@@ -63,9 +63,39 @@ class RenderContext:
                     link.append(run._r)
                     paragraph._p.append(link)
 
-    def inline(self, paragraph: Paragraph, text: str, *, markup=None, bold=None, italic=None):
-        for span in inline_spans(text, markup):
-            self.render_span(paragraph, span, bold=bold, italic=italic)
+    def inline(
+        self,
+        paragraph: Paragraph,
+        text: str,
+        *,
+        markup=None,
+        math=None,
+        bold=None,
+        italic=None,
+    ):
+        if not math and "{{field:" not in text:
+            for span in inline_spans(text, markup):
+                self.render_span(paragraph, span, bold=bold, italic=italic)
+            return
+        from docgen.document.blocks.formula import add_equation
+        from docgen.document.fields import add_count_field
+        from docgen.project.markdown import InlineSpan, paragraph_inline_chunks
+
+        for kind, value, span in paragraph_inline_chunks(text, markup, math):
+            if kind == "field":
+                add_count_field(paragraph, value, self)
+            elif kind == "math":
+                add_equation(paragraph, value, math)
+            elif span is not None:
+                self.render_span(
+                    paragraph,
+                    InlineSpan(value, span.strong, span.emphasis, span.code, span.href),
+                    bold=bold,
+                    italic=italic,
+                )
+            else:
+                for inner in inline_spans(value, None):
+                    self.render_span(paragraph, inner, bold=bold, italic=italic)
 
 
 BlockRenderer = Callable[[ContentBlock, RenderContext], None]

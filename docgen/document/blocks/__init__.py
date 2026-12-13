@@ -1,6 +1,7 @@
 """Registered generic DOCX block renderers."""
 
 from .base import BlockRendererRegistry, RenderContext
+from . import code as _code
 from . import figure as _figure
 from . import form as _form
 from . import formula as _formula

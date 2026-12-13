@@ -50,6 +50,7 @@ Attach one or more rule profiles in `rules` on `document.json` or `presentation.
     "no_final_period": true,
     "min_lines_after": 3
   },
+  "list_punctuation": true,
   "section_rules": {
     "intro": {"unique": true, "title": true, "uppercase_blocks": ["keywords"]},
     "chapter": {"new_page": true, "title": true, "required_blocks": ["summary"]}
@@ -73,8 +74,9 @@ Attach one or more rule profiles in `rules` on `document.json` or `presentation.
 | `order` | DOCX | Relative order in which named section roles must appear (no duplicates) |
 | `section_rules` | DOCX | Per-role constraints keyed by section role (see below) |
 | `headings` | DOCX | Heading casing, trailing punctuation, level jumps, and trailing lines after headings |
-| `require_mentions` | DOCX | Every placed table and figure must be referenced via `{{ref:...}}` |
-| `mentions_before` | DOCX | First `{{ref:...}}` mention must appear **before** the table or figure placement |
+| `list_punctuation` | DOCX | `true` or `{lowercase_start, item_semicolon, final_period}` — checks list item lowercase starts, `;` on non-final items, and `.` on the final item (nested lists aware) |
+| `require_mentions` | DOCX | Every placed table, figure, and code listing must be referenced via `{{ref:...}}` |
+| `mentions_before` | DOCX | First `{{ref:...}}` mention must appear **before** the table, figure, or code listing placement |
 | `require_figure_captions` | DOCX | Every figure block (or its resource) must have a non-empty caption |
 | `minimum_image_dpi` | DOCX | Embedded raster images must meet a minimum DPI |
 | `minimum_font_pt` | DOCX, PPTX | Prevents overly small text sizes in styles |
@@ -112,7 +114,7 @@ Each item in `limits` specifies a `measure`, at least one of `minimum` or `maxim
 |---|---|---|---|
 | `sections` | DOCX | `role` | Counts matching sections |
 | `characters`, `words`, `keywords` | DOCX | `role`, `block_role` | Counts text content in matching sections/blocks |
-| `tables`, `figures`, `formulas` | DOCX | `role`, `block_role` | Counts placed objects |
+| `tables`, `figures`, `formulas`, `listings` | DOCX | `role`, `block_role` | Counts placed objects |
 | `citations` | DOCX | Whole document | Counts cited bibliography entries |
 | `pages` | DOCX (`--layout`) | `role` | Actual rendered PDF pages |
 | `text_pages` | DOCX (`--layout`) | `role`, `exclude_roles` | Rendered PDF pages from a temporary build **excluding figures, tables, and `exclude_roles` sections** |
@@ -129,18 +131,20 @@ Each item in `limits` specifies a `measure`, at least one of `minimum` or `maxim
 `docgen check` automatically flags spacing inconsistencies (double spaces, stray spaces before punctuation, etc.). Two optional flags extend this behavior:
 
 ```bash
-# Check Russian quotation marks («»), dashes (—) and number/unit spacing
+# Check Russian quotes («»), dashes (—), and non-breaking spaces (units, initials, abbreviations, №, §)
 docgen check ./report --typography
 
-# Automatically rewrite source JSON paragraphs and lists to fix spacing
+# Automatically rewrite source JSON and Markdown prose/lists to fix spacing
 docgen check ./report --fix
 
-# Apply both spacing and Russian typography fixes in place
+# Apply both spacing and Russian typography fixes in place (JSON and linked .md files)
 docgen check ./report --fix --typography
 ```
 
+With `--typography`, `docgen` inserts non-breaking spaces (`\u00a0`) for initials (`А. А. Иванов`), abbreviations (`рис.`, `табл.`, `с.`, `г.`, `гг.`, `т. е.`, `т. д.`, `и др.`), symbols `№` and `§`, and numeric units while preserving placeholders `{{...}}`, inline math, code, and URLs. On linked `.md` files, fenced code blocks, math blocks, headings, tables, and URLs are never altered.
+
 > [!WARNING]
-> `--fix` **modifies your source JSON files directly**. Always review changes (for example with `git diff`) before committing or publishing.
+> `--fix` **modifies your source JSON and Markdown files directly**. Always review changes (for example with `git diff`) before committing or publishing.
 
 ---
 

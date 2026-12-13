@@ -5,12 +5,12 @@ from typing import Any, Literal
 
 from pydantic import Field
 
-from .common import StrictModel
+from .common import RootConfigModel
 from .data import ChartStyle, Datasets, Metrics, Units
 from .resources import ResourceInputs
 
 
-class ChartsConfig(StrictModel):
+class ChartsConfig(RootConfigModel):
     kind: Literal["charts"]
     resources: ResourceInputs | Path
     variables: dict[str, Any] | Path = Field(default_factory=dict)

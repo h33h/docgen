@@ -22,11 +22,14 @@ STYLE_NAMES = {
     "table_header": "Docgen Table Header",
     "table_caption": "Docgen Table Caption",
     "figure_caption": "Docgen Figure Caption",
+    "listing_caption": "Docgen Listing Caption",
+    "code": "Docgen Code Block",
     "bibliography": "Docgen Bibliography",
     "page_number": "Docgen Page Number",
     "appendix_label": "Docgen Appendix Label",
     "toc_entry": "Docgen Contents",
     "formula": "Docgen Formula",
+    "formula_explanation": "Docgen Formula Explanation",
     "form": "Docgen Form",
     "footnote": "Docgen Footnote",
 }
@@ -158,6 +161,7 @@ class DocumentFormatter:
             properties.get_or_add_rFonts().set(qn("w:eastAsia"), config.font_name)
         style.font.size = Pt(config.font_size_pt) if config.font_size_pt is not None else None
         style.font.bold, style.font.italic = config.bold, config.italic
+        style.font.all_caps = config.all_caps
         style.font.color.rgb = RGBColor.from_string(config.color[1:]) if config.color else None
         paragraph = style.paragraph_format
         paragraph.alignment = paragraph_alignment(config.alignment) if config.alignment is not None else None

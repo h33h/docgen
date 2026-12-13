@@ -34,10 +34,14 @@ def _slide_issues(config, pages, warn):
                 )
 
 
-def _table_issues(pages, plan, block, table, path, warn):
+def _table_issues(pages, plan, block, table, path, warn, citations=None):
     # Only flag a repeated header following an identifiable table fragment.
     # A missing header alone is not reliable evidence of a page break.
-    header = _compact(" ".join(table.headers or []))
+    markup = block.effective_markup(table)
+    headers = [visible_text(cell, markup) for cell in (table.headers or [])]
+    if citations is not None:
+        headers = [citations.replace(plan.resolve(cell)) for cell in headers]
+    header = _compact(" ".join(headers))
     caption = _compact(plan.caption(block, table.caption))
     label = _compact(plan.settings.table_continuation_label)
     if not (header and caption and label):
@@ -81,7 +85,7 @@ def layout_issues(project, pages, *, renderer: PdfRenderer | None = None):
         for j, node in enumerate(section_blocks(section)):
             path = f"sections.{i}.content.{j}"
             if node.type == "table":
-                yield from _table_issues(compact_pages, plan, node, resources.table(node.ref), path, warn)
+                yield from _table_issues(compact_pages, plan, node, resources.table(node.ref), path, warn, citations)
             if node.type == "heading" and node.level > 1:
                 number = plan.number(node)
                 resolved = citations.replace(plan.resolve(visible_text(node.text, node.markup)))
@@ -144,9 +148,9 @@ def page_limits(project, pages):
     for i, section in enumerate(config.sections):
         if not section.title:
             continue
-        label = plan.number(section)
+        prefix = plan.heading_prefix(section) if section.type == "content" else ""
         resolved = citations.replace(plan.resolve(section.title))
-        text = f"{label} {resolved}" if label and section.role != "appendix" else resolved
+        text = f"{prefix} {resolved}" if prefix and section.role != "appendix" else resolved
         search_from = start
         if i and config.sections[i - 1].type == "toc" and _starts_on_new_page(config, config.sections[i - 1], section):
             search_from = min(start + 1, len(page_lines))

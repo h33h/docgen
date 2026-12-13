@@ -105,6 +105,7 @@ def presets(collection, items):
             "Список": {"type": "bullet_list", "items": ["Пункт"]},
             "Нумерованный список": {"type": "numbered_list", "items": ["Пункт"]},
             "Формула": {"type": "formula", "expression": "x = 2"},
+            "Листинг": {"type": "code", "code": "print('hello')"},
             "Бланк": {"type": "form", "rows": [[{"text": "Подпись"}, {"text": "", "signature_line": True}]]},
             "Разрыв страницы": {"type": "page_break"},
             **links,

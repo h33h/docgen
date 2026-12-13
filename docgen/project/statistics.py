@@ -26,6 +26,7 @@ def expand_counts(config: DocumentConfig) -> DocumentConfig:
         block.type for section in config.sections for block in section_blocks(section)
     )
     totals = {name + "s": counts[name] for name in ("figure", "table", "formula")}
+    totals["listings"] = counts["code"]
     totals["references"] = len({key for text in texts for key in iter_citation_ids(text)})
     totals["appendices"] = sum(s.role == "appendix" for s in config.sections)
 
@@ -36,6 +37,8 @@ def expand_counts(config: DocumentConfig) -> DocumentConfig:
 
     def replace(node):
         if isinstance(node, dict):
+            if node.get("type") == "code":
+                return {k: (v if k == "code" else replace(v)) for k, v in node.items()}
             return {k: replace(v) for k, v in node.items()}
         if isinstance(node, list):
             return [replace(v) for v in node]

@@ -68,6 +68,8 @@ def merge(base: dict, overrides: dict) -> dict:
 
 def _attribute(fields, source, origins, prefix=""):
     for name, value in fields.items():
+        if name == "$schema":
+            continue
         path = f"{prefix}.{name}" if prefix else name
         if isinstance(value, dict):
             _attribute(value, source, origins, path)

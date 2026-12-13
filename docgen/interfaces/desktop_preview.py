@@ -13,6 +13,7 @@ from docgen.config.citations import note_fragments
 from docgen.config.document_style import DocumentStyleProfile
 from docgen.config.numbering import plan_document
 from docgen.project.citations import CitationRegistry
+from docgen.project.markdown import visible_text
 from docgen.resources import ResourceRegistry
 
 
@@ -67,7 +68,9 @@ class Preview(tk.Canvas):
                 bottom = 28
                 if getattr(section, "title", None):
                     title = self._resolve(section.title)
-                    if prefix := self.plan.number(section):
+                    if section.type == "content" and section.appendix_status:
+                        bottom = self._text(self._resolve(section.appendix_status), 28, bottom, width, "appendix_label")
+                    if section.type == "content" and (prefix := self.plan.heading_prefix(section)):
                         title = f"{prefix} {title}"
                     level = getattr(section, "level", 1)
                     bottom = self._text(title, 28, bottom, width, f"heading_{level}")
@@ -203,16 +206,19 @@ class Preview(tk.Canvas):
                     left + 3,
                     top + row_height / 2,
                     anchor="w",
-                    text=str(value)[: max(1, int(column_width / 7))],
+                    text=visible_text(str(value), data.markup)[: max(1, int(column_width / 7))],
                     **appearance,
                 )
         return y + len(rows) * row_height + 12
 
     def _text(self, value, x, y, width, role="body"):
+        text = str(value)
+        if isinstance(self.profile, DocumentStyleProfile) and self.profile.styles.resolved(role).all_caps:
+            text = text.upper()
         item = self.create_text(
             x,
             y,
-            text=str(value),
+            text=text,
             width=max(1, width),
             anchor="nw",
             **self._appearance(role),
@@ -240,16 +246,30 @@ class Preview(tk.Canvas):
             if caption:
                 y = self._text(self._resolve(caption), 28, y, width, "table_caption")
             return self._table(block.ref, 28, y, width)
+        if block.type == "code":
+            caption = self.plan.caption(block)
+            if caption:
+                y = self._text(self._resolve(caption), 28, y, width, "listing_caption")
+            return self._text(block.code or "", 28, y, width, "code")
         role = "body"
         if block.type in ("bullet_list", "numbered_list"):
             role = "list"
             lists = self.profile.lists
-            value = "\n".join(
-                f"{i}{lists.number_suffix} {item}"
-                if block.type == "numbered_list"
-                else f"{lists.bullet} {item}"
-                for i, item in enumerate(block.items, getattr(block, "start", 1))
-            )
+            if block.type == "bullet_list":
+                bullet = lists.level_bullet(block.level)
+                value = "\n".join(f"{bullet} {item}" for item in block.items)
+            else:
+                fmt = block.format if block.format is not None else lists.level_number_format(block.level)
+                if fmt == "letter":
+                    alphabet = lists.level_letter_alphabet(block.level)
+                    suffix = lists.level_letter_suffix(block.level)
+                    value = "\n".join(
+                        f"{alphabet[block.start - 1 + offset]}{suffix} {item}"
+                        for offset, item in enumerate(block.items)
+                    )
+                else:
+                    suffix = lists.level_number_suffix(block.level)
+                    value = "\n".join(f"{i}{suffix} {item}" for i, item in enumerate(block.items, block.start))
         elif block.type == "form":
             role = "form"
             value = "\n".join("    ".join(cell.text for cell in row) for row in block.rows)

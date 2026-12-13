@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import Field, NonNegativeInt, model_validator
 
-from .common import StrictModel
+from .common import RootConfigModel, StrictModel
 from .style_common import PositiveNumber
 
 Severity = Literal["warning", "error"]
@@ -20,6 +20,7 @@ class Limit(StrictModel):
         "tables",
         "figures",
         "formulas",
+        "listings",
         "slides",
         "seconds",
         "pages",
@@ -63,6 +64,12 @@ class HeadingRules(StrictModel):
     min_lines_after: NonNegativeInt = 3
 
 
+class ListPunctuationRules(StrictModel):
+    lowercase_start: bool = True
+    item_semicolon: bool = True
+    final_period: bool = True
+
+
 class SectionRule(StrictModel):
     unique: bool = False
     new_page: bool = False
@@ -74,8 +81,9 @@ class SectionRule(StrictModel):
     start: int | None = Field(default=None, ge=1)
 
 
-class RuleSet(StrictModel):
+class RuleSet(RootConfigModel):
     headings: HeadingRules | None = None
+    list_punctuation: bool | ListPunctuationRules = False
     section_rules: dict[str, SectionRule] = Field(default_factory=dict)
     mentions_before: bool = False
     require_figure_captions: bool = False
@@ -101,6 +109,7 @@ class RuleSet(StrictModel):
             or self.require_mentions
             or self.minimum_image_dpi
             or self.headings
+            or self.list_punctuation
             or self.section_rules
             or self.mentions_before
             or self.require_figure_captions

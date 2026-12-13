@@ -15,7 +15,7 @@ from .bibliography import BibliographyStyle, Reference
 from .bibliography import ReferenceConfig as ReferenceConfig
 from .common import Alignment, StrictModel
 from .document_style import DocumentPageStyle, DocumentStyleProfile, PageSize
-from .math import MathFormat, latex_xml, paragraph_chunks
+from .math import MathFormat, latex_xml, paragraph_chunks, validate_inline_syntax
 from .native_charts import NATIVE_CHARTS
 from .project import ProjectBase
 from .resources import BarFigure as BarFigure
@@ -105,15 +105,24 @@ class NumberedListBlock(MarkedBlock):
     items: list[str] = Field(min_length=1)
     level: int = Field(default=0, ge=0, le=8)
     start: PositiveInt = 1
+    format: Literal["decimal", "letter"] | None = None
 
 
 class TableBlock(DocumentNode):
     type: Literal["table"]
     ref: str
     caption: str | None = None
+    markup: Literal["markdown"] | None = None
+    math: MathFormat | None = None
     rows_per_page: PositiveInt | None = None
     break_before_rows: list[PositiveInt] = Field(default_factory=list)
     column_alignments: list[Alignment] | None = None
+
+    def effective_markup(self, table: TableResource) -> Literal["markdown"] | None:
+        return self.markup if self.markup is not None else table.markup
+
+    def effective_math(self, table: TableResource) -> MathFormat | None:
+        return self.math if self.math is not None else table.math
 
     @model_validator(mode="after")
     def split_options(self):
@@ -139,6 +148,12 @@ class TableBlock(DocumentNode):
             part = bisect_right(breaks, first)
             if part < len(breaks) and breaks[part] < first + merge.row_span:
                 raise ValueError(f"{self.ref}: merged cells cannot cross table breaks")
+        markup = self.effective_markup(table)
+        math = self.effective_math(table)
+        if markup or math:
+            cells = [*(table.headers or []), *(cell for row in table.rows for cell in row)]
+            for cell in cells:
+                validate_inline_syntax(cell, markup, math)
 
 
 class FigureBlock(DocumentNode):
@@ -157,12 +172,53 @@ class FormulaBlock(DocumentNode):
     type: Literal["formula"]
     format: MathFormat = "unicode"
     expression: str = Field(min_length=1, pattern=r"\S")
+    punctuation: Literal[",", ".", ";"] | None = None
     explanations: list[str] = Field(default_factory=list)
+    explanations_prefix: str | None = None
+    explanations_markup: Literal["markdown"] | None = None
+    explanations_math: MathFormat | None = None
 
     @model_validator(mode="after")
     def check_math(self):
         if self.format == "latex":
             latex_xml(self.expression)
+        for line in self.explanations:
+            validate_inline_syntax(line, self.explanations_markup, self.explanations_math)
+        return self
+
+
+class CodeBlock(DocumentNode):
+    type: Literal["code"]
+    code: str | None = None
+    content_file: Path | None = None
+    language: str | None = None
+    caption: str | None = None
+    line_numbers: bool = False
+    lines_per_page: PositiveInt | None = None
+    break_before_lines: list[PositiveInt] = Field(default_factory=list)
+
+    def lines(self) -> list[str]:
+        if self.code is None:
+            return []
+        return self.code.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+
+    def breaks(self, line_count: int):
+        if self.lines_per_page:
+            return range(self.lines_per_page, line_count, self.lines_per_page)
+        return self.break_before_lines
+
+    @model_validator(mode="after")
+    def valid_code_block(self):
+        if (self.code is None) == (self.content_file is None):
+            raise ValueError("code block requires exactly one of code or content_file")
+        if self.lines_per_page and self.break_before_lines:
+            raise ValueError("cannot combine lines_per_page and break_before_lines")
+        if self.break_before_lines != sorted(set(self.break_before_lines)):
+            raise ValueError("break_before_lines must be strictly increasing")
+        if self.code is not None:
+            line_count = len(self.lines())
+            if self.break_before_lines and self.break_before_lines[-1] >= line_count:
+                raise ValueError("break_before_lines outside code")
         return self
 
 
@@ -236,6 +292,7 @@ ContentBlock = Annotated[
     | TableBlock
     | FigureBlock
     | FormulaBlock
+    | CodeBlock
     | FormBlock
     | PageBreakBlock,
     Field(discriminator="type"),
@@ -278,6 +335,7 @@ class ContentSection(SectionBase):
     level: int = Field(default=1, ge=1, le=6)
     include_in_toc: bool = True
     numbered: bool | None = None
+    appendix_status: str | None = None
     content: list[ContentBlock] | None = None
     content_file: Path | None = None
 
@@ -285,6 +343,11 @@ class ContentSection(SectionBase):
     def exactly_one_content_source(self):
         if (self.content is None) == (self.content_file is None):
             raise ValueError("content section requires exactly one of content or content_file")
+        if self.appendix_status is not None:
+            if self.role != "appendix":
+                raise ValueError("appendix_status is only valid for sections with role='appendix'")
+            if not self.appendix_status.strip():
+                raise ValueError("appendix_status must not be empty")
         return self
 
 
@@ -339,12 +402,17 @@ NumberingScope = Literal["off", "global", "chapter"]
 
 class DocumentNumbering(StrictModel):
     headings: bool = False
+    chapter_prefix: str = ""
+    appendix_in_toc: bool = False
     figures: NumberingScope = "off"
     tables: NumberingScope = "off"
     formulas: NumberingScope = "off"
+    listings: NumberingScope = "off"
     figure_label: str = "Рисунок"
     table_label: str = "Таблица"
     table_continuation_label: str = "Продолжение таблицы"
+    listing_label: str = "Листинг"
+    listing_continuation_label: str = "Продолжение листинга"
     appendix_label: str = "Приложение"
     separator: str = " – "
     alphabet: str = Field(default="АБВГДЕЖИКЛМНПРСТУФХЦШЩЭЮЯ", min_length=1)

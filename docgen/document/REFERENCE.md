@@ -38,14 +38,15 @@ List sections in reading order inside `sections`:
 |---|---|---|
 | `paragraph` | `text` | Supports `markup: "markdown"`, `math`, `{{ref:...}}`, `{{cite:...}}`, `{{footnote:...}}` |
 | `heading` | `text`, `level` (`1`–`6`) | Optional `numbered`, `include_in_toc`, `alignment` |
-| `bullet_list`, `numbered_list` | `items` (list of strings) | Nested levels `0`–`8`; each numbered list resets at `1` unless `start` is set |
-| `table`, `figure` | `ref` (resource ID) | Matches an entry in `resources.tables` or `resources.figures` |
+| `bullet_list`, `numbered_list` | `items` (list of strings) | Nested levels `0`–`8`; numbered lists support `start` and `format: "decimal" \| "letter"` |
+| `table`, `figure` | `ref` (resource ID) | Matches `resources.tables` or `resources.figures`; tables support inline `markup`, `math`, citations, refs, and footnotes |
+| `code` | `code` or `content_file` | Code listing with optional `language`, `caption`, `line_numbers`, `lines_per_page`, `break_before_lines` |
 | `form` | `rows` | Editable grid/borderless layout table (see [Pages, forms & TOC](#pages-forms-and-contents)) |
-| `formula` | `expression` | Editable Office Math object (see [Equations](#equations-and-editable-charts)) |
+| `formula` | `expression` | Editable Office Math object with optional `punctuation`, `explanations_prefix`, `explanations_markup`, `explanations_math` |
 | `page_break` | *(type only)* | Inserts an explicit Word page break |
 
 > [!TIP]
-> Run `docgen describe block paragraph` (or any block name) to inspect every accepted field. Insert document totals dynamically anywhere in text using `{{count:figures}}`, `{{count:tables}}`, `{{count:formulas}}`, `{{count:references}}`, or `{{count:appendices}}`.
+> Run `docgen describe block code` (or any block name) to inspect every accepted field. Insert document totals dynamically anywhere in text using `{{count:figures}}`, `{{count:tables}}`, `{{count:formulas}}`, `{{count:listings}}`, `{{count:references}}`, or `{{count:appendices}}`. Root config files also accept `"$schema"` for IDE autocompletion (`docgen schema document -o document.schema.json`).
 
 ---
 
@@ -68,11 +69,11 @@ This concise profile overrides only the body font, level-1 heading, and table he
 
 ### How style inheritance works
 
-- **Word paragraph styles:** `docgen` maps roles (`body`, `heading_1`–`heading_6`, `list`, `table_header`, `table_cell`, `table_caption`, `figure_caption`, `form`, `formula`, `toc_entry`, `appendix_label`, `bibliography`, `footnote`, `page_number`) to real Word styles rather than hardcoded inline formatting.
+- **Word paragraph styles:** `docgen` maps roles (`body`, `heading_1`–`heading_6`, `list`, `table_header`, `table_cell`, `table_caption`, `figure_caption`, `listing_caption`, `code`, `form`, `formula`, `formula_explanation`, `toc_entry`, `appendix_label`, `bibliography`, `footnote`, `page_number`) to real Word styles rather than hardcoded inline formatting. Each role supports `all_caps` (OOXML `<w:caps/>` and CSS `text-transform: uppercase`).
 - **Partial overrides:** Omitted fields keep their role defaults. Set a secondary role property to `null` (for example `"heading_1": {"font_size_pt": null}`) to inherit from `body`.
 - **Priority:** Explicit block settings take priority over resource settings, which take priority over the profile (for example, figure width checks block → resource → profile).
 - **Flow control:** Use `keep_with_next` (keep heading glued to next paragraph), `keep_together` (prevent splitting a paragraph across pages), and `widow_control` (avoid single orphan/widow lines).
-- **Lists:** Configure `indent_cm`, `level_indent_cm`, `hanging_cm`, `bullet`, and `number_suffix` under `lists`.
+- **Lists:** Configure `indent_cm`, `level_indent_cm`, `hanging_cm`, `bullet`, `number_format` (`"decimal"` or `"letter"`), `number_suffix`, `letter_alphabet`, `letter_suffix`, and per-level overrides in `levels` (`"0"`–`"8"`) under `lists`.
 
 ---
 
@@ -126,9 +127,11 @@ In the complete example below, the same table resource (`times`) is placed twice
 | Setting | Accepted values | Behavior |
 |---|---|---|
 | `numbering.headings` | `true` / `false` | Numbers headings and titled content sections with no role or with `chapter` / `appendix` roles. Override per item via `numbered`. Numbered child headings require a numbered parent |
-| `figures`, `tables`, `formulas` | `"off"` (default), `"global"`, `"chapter"` | Appendices reset their own object counters (`A.1`, `B.1`, ...). Set `single_global: true` to number a lone object outside appendices as `1` |
-| Labels & alphabet | `figure_label`, `table_label`, `appendix_label`, `alphabet`, `separator` | Defaults are Russian (`Рисунок`, `Таблица`, `Приложение`, Cyrillic alphabet). Override them together for English or other languages |
-| `{{ref:id}}` | Any section/block ID (or resource ID for a single placement) | Inserts only the number or appendix letter — keep words like `"Table "` in surrounding text. Works in paragraphs, headings, lists, titles, form cells, captions, and formula explanations |
+| `chapter_prefix`, `appendix_in_toc` | `string` (default `""`), `bool` (default `false`) | Prepends `chapter_prefix` (e.g. `"CHAPTER "`) to level-1 chapter headings; `appendix_in_toc: true` includes the appendix label (`Appendix A`) in Word TOC and HTML preview |
+| `appendix_status` | Optional string on `content` section (`role: "appendix"`) | Renders a status line (e.g. `"(mandatory)"` or `"(informative)"`) using the `appendix_label` style |
+| `figures`, `tables`, `formulas`, `listings` | `"off"` (default), `"global"`, `"chapter"` | Appendices reset their own object counters (`A.1`, `B.1`, ...). Set `single_global: true` to number a lone object outside appendices as `1` |
+| Labels & alphabet | `figure_label`, `table_label`, `table_continuation_label`, `listing_label`, `listing_continuation_label`, `appendix_label`, `alphabet`, `separator` | Defaults are Russian (`Рисунок`, `Таблица`, `Листинг`, `Приложение`, Cyrillic alphabet). Override them together for English or other languages |
+| `{{ref:id}}` | Any section/block ID (or resource ID for a single placement) | Inserts only the number or appendix letter — keep words like `"Table "` in surrounding text. Works in paragraphs, headings, lists, titles, table cells, form cells, captions, and formula explanations |
 
 > [!TIP]
 > Give reused placements explicit block `id` values instead of relying on the resource ID. Use `role` (e.g. `intro`, `chapter`, `appendix`, `finding`) to tag sections and blocks for [quality checks](../checks/REFERENCE.md) and [linked presentations](../presentation/REFERENCE.md#linking-a-deck-to-a-document).
@@ -229,6 +232,7 @@ Tables support header and body cell merges plus explicit page breaks that repeat
 
 </details>
 
+- **Inline formatting in cells:** Set optional `markup: "markdown"` and/or `math: "unicode" | "latex"` on `TableResource` or override them on `TableBlock`. Headers and cells participate in reading-order resolution for `{{cite:...}}`, `{{ref:...}}`, and `{{footnote:...}}`.
 - **Merge coordinates:** Zero-based across the full table **including the header row** (if present). Place the cell text in the top-left cell and supply `""` in covered cells. Spans default to `1`, must be disjoint, and cannot cross between header and body.
 - **Explicit multi-page splits:** Use `rows_per_page` (fixed batch size of data rows per page) **or** `break_before_rows` (strictly increasing zero-based body row indexes excluding headers, e.g. `[2]`). Breaks cannot split a merged cell. Every fragment repeats headers and displays `table_continuation_label` with the table's number.
 - Automatic page overflow between explicit breaks is handled by Word (which can repeat headers without adding continuation captions — `docgen check --layout` detects this).
@@ -267,6 +271,8 @@ Insert native Office Math equations (block or inline) and Excel-backed editable 
 | LaTeX math subset | `{"type": "formula", "format": "latex", "expression": "\\frac{a}{b} = \\sqrt{x^2+y^2}"}` or paragraph `"math": "latex"` | Install `.[math]` extra (`all` includes it). No TeX binary required |
 
 - LaTeX expressions are limited to 4,096 characters; custom macros and external TeX commands are unsupported. HTML previews render expressions as plain text.
+- **Formula punctuation & explanations:** Set `punctuation` (`","`, `"."`, `";"`), `explanations_prefix` (e.g. `"where "` — aligns all explanation symbols vertically via hanging indent and tab stops), `explanations_markup`, and `explanations_math`. Explanations use the `formula_explanation` style and support `{{ref:...}}`, `{{cite:...}}`, and `{{footnote:...}}`.
+- **Code listings (`code` block):** Provide inline `code` or a project-local `content_file`, plus optional `language`, `caption`, `line_numbers: true`, and pagination via `lines_per_page` or `break_before_lines`. Styled via `code` and `listing_caption`, and numbered via `numbering.listings`.
 
 ### Editable charts (`"native": true`)
 
@@ -307,18 +313,19 @@ Point a `content` section's `content_file` to a local `.md` or `.markdown` file 
 |---|---|
 | Headings `#`–`######`, bold `**`, italic `*`, inline code `` ` ``, HTTP(S) links | Styled Word headings and inline runs (configured via `style_profile.inline`: `code_font_name`, `link_color`, `link_underline`) |
 | Nested bullet & numbered lists (levels `0`–`8`) | Numbered lists resume properly after nested items (one paragraph per list item) |
-| Pipe tables with alignment markers | Shared table resource named `md-<section>-<table>` (1-based; prefer `{{table:id}}` for stable IDs when reordering sections) |
+| Pipe tables with alignment markers | Shared table resource named `md-<section>-<table>` with `markup: "markdown"` preserving inline formatting (1-based; prefer `{{table:id}}` for stable IDs when reordering sections) |
 | Standalone directives `{{figure:id}}`, `{{table:id}}`, `{{page_break}}` | Inserts project resources or page breaks (`---` horizontal rules also create page breaks) |
-| Fenced `math` / `latex` or `math-unicode` | Native Office Math block (`math`/`latex` requires `.[math]`; unsupported fenced languages raise validation errors) |
+| Fenced `math` / `latex` or `math-unicode` | Native Office Math block (`math`/`latex` requires `.[math]`) |
+| Fenced code blocks (` ```python `, ` ``` `, etc.) | `code` block styled with `style_profile.styles.code` (never executed) |
 
 > [!TIP]
-> **Inline Markdown inside JSON:** Add `"markup": "markdown"` to any JSON `paragraph`, `heading`, or list block for bold, italic, inline code, and HTTP(S) links. Keep each `{{var}}`, `{{ref:...}}`, or `{{cite:...}}` inside a single formatting span. Raw HTML is treated as plain text and links are never fetched during builds.
+> **Inline Markdown inside JSON:** Add `"markup": "markdown"` to any JSON `paragraph`, `heading`, list, table resource/block, or formula `explanations_markup` for bold, italic, inline code, and HTTP(S) links. Keep each `{{var}}`, `{{ref:...}}`, or `{{cite:...}}` inside a single formatting span. Raw HTML is treated as plain text and links are never fetched during builds.
 
 ---
 
 ## Footnotes
 
-Define footnotes in `footnotes` (an inline `{id: text}` object or path to a JSON file) and insert `{{footnote:id}}` inside paragraphs or list items (outside math expressions).
+Define footnotes in `footnotes` (an inline `{id: text}` object or path to a JSON file) and insert `{{footnote:id}}` inside paragraphs, list items, table cells, or formula explanations (outside math expressions).
 
 <details>
 <summary><strong>Complete example: footnote with citation (document.json)</strong></summary>

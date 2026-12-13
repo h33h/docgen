@@ -8,6 +8,7 @@ from docgen.config.loader import LoadedProject
 from docgen.config.presentation_layout import Region, slide_regions
 from docgen.config.presentation_style import PresentationStyleProfile
 from docgen.export import css_string
+from docgen.project.markdown import visible_text
 from docgen.resources import ResourceRegistry
 
 _CSS = """<style>
@@ -64,7 +65,8 @@ def _table(profile, table):
                     for r in range(index, index + merge.row_span)
                     for c in range(column, column + merge.column_span)
                 )
-            parts.append(f'<{tag}{span} style="{css};background:{color}">{escape(cell)}</{tag}>')
+            plain = visible_text(cell, table.markup)
+            parts.append(f'<{tag}{span} style="{css};background:{color}">{escape(plain)}</{tag}>')
         parts.append("</tr>")
 
     if table.headers:

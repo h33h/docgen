@@ -1,11 +1,11 @@
 """Reusable DOCX appearance, independent of document composition."""
 
 import json
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, FiniteFloat, PositiveInt, model_validator
 
-from .common import Alignment, StrictModel
+from .common import Alignment, RootConfigModel, StrictModel
 from .style_common import (
     PROFILE_DIR,
     FontName,
@@ -26,6 +26,7 @@ class DocumentTextStyle(StrictModel):
     color: HexColor | None = None
     bold: bool | None = None
     italic: bool | None = None
+    all_caps: bool | None = None
     alignment: Alignment | None = None
     line_spacing: PositiveNumber | None = None
     first_line_indent_cm: FiniteFloat | None = None
@@ -51,8 +52,11 @@ class DocumentTextStyles(RoleDefaultsModel):
     table_header: DocumentTextStyle = DocumentTextStyle(**_STYLES["table_header"])
     table_caption: DocumentTextStyle = DocumentTextStyle(**_STYLES["table_caption"])
     figure_caption: DocumentTextStyle = DocumentTextStyle(**_STYLES["figure_caption"])
+    listing_caption: DocumentTextStyle = DocumentTextStyle(**_STYLES["listing_caption"])
+    code: DocumentTextStyle = DocumentTextStyle(**_STYLES["code"])
     form: DocumentTextStyle = DocumentTextStyle(**_STYLES["form"])
     formula: DocumentTextStyle = DocumentTextStyle(**_STYLES["formula"])
+    formula_explanation: DocumentTextStyle = DocumentTextStyle(**_STYLES["formula_explanation"])
     toc_entry: DocumentTextStyle = DocumentTextStyle(**_STYLES["toc_entry"])
     appendix_label: DocumentTextStyle = DocumentTextStyle(**_STYLES["appendix_label"])
     bibliography: DocumentTextStyle = DocumentTextStyle(**_STYLES["bibliography"])
@@ -104,18 +108,69 @@ class DocumentPageNumbers(StrictModel):
     start: PositiveInt = _DEFAULT["page_number"]["start"]
 
 
+ListNumberFormat = Literal["decimal", "letter"]
+
+
+def _validate_alphabet(alphabet: str) -> None:
+    if not alphabet.isalpha() or len(set(alphabet)) != len(alphabet):
+        raise ValueError("list letter_alphabet must contain unique letters")
+
+
+class DocumentListLevelStyle(StrictModel):
+    bullet: str | None = Field(default=None, min_length=1, max_length=1)
+    number_format: ListNumberFormat | None = None
+    number_suffix: str | None = None
+    letter_alphabet: str | None = Field(default=None, min_length=1)
+    letter_suffix: str | None = None
+
+    @model_validator(mode="after")
+    def valid_alphabet(self):
+        if self.letter_alphabet is not None:
+            _validate_alphabet(self.letter_alphabet)
+        return self
+
+
 class DocumentListStyle(StrictModel):
     indent_cm: NonNegativeNumber = _DEFAULT["lists"]["indent_cm"]
     level_indent_cm: PositiveNumber = _DEFAULT["lists"]["level_indent_cm"]
     hanging_cm: NonNegativeNumber = _DEFAULT["lists"]["hanging_cm"]
     bullet: str = Field(default=_DEFAULT["lists"]["bullet"], min_length=1, max_length=1)
+    number_format: ListNumberFormat = _DEFAULT["lists"]["number_format"]
     number_suffix: str = _DEFAULT["lists"]["number_suffix"]
+    letter_alphabet: str = Field(default=_DEFAULT["lists"]["letter_alphabet"], min_length=1)
+    letter_suffix: str = _DEFAULT["lists"]["letter_suffix"]
+    levels: dict[Annotated[int, Field(ge=0, le=8)], DocumentListLevelStyle] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def hanging_stays_inside_margin(self):
         if self.hanging_cm > self.indent_cm:
             raise ValueError("list hanging_cm must not exceed indent_cm")
+        _validate_alphabet(self.letter_alphabet)
         return self
+
+    def level_bullet(self, level: int) -> str:
+        override = self.levels.get(level)
+        return override.bullet if override and override.bullet is not None else self.bullet
+
+    def level_number_format(self, level: int) -> ListNumberFormat:
+        override = self.levels.get(level)
+        return override.number_format if override and override.number_format is not None else self.number_format
+
+    def level_number_suffix(self, level: int) -> str:
+        override = self.levels.get(level)
+        return override.number_suffix if override and override.number_suffix is not None else self.number_suffix
+
+    def level_letter_alphabet(self, level: int) -> str:
+        override = self.levels.get(level)
+        return (
+            override.letter_alphabet
+            if override and override.letter_alphabet is not None
+            else self.letter_alphabet
+        )
+
+    def level_letter_suffix(self, level: int) -> str:
+        override = self.levels.get(level)
+        return override.letter_suffix if override and override.letter_suffix is not None else self.letter_suffix
 
 
 class DocumentTableStyle(StrictModel):
@@ -134,7 +189,7 @@ class DocumentInlineStyle(StrictModel):
     link_underline: bool = _DEFAULT["inline"]["link_underline"]
 
 
-class DocumentStyleProfile(StrictModel):
+class DocumentStyleProfile(RootConfigModel):
     kind: Literal["document_style"]
     page: DocumentPageStyle = Field(default_factory=DocumentPageStyle)
     page_number: DocumentPageNumbers = Field(default_factory=DocumentPageNumbers)

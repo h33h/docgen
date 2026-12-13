@@ -55,8 +55,12 @@ def create_parser(tool=None) -> argparse.ArgumentParser:
     )
     templates = commands.add_parser("templates", help="show the catalog of editable projects")
     templates.add_argument("action", choices=["list"], default="list", nargs="?")
-    schema_parser = commands.add_parser("schema", help="print a JSON Schema generated from the models")
-    schema_parser.add_argument("kind", choices=[*KINDS, "project", "chart", "charts"])
+    schema_parser = commands.add_parser("schema", help="print or write a JSON Schema generated from the models")
+    schema_parser.add_argument(
+        "kind",
+        choices=[*KINDS, "project", "chart", "charts", "document_style", "presentation_style", "rules"],
+    )
+    schema_parser.add_argument("-o", "--output", type=Path, help="write JSON Schema to a file")
     describe = commands.add_parser("describe", help="print schema for one renderer")
     describe.add_argument("category", choices=("block", "section", "slide", "chart"))
     describe.add_argument("name")
@@ -94,7 +98,7 @@ def create_parser(tool=None) -> argparse.ArgumentParser:
             sub.add_argument(
                 "--typography", action="store_true", help="include Russian quotes, dashes and unit spacing"
             )
-            sub.add_argument("--fix", action="store_true", help="rewrite spacing in JSON source files")
+            sub.add_argument("--fix", action="store_true", help="rewrite spacing in JSON and Markdown source files")
         if command in {"watch", "build"}:
             sub.add_argument("--html", action="store_true", help="write HTML previews")
             sub.add_argument("--pdf", action="store_true", help="export PDF using a local Office application")
@@ -222,8 +226,18 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
                         print(f"  {key} = {value} {unit}".rstrip())
         elif args.command == "schema":
             from .config.schema import schema
+            from .io import atomic_save
 
-            _print(schema(args.kind))
+            result = schema(args.kind)
+            if args.output is not None:
+                target = args.output.resolve(strict=False)
+                if target.exists() and target.is_dir():
+                    raise ValueError(f"schema output must be a file: {target}")
+                payload = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+                written = atomic_save(lambda name: Path(name).write_text(payload, encoding="utf-8"), target)
+                print(written)
+            else:
+                _print(result)
         elif args.command in ("build", "preview"):
             if args.command == "preview":
                 from .export import preview_targets

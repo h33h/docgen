@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from .common import Alignment, StrictModel
+from .common import Alignment, RootConfigModel, StrictModel
 from .style_common import (
     PROFILE_DIR,
     FontName,
@@ -163,7 +163,7 @@ class PresentationLayout(RoleDefaultsModel):
         return self
 
 
-class PresentationStyleProfile(StrictModel):
+class PresentationStyleProfile(RootConfigModel):
     kind: Literal["presentation_style"]
     slide_width_inches: Annotated[PositiveNumber, Field(ge=1, le=56)] = _DEFAULT["slide_width_inches"]
     slide_height_inches: Annotated[PositiveNumber, Field(ge=1, le=56)] = _DEFAULT["slide_height_inches"]

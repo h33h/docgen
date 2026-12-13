@@ -71,7 +71,18 @@ def create_server(root: Path):
         return {"templates": TEMPLATES}
 
     @tool(read)
-    def get_schema(kind: Literal["project", "document", "presentation", "chart", "charts"]) -> Result:
+    def get_schema(
+        kind: Literal[
+            "project",
+            "document",
+            "presentation",
+            "chart",
+            "charts",
+            "document_style",
+            "presentation_style",
+            "rules",
+        ]
+    ) -> Result:
         """Get the JSON Schema generated from the installed Pydantic contracts."""
         return schema(kind)
 

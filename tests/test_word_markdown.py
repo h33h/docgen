@@ -98,10 +98,12 @@ def test_tables_become_shared_resources_and_keep_column_alignment(tmp_path):
 The table has {{count:tables}} placement.""",
     )
     table = p.config.resources.tables[0]
-    assert table.id == "md-1-1" and table.rows == [["Ada", "7"], ["Grace", "9"]]
+    assert table.id == "md-1-1" and table.markup == "markdown"
+    assert table.rows == [["**Ada**", "7"], ["Grace", "9"]]
     assert p.config.sections[0].content[0].ref == table.id
     doc = Document(DocumentGenerator(p).generate())
     assert doc.tables[0].cell(0, 1).text == "Days"
+    assert doc.tables[0].cell(1, 0).text == "Ada" and doc.tables[0].cell(1, 0).paragraphs[0].runs[0].bold
     assert doc.tables[0].cell(1, 1).paragraphs[0].alignment == WD_ALIGN_PARAGRAPH.RIGHT
     assert doc.paragraphs[0].text == "The table has 1 placement."
     source = tmp_path / "presentation.json"
@@ -167,7 +169,7 @@ def test_json_only_renders_markdown_for_an_explicit_opt_in(tmp_path):
         ("[outside](../../document.md)", "link"),
         ("[ftp](ftp://example.org/path)", "link"),
         ("![external](https://example.org/file.png)", "image"),
-        ("```python\nprint(0)\n```", "fence"),
+        ("> quoted", "blockquote"),
         ("| Name |\n| --- |", "row"),
     ],
 )

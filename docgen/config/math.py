@@ -82,3 +82,21 @@ def paragraph_chunks(text: str, math: MathFormat | None):
     if equation:
         raise ValueError("unterminated inline math")
     yield from _text_chunks(text[position:])
+
+
+def validate_inline_syntax(text: str, markup: str | None, math: MathFormat | None) -> None:
+    """Validate optional inline Markdown, inline math, and field syntax before rendering."""
+    if markup:
+        from docgen.project.markdown import paragraph_inline_chunks
+
+        for kind, value, _ in paragraph_inline_chunks(text, markup, math):
+            if kind == "math" and "{{footnote:" in value:
+                raise ValueError("footnotes must be outside inline math")
+            if kind == "math" and math == "latex":
+                latex_xml(value)
+    elif math or "{{field:" in text:
+        for kind, value in paragraph_chunks(text, math):
+            if kind == "math" and "{{footnote:" in value:
+                raise ValueError("footnotes must be outside inline math")
+            if kind == "math" and math == "latex":
+                latex_xml(value)

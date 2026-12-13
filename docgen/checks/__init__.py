@@ -59,6 +59,8 @@ def _count(config, limit):
         blocks = [b for b in blocks if b.role == limit.block_role]
     if limit.measure in ("tables", "figures", "formulas"):
         return sum(block.type == limit.measure[:-1] for block in blocks)
+    if limit.measure == "listings":
+        return sum(block.type == "code" for block in blocks)
     texts = []
     for block in blocks:
         if block.type in ("paragraph", "bullet_list", "numbered_list"):
@@ -155,6 +157,16 @@ def _rules(config, rule, emit):
                         f"No reference to {block.type} {block.id or block.ref}",
                         "error",
                     )
+                elif block.type == "code":
+                    is_listing = bool(block.id or block.caption or config.numbering.listings != "off")
+                    if is_listing and (not block.id or block.id not in refs):
+                        label = block.id or f"#{j + 1}"
+                        emit(
+                            "missing_mention",
+                            f"sections.{i}.content.{j}",
+                            f"No reference to listing {label}",
+                            "error",
+                        )
 
 
 def _document(config, emit, typography):

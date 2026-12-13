@@ -10,7 +10,7 @@ Keep reports, slide decks, tables, charts, and calculated metrics synchronized f
 ## Why docgen?
 
 - **One source of truth** — share CSV/JSON/Excel datasets, computed metrics (`{{metric:change}}`), tables, charts, and text blocks across both Word documents and PowerPoint decks.
-- **Native, editable Office files** — produces real `.docx` (Word paragraph styles, Office Math equations, footnotes, editable charts, forms) and `.pptx` (typed slide layouts, embedded workbooks, speaker notes).
+- **Native, editable Office files** — produces real `.docx` (Word paragraph styles, Office Math equations, code listings, footnotes, editable charts, forms) and `.pptx` (typed slide layouts, embedded workbooks, speaker notes).
 - **Strict validation before rendering** — every configuration is checked against Pydantic schemas with `extra="forbid"`, path boundary enforcement, reference verification, and optional editorial/layout rules.
 - **Built for both humans and automation** — edit visually in the terminal (`docgen ui`) or desktop app (`docgen gui`), live-preview in HTML (`docgen watch`), or automate via CLI `--json`, local MCP, and Python plugins.
 
@@ -80,6 +80,7 @@ Try changing `title` in `report/variables.json` or any number in `report/resourc
 | Rebuild automatically on every save | `docgen watch ./report --html` |
 | Export PDF (via LibreOffice or Office on macOS) | `docgen build ./report --pdf` |
 | Export standalone SVG/PNG charts | `docgen charts export ./report --format svg` |
+| Export JSON Schema for IDE autocomplete (`$schema`) | `docgen schema document -o ./schemas/document.schema.json` |
 | Inspect fields for any block, slide, or chart | `docgen describe slide composition` |
 
 <details>

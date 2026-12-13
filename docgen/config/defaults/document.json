@@ -36,8 +36,11 @@
     "table_header": {"bold": true, "alignment": "left", "line_spacing": 1, "first_line_indent_cm": 0, "space_before_pt": 0, "space_after_pt": 0},
     "table_caption": {"alignment": "center", "first_line_indent_cm": 0, "keep_with_next": true},
     "figure_caption": {"alignment": "center", "first_line_indent_cm": 0},
+    "listing_caption": {"alignment": "center", "first_line_indent_cm": 0, "keep_with_next": true},
+    "code": {"font_name": "Consolas", "alignment": "left", "line_spacing": 1, "first_line_indent_cm": 0, "space_before_pt": 0, "space_after_pt": 0, "suppress_hyphenation": true},
     "form": {"alignment": "left", "line_spacing": 1, "first_line_indent_cm": 0, "space_before_pt": 0, "space_after_pt": 0},
     "formula": {"alignment": "left", "first_line_indent_cm": 0, "space_before_pt": 12, "space_after_pt": 12},
+    "formula_explanation": {"alignment": "left", "first_line_indent_cm": 0},
     "toc_entry": {"alignment": "left", "first_line_indent_cm": 0, "keep_together": true},
     "appendix_label": {"alignment": "right", "first_line_indent_cm": 0, "keep_with_next": true},
     "bibliography": {},
@@ -45,7 +48,16 @@
     "page_number": {"alignment": "center", "first_line_indent_cm": 0, "space_before_pt": 0, "space_after_pt": 0}
   },
   "inline": {"code_font_name": "Consolas", "link_color": "#195789", "link_underline": true},
-  "lists": {"indent_cm": 1.27, "level_indent_cm": 1.27, "hanging_cm": 0.635, "bullet": "•", "number_suffix": "."},
+  "lists": {
+    "indent_cm": 1.27,
+    "level_indent_cm": 1.27,
+    "hanging_cm": 0.635,
+    "bullet": "•",
+    "number_format": "decimal",
+    "number_suffix": ".",
+    "letter_alphabet": "abcdefghijklmnopqrstuvwxyz",
+    "letter_suffix": ")"
+  },
   "tables": {"borders": "grid"},
   "figures": {"width_inches": 6, "alignment": "center"}
 }

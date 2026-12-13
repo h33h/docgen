@@ -20,9 +20,14 @@ def _read_blocks(path: Path, variables: dict, metrics: dict, *, tables, section)
             from .markdown import markdown_blocks
 
             blocks = markdown_blocks(read_text(path), tables=tables, section=section)
+            expanded = [
+                block if block.get("type") == "code" else expand(block, variables, metrics)
+                for block in blocks
+            ]
         else:
             blocks = read_json(path)
-        return _BLOCKS.validate_python(expand(blocks, variables, metrics))
+            expanded = expand(blocks, variables, metrics)
+        return _BLOCKS.validate_python(expanded)
     except ValidationError as error:
         raise validation_error(path, error) from error
     except ValueError as error:

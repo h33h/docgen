@@ -8,11 +8,11 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from docgen.components import validate_components
-from docgen.project.files import inherit, read_json, validation_error
+from docgen.project.files import inherit, read_json, read_text, validation_error
 from docgen.project.inputs import prepare
 
 from .citations import FOOTNOTE_PATTERN, iter_citation_ids, iter_citation_text
-from .document import DocumentConfig
+from .document import CodeBlock, ContentSection, DocumentConfig, section_blocks
 from .document_style import DocumentStyleProfile
 from .images import validate_image
 from .numbering import plan_document
@@ -74,6 +74,37 @@ def _resolve_images(config: ProjectConfig, root: Path, target_kind: str) -> Proj
     return config.model_copy(update={"resources": resources})
 
 
+def _resolve_code_blocks(config: DocumentConfig, root: Path) -> DocumentConfig:
+    sections = []
+    changed = False
+    for section in config.sections:
+        if not isinstance(section, ContentSection) or not section.content:
+            sections.append(section)
+            continue
+        blocks = []
+        section_changed = False
+        for block in section.content:
+            if isinstance(block, CodeBlock) and block.content_file is not None:
+                path = resolve_project_path(root, block.content_file)
+                if not path.is_file():
+                    raise ConfigLoadError(f"code file not found: {path}")
+                try:
+                    text = read_text(path)
+                except UnicodeDecodeError as error:
+                    raise ConfigLoadError(f"code file is not UTF-8: {path}") from error
+                block = CodeBlock.model_validate(
+                    {**block.model_dump(exclude={"content_file", "code"}), "code": text}
+                )
+                section_changed = True
+            blocks.append(block)
+        if section_changed:
+            changed = True
+            sections.append(section.model_copy(update={"content": blocks}))
+        else:
+            sections.append(section)
+    return config.model_copy(update={"sections": sections}) if changed else config
+
+
 def _validate_document(config: DocumentConfig, linked: bool, metrics: dict):
     known = {reference.id for reference in config.references}
     for text in iter_citation_text(config):
@@ -102,10 +133,22 @@ def _document_resolver(document: DocumentConfig):
 
 def _resolve_resource_captions(document: DocumentConfig) -> DocumentConfig:
     resolve = _document_resolver(document)
-    tables = [
-        table.model_copy(update={"caption": resolve(table.caption)}) if table.caption else table
-        for table in document.resources.tables
-    ]
+    used_tables = {
+        block.ref
+        for section in document.sections
+        for block in section_blocks(section)
+        if block.type == "table"
+    }
+    tables = []
+    for table in document.resources.tables:
+        updates = {}
+        if table.caption:
+            updates["caption"] = resolve(table.caption)
+        if table.id in used_tables:
+            if table.headers is not None:
+                updates["headers"] = [resolve(cell) for cell in table.headers]
+            updates["rows"] = [[resolve(cell) for cell in row] for row in table.rows]
+        tables.append(table.model_copy(update=updates) if updates else table)
     figures = [
         figure.model_copy(update={"caption": resolve(figure.caption)}) if figure.caption else figure
         for figure in document.resources.figures
@@ -191,6 +234,7 @@ def _load(source: Path, *, linked=False, charts_only=False) -> LoadedProject:
         if isinstance(config, DocumentConfig):
             from docgen.project.statistics import expand_counts
 
+            config = _resolve_code_blocks(config, root)
             config = expand_counts(config)
             _validate_document(config, linked or charts_only, metrics)
         else:

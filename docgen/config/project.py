@@ -5,17 +5,17 @@ from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
-from .common import StrictModel
+from .common import RootConfigModel
 from .rules import RuleSet
 
 
-class ProjectBase(StrictModel):
+class ProjectBase(RootConfigModel):
     base_template: Path | None = None
     variables: dict[str, Any] = Field(default_factory=dict)
     rules: list[RuleSet] = Field(default_factory=list)
 
 
-class Workspace(StrictModel):
+class Workspace(RootConfigModel):
     kind: Literal["project"]
     document: Path | None = None
     presentation: Path | None = None
