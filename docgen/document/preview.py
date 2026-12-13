@@ -12,8 +12,10 @@ from docgen.config.document import (
     ContentSection,
     DocumentConfig,
     FigureBlock,
+    FigureGroupBlock,
     FormBlock,
     FormulaBlock,
+    GlossarySection,
     HeadingBlock,
     NumberedListBlock,
     PageBreakBlock,
@@ -172,18 +174,24 @@ class _Preview:
                     f' rowspan="{merge.row_span}"' if merge.row_span > 1 else ""
                 ) + (f' colspan="{merge.column_span}"' if merge.column_span > 1 else "")
             for r, row in enumerate(part.rows):
-                tag = "th" if r == 0 and resource.headers else "td"
+                is_header = r < part.header_rows
+                is_col_num = r == part.column_number_row
+                tag = "th" if is_header else "td"
                 result.append("<tr>")
                 for c, value in enumerate(row):
                     attrs = attributes.get((r, c), "")
                     if attrs is None:
                         continue
-                    if node.column_alignments:
+                    if is_col_num:
+                        attrs += ' class="col-number" style="text-align:center"'
+                    elif node.column_alignments:
                         attrs += f' style="text-align:{node.column_alignments[c].value}"'
-                    rendered = self.inline(value, markup, math) if value else ""
+                    rendered = escape(value) if is_col_num else (self.inline(value, markup, math) if value else "")
                     result.append(f"<{tag}{attrs}>{rendered}</{tag}>")
                 result.append("</tr>")
             result.append("</table>")
+        if node.note:
+            result.append(f'<p class="block-note">{self.inline(node.note, markup, math)}</p>')
         return "".join(result)
 
     def code(self, node: CodeBlock) -> str:
@@ -235,9 +243,30 @@ class _Preview:
             resource = self.resources.figure(node.ref)
             caption = self.text(self.plan.caption(node, resource.caption))
             width = node.width_inches or resource.width_inches or self.profile.figures.width_inches
+            note = f'<p class="block-note">{self.inline(node.note)}</p>' if node.note else ""
             return (
                 f'<figure><img src="{escape(self.image(node.ref))}" alt="{caption}" style="width:{width:g}in">'
-                f"<figcaption>{caption}</figcaption></figure>{chart_details(resource)}"
+                f"<figcaption>{caption}</figcaption></figure>{note}{chart_details(resource)}"
+            )
+        if isinstance(node, FigureGroupBlock):
+            columns = min(node.columns, len(node.subfigures))
+            items = []
+            details = []
+            for idx, sub in enumerate(node.subfigures):
+                resource = self.resources.figure(sub.ref)
+                sub_caption = self.text(self.plan.subfigure_caption(node, idx, resource.caption))
+                items.append(
+                    f'<figure class="subfigure"><img src="{escape(self.image(sub.ref))}" alt="{sub_caption}">'
+                    f"<figcaption>{sub_caption}</figcaption></figure>"
+                )
+                details.append(chart_details(resource))
+            caption = self.text(self.plan.caption(node))
+            note = f'<p class="block-note">{self.inline(node.note)}</p>' if node.note else ""
+            cap_html = f"<figcaption>{caption}</figcaption>" if caption else ""
+            return (
+                f'<figure class="figure-group">'
+                f'<div class="subfigure-grid" style="grid-template-columns:repeat({columns},1fr)">'
+                f'{"".join(items)}</div>{cap_html}</figure>{note}{"".join(details)}'
             )
         if isinstance(node, TableBlock):
             return self.table(node)
@@ -287,7 +316,12 @@ class _Preview:
                     parts.append(self.heading(section, section.title, section.level, section.include_in_toc))
                 else:
                     parts.append(
-                        self.heading(section, section.title, 1, isinstance(section, BibliographySection))
+                        self.heading(
+                            section,
+                            section.title,
+                            1,
+                            isinstance(section, (BibliographySection, GlossarySection)),
+                        )
                     )
             if isinstance(section, TocSection):
                 parts.append(section)
@@ -296,6 +330,20 @@ class _Preview:
                     prefix = section.prefix.format(number=number)
                     entry = self.config.bibliography_style.format_entry(item)
                     parts.append(f'<p class="bibliography">{escape(prefix + entry)}</p>')
+            elif isinstance(section, GlossarySection):
+                entries = section.ordered_entries()
+                if section.layout == "table":
+                    rows = "".join(
+                        f"<tr><td>{self.text(entry.term)}</td><td>{self.inline(entry.definition)}</td></tr>"
+                        for entry in entries
+                    )
+                    parts.append(f'<table class="resource glossary-table"><tbody>{rows}</tbody></table>')
+                else:
+                    items = "".join(
+                        f"<dt>{self.text(entry.term)}</dt><dd>{self.inline(entry.definition)}</dd>"
+                        for entry in entries
+                    )
+                    parts.append(f'<dl class="glossary">{items}</dl>')
             elif isinstance(section, ContentSection):
                 parts.extend(self.block(node) for node in section.content or [])
             else:

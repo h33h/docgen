@@ -116,7 +116,7 @@ class BlockRendererRegistry:
 
     @classmethod
     def render(cls, block: ContentBlock, context: RenderContext) -> None:
-        if context.text_only and block.type in {"figure", "table"}:
+        if context.text_only and block.type in {"figure", "figure_group", "table"}:
             return
         renderer = cls._renderers.get(block.type)
         if renderer is None:

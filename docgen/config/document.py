@@ -112,8 +112,11 @@ class TableBlock(DocumentNode):
     type: Literal["table"]
     ref: str
     caption: str | None = None
+    note: str | None = None
     markup: Literal["markdown"] | None = None
     math: MathFormat | None = None
+    number_columns: bool = False
+    repeat_column_numbers: bool = False
     rows_per_page: PositiveInt | None = None
     break_before_rows: list[PositiveInt] = Field(default_factory=list)
     column_alignments: list[Alignment] | None = None
@@ -126,6 +129,8 @@ class TableBlock(DocumentNode):
 
     @model_validator(mode="after")
     def split_options(self):
+        if self.repeat_column_numbers and not self.number_columns:
+            raise ValueError("repeat_column_numbers requires number_columns")
         if self.rows_per_page and self.break_before_rows:
             raise ValueError("cannot combine rows_per_page and break_before_rows")
         if self.break_before_rows != sorted(set(self.break_before_rows)):
@@ -152,6 +157,8 @@ class TableBlock(DocumentNode):
         math = self.effective_math(table)
         if markup or math:
             cells = [*(table.headers or []), *(cell for row in table.rows for cell in row)]
+            if self.note:
+                cells.append(self.note)
             for cell in cells:
                 validate_inline_syntax(cell, markup, math)
 
@@ -161,7 +168,35 @@ class FigureBlock(DocumentNode):
     native: bool = False
     ref: str
     caption: str | None = None
+    note: str | None = None
     width_inches: PositiveNumber | None = None
+
+
+class Subfigure(StrictModel):
+    id: str | None = Field(default=None, pattern=r"^[\w.-]+$")
+    ref: str
+    caption: str | None = None
+    native: bool = False
+    width_inches: PositiveNumber | None = None
+
+
+class FigureGroupBlock(DocumentNode):
+    type: Literal["figure_group"]
+    subfigures: list[Subfigure] = Field(min_length=2)
+    columns: PositiveInt = 2
+    caption: str | None = None
+    note: str | None = None
+    width_inches: PositiveNumber | None = None
+    alphabet: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def valid_alphabet(self):
+        if self.alphabet is not None:
+            if not self.alphabet.isalpha() or len(set(self.alphabet)) != len(self.alphabet):
+                raise ValueError("subfigure alphabet must contain unique letters")
+            if len(self.subfigures) > len(self.alphabet):
+                raise ValueError("not enough letters in subfigure alphabet")
+        return self
 
 
 class PageBreakBlock(DocumentNode):
@@ -291,6 +326,7 @@ ContentBlock = Annotated[
     | NumberedListBlock
     | TableBlock
     | FigureBlock
+    | FigureGroupBlock
     | FormulaBlock
     | CodeBlock
     | FormBlock
@@ -385,8 +421,39 @@ class BibliographySection(SectionBase):
         return self
 
 
+class GlossaryEntry(StrictModel):
+    term: Annotated[str, Field(pattern=r"\S")]
+    definition: Annotated[str, Field(pattern=r"\S")]
+
+
+class GlossarySection(SectionBase):
+    type: Literal["glossary"]
+    title: str | None = "Glossary"
+    entries: list[GlossaryEntry] | Path = Field(default_factory=list)
+    sort: Literal["none", "alphabetical"] = "alphabetical"
+    layout: Literal["list", "table"] = "list"
+
+    @model_validator(mode="after")
+    def unique_terms(self):
+        if isinstance(self.entries, list):
+            seen: set[str] = set()
+            for entry in self.entries:
+                key = entry.term.strip().casefold()
+                if key in seen:
+                    raise ValueError(f"duplicate glossary term: {entry.term}")
+                seen.add(key)
+        return self
+
+    def ordered_entries(self) -> list[GlossaryEntry]:
+        if not isinstance(self.entries, list):
+            raise ValueError("glossary entries must be resolved by load_project")
+        if self.sort == "alphabetical":
+            return sorted(self.entries, key=lambda entry: entry.term.strip().casefold())
+        return list(self.entries)
+
+
 DocumentSection = Annotated[
-    ContentSection | TocSection | BibliographySection,
+    ContentSection | TocSection | BibliographySection | GlossarySection,
     Field(discriminator="type"),
 ]
 DocumentSection = extend("section", SectionBase, DocumentSection)
@@ -416,12 +483,19 @@ class DocumentNumbering(StrictModel):
     appendix_label: str = "Приложение"
     separator: str = " – "
     alphabet: str = Field(default="АБВГДЕЖИКЛМНПРСТУФХЦШЩЭЮЯ", min_length=1)
+    subfigure_alphabet: str = Field(default="абвгдежиклмнпрстуфхцшщэюя", min_length=1)
+    subfigure_label_suffix: str = ")"
+    subfigure_ref_separator: str = ""
     single_global: bool = False
 
     @model_validator(mode="after")
     def unique_letters(self):
         if not self.alphabet.isalpha() or len(set(self.alphabet)) != len(self.alphabet):
             raise ValueError("appendix alphabet must contain unique letters")
+        if not self.subfigure_alphabet.isalpha() or len(set(self.subfigure_alphabet)) != len(
+            self.subfigure_alphabet
+        ):
+            raise ValueError("subfigure alphabet must contain unique letters")
         return self
 
 
@@ -469,4 +543,10 @@ class DocumentConfig(ProjectBase):
                         raise ValueError(f"unknown figure resource: {block.ref}")
                     if block.native and figures[block.ref].type not in NATIVE_CHARTS:
                         raise ValueError(f"unsupported native chart resource: {block.ref}")
+                if isinstance(block, FigureGroupBlock):
+                    for sub in block.subfigures:
+                        if sub.ref not in figures:
+                            raise ValueError(f"unknown figure resource: {sub.ref}")
+                        if sub.native and figures[sub.ref].type not in NATIVE_CHARTS:
+                            raise ValueError(f"unsupported native chart resource: {sub.ref}")
         return self

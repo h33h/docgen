@@ -83,6 +83,19 @@ def _require_finite_span(values: list[float] | tuple[float, ...], message: str =
         raise ValueError(message)
 
 
+NonNegativeFiniteFloat = Annotated[FiniteFloat, Field(ge=0)]
+ErrorValues = Annotated[list[NonNegativeFiniteFloat], Field(min_length=1)]
+
+
+class ReferenceLine(StrictModel):
+    axis: Literal["x", "y"] = "y"
+    value: FiniteFloat
+    label: str | None = None
+    color: Color | None = None
+    style: Literal["solid", "dashed", "dotted", "dashdot"] = "dashed"
+    width: PositiveNumber = 1.2
+
+
 class ChartOptions(ChartStyle):
     show_values: bool = True
     grid: bool = False
@@ -92,6 +105,8 @@ class ChartOptions(ChartStyle):
     ylim: tuple[FiniteFloat, FiniteFloat] | None = None
     value_decimals: Precision | None = None
     value_suffix: str = ""
+    reference_lines: list[ReferenceLine] = Field(default_factory=list)
+    error_bars: ErrorValues | dict[Column, ErrorValues] | None = None
 
     @model_validator(mode="after")
     def limits_increase(self):
@@ -106,6 +121,21 @@ class ChartOptions(ChartStyle):
 
 class MultiSeriesOptions(ChartOptions):
     legend: Literal["best", "upper left", "upper right", "lower left", "lower right", "off"] = "best"
+
+
+class ComboOptions(MultiSeriesOptions):
+    secondary_ylabel: str | None = None
+    secondary_ylim: tuple[FiniteFloat, FiniteFloat] | None = None
+    secondary_axis: bool = False
+
+    @model_validator(mode="after")
+    def secondary_limits_increase(self):
+        if self.secondary_ylim:
+            if self.secondary_ylim[0] >= self.secondary_ylim[1]:
+                raise ValueError("secondary_ylim axis limits must increase")
+            if not isfinite(self.secondary_ylim[1] - self.secondary_ylim[0]):
+                raise ValueError("secondary_ylim range must be finite")
+        return self
 
 
 class PieOptions(ChartStyle):
@@ -145,15 +175,35 @@ class BarFigure(CategoryFigure):
     type: Literal["bar"]
     options: ChartOptions = Field(default_factory=ChartOptions)
 
+    @model_validator(mode="after")
+    def valid_error_bars(self):
+        if self.options.error_bars is not None:
+            if not isinstance(self.options.error_bars, list) or len(self.options.error_bars) != len(self.values):
+                raise ValueError("bar error_bars must be a list matching values length")
+        return self
+
 
 class HorizontalBarFigure(CategoryFigure):
     type: Literal["horizontal_bar"]
     options: ChartOptions = Field(default_factory=ChartOptions)
 
+    @model_validator(mode="after")
+    def no_error_bars(self):
+        if self.options.error_bars is not None:
+            raise ValueError("error_bars is not supported for horizontal_bar")
+        return self
+
 
 class LineFigure(CategoryFigure):
     type: Literal["line"]
     options: ChartOptions = Field(default_factory=ChartOptions)
+
+    @model_validator(mode="after")
+    def valid_error_bars(self):
+        if self.options.error_bars is not None:
+            if not isinstance(self.options.error_bars, list) or len(self.options.error_bars) != len(self.values):
+                raise ValueError("line error_bars must be a list matching values length")
+        return self
 
 
 class AnalysisFigure(CategoryFigure):
@@ -165,6 +215,8 @@ class AnalysisFigure(CategoryFigure):
         from itertools import accumulate
         from math import isfinite
 
+        if self.options.error_bars is not None:
+            raise ValueError(f"error_bars is not supported for {self.type}")
         if self.type == "pareto" and (min(self.values) < 0 or max(self.values) == 0):
             raise ValueError("Pareto values must be nonnegative with a positive total")
         if self.type == "waterfall" and not all(map(isfinite, accumulate(self.values))):
@@ -200,7 +252,7 @@ Labels = Annotated[list[str], Field(min_length=1)]
 
 
 class MultiSeriesFigure(ChartBase):
-    type: Literal["grouped_bar", "stacked_bar"]
+    type: Literal["grouped_bar", "stacked_bar", "multi_line"]
     options: MultiSeriesOptions = Field(default_factory=MultiSeriesOptions)
     labels: Labels
     series: dict[Column, Numbers] = Field(min_length=1)
@@ -214,6 +266,16 @@ class MultiSeriesFigure(ChartBase):
             raise ValueError("figure colors must match series")
         all_values = [value for values in self.series.values() for value in values]
         _require_finite_span(all_values)
+        if self.options.error_bars is not None:
+            if self.type == "stacked_bar":
+                raise ValueError("error_bars is not supported for stacked_bar")
+            if not isinstance(self.options.error_bars, dict):
+                raise ValueError(f"{self.type} error_bars must map series names to error lists")
+            for key, errs in self.options.error_bars.items():
+                if key not in self.series:
+                    raise ValueError(f"error_bars references unknown series {key!r}")
+                if len(errs) != len(self.labels):
+                    raise ValueError(f"error_bars for {key!r} must match labels length")
         if self.type == "stacked_bar":
             pos = [0.0] * len(self.labels)
             neg = [0.0] * len(self.labels)
@@ -231,6 +293,47 @@ class MultiSeriesFigure(ChartBase):
         return self
 
 
+class ComboFigure(ChartBase):
+    type: Literal["combo"]
+    options: ComboOptions = Field(default_factory=ComboOptions)
+    labels: Labels
+    bars: Numbers | dict[Column, Numbers]
+    line: Numbers | dict[Column, Numbers]
+    bar_label: str | None = None
+    line_label: str | None = None
+    colors: list[Color] | None = None
+
+    def bar_series(self) -> dict[str, list[float]]:
+        if isinstance(self.bars, dict):
+            return dict(self.bars)
+        return {self.bar_label or self.options.ylabel or "Bars": list(self.bars)}
+
+    def line_series(self) -> dict[str, list[float]]:
+        if isinstance(self.line, dict):
+            return dict(self.line)
+        return {self.line_label or self.options.secondary_ylabel or "Line": list(self.line)}
+
+    @model_validator(mode="after")
+    def combo_lengths_match(self):
+        if self.options.error_bars is not None:
+            raise ValueError("error_bars is not supported for combo")
+        if isinstance(self.bars, dict) and not self.bars:
+            raise ValueError("combo bars must not be empty")
+        if isinstance(self.line, dict) and not self.line:
+            raise ValueError("combo line must not be empty")
+        bars = self.bar_series()
+        lines = self.line_series()
+        for values in (*bars.values(), *lines.values()):
+            if len(values) != len(self.labels):
+                raise ValueError("combo bars and line must match labels length")
+        _require_finite_span([v for values in bars.values() for v in values])
+        _require_finite_span([v for values in lines.values() for v in values])
+        total_series = len(bars) + len(lines)
+        if self.colors is not None and len(self.colors) != total_series:
+            raise ValueError("combo colors must match total bar and line series count")
+        return self
+
+
 class ScatterFigure(ChartBase):
     type: Literal["scatter"]
     x: Numbers
@@ -238,6 +341,8 @@ class ScatterFigure(ChartBase):
 
     @model_validator(mode="after")
     def axes_match(self):
+        if self.options.error_bars is not None:
+            raise ValueError("error_bars is not supported for scatter")
         if len(self.x) != len(self.y):
             raise ValueError("scatter x and y must have equal length")
         _require_finite_span(self.x)
@@ -252,6 +357,8 @@ class HistogramFigure(ChartBase):
 
     @model_validator(mode="after")
     def valid_histogram_range(self):
+        if self.options.error_bars is not None:
+            raise ValueError("error_bars is not supported for histogram")
         lo, hi = min(self.values), max(self.values)
         span = hi - lo
         if not isfinite(span):
@@ -269,6 +376,8 @@ class BoxPlotFigure(ChartBase):
 
     @model_validator(mode="after")
     def valid_boxplot_range(self):
+        if self.options.error_bars is not None:
+            raise ValueError("error_bars is not supported for boxplot")
         _require_finite_span([value for values in self.series.values() for value in values])
         return self
 
@@ -281,6 +390,8 @@ class HeatmapFigure(ChartBase):
 
     @model_validator(mode="after")
     def matrix_matches(self):
+        if self.options.error_bars is not None:
+            raise ValueError("error_bars is not supported for heatmap")
         if len(self.rows) != len(self.values) or any(len(row) != len(self.columns) for row in self.values):
             raise ValueError("heatmap dimensions must match row and column labels")
         _require_finite_span([value for row in self.values for value in row])
@@ -295,6 +406,8 @@ class GanttFigure(ChartBase):
 
     @model_validator(mode="after")
     def lengths_match(self):
+        if self.options.error_bars is not None:
+            raise ValueError("error_bars is not supported for gantt")
         if not len(self.labels) == len(self.starts) == len(self.durations):
             raise ValueError("gantt starts and durations must match labels")
         ends = [start + duration for start, duration in zip(self.starts, self.durations)]
@@ -365,15 +478,113 @@ class StructureFigure(StrictModel):
         return self
 
 
+class SequenceParticipant(StrictModel):
+    id: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+    kind: Literal["participant", "actor"] = "participant"
+
+
+class SequenceMessage(StrictModel):
+    kind: Literal["message"] = "message"
+    from_id: str = Field(alias="from", min_length=1)
+    to_id: str = Field(alias="to", min_length=1)
+    text: str = ""
+    style: Literal["solid", "dashed"] = "solid"
+
+
+class SequenceNote(StrictModel):
+    kind: Literal["note"] = "note"
+    position: Literal["left_of", "right_of", "over"]
+    participants: list[str] = Field(min_length=1, max_length=2)
+    text: str = Field(min_length=1)
+
+
+SequenceEvent = Annotated[SequenceMessage | SequenceNote, Field(discriminator="kind")]
+
+
+class SequenceFigure(StrictModel):
+    id: str
+    type: Literal["sequence"]
+    participants: list[SequenceParticipant] = Field(min_length=1)
+    events: list[SequenceEvent] = Field(min_length=1)
+    caption: str | None = None
+    title: str | None = None
+    width_inches: PositiveNumber | None = None
+    options: ChartStyle = Field(default_factory=ChartStyle)
+
+    @model_validator(mode="after")
+    def sequence_is_consistent(self):
+        ids = [p.id for p in self.participants]
+        if len(ids) != len(set(ids)):
+            raise ValueError("duplicate sequence participant id")
+        known = set(ids)
+        for event in self.events:
+            if isinstance(event, SequenceMessage):
+                if event.from_id not in known or event.to_id not in known:
+                    raise ValueError("sequence message references unknown participant")
+            else:
+                if any(p not in known for p in event.participants):
+                    raise ValueError("sequence note references unknown participant")
+                if event.position != "over" and len(event.participants) != 1:
+                    raise ValueError("left_of/right_of sequence notes take one participant")
+        return self
+
+
+class ErAttribute(StrictModel):
+    data_type: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    keys: list[Literal["PK", "FK", "UK"]] = Field(default_factory=list)
+    comment: str | None = None
+
+
+class ErEntity(StrictModel):
+    name: str = Field(min_length=1)
+    attributes: list[ErAttribute] = Field(default_factory=list)
+
+
+class ErRelation(StrictModel):
+    left: str = Field(min_length=1)
+    right: str = Field(min_length=1)
+    left_cardinality: Literal["||", "|o", "o|", "}|", "|{", "}o", "o{"]
+    right_cardinality: Literal["||", "|o", "o|", "}|", "|{", "}o", "o{"]
+    style: Literal["solid", "dashed"] = "solid"
+    label: str = ""
+
+
+class ErFigure(StrictModel):
+    id: str
+    type: Literal["er"]
+    entities: list[ErEntity] = Field(min_length=1)
+    relations: list[ErRelation] = Field(default_factory=list)
+    caption: str | None = None
+    title: str | None = None
+    width_inches: PositiveNumber | None = None
+    options: ChartStyle = Field(default_factory=ChartStyle)
+
+    @model_validator(mode="after")
+    def er_is_consistent(self):
+        names = [e.name for e in self.entities]
+        if len(names) != len(set(names)):
+            raise ValueError("duplicate ER entity name")
+        known = set(names)
+        for rel in self.relations:
+            if rel.left not in known or rel.right not in known:
+                raise ValueError("ER relation references unknown entity")
+        return self
+
+
 FigureResource = Annotated[
     ImageFigure
     | BarFigure
     | HorizontalBarFigure
     | PieFigure
     | StructureFigure
+    | SequenceFigure
+    | ErFigure
     | LineFigure
     | AnalysisFigure
     | MultiSeriesFigure
+    | ComboFigure
     | ScatterFigure
     | HistogramFigure
     | BoxPlotFigure
@@ -430,10 +641,21 @@ class PieBinding(DatasetChart):
 
 
 class MultiSeriesBinding(DatasetChart):
-    type: Literal["grouped_bar", "stacked_bar"]
+    type: Literal["grouped_bar", "stacked_bar", "multi_line"]
     options: MultiSeriesOptions = Field(default_factory=MultiSeriesOptions)
     labels: Column
     series: dict[Column, Column] = Field(min_length=1)
+    colors: list[Color] | None = None
+
+
+class ComboBinding(DatasetChart):
+    type: Literal["combo"]
+    options: ComboOptions = Field(default_factory=ComboOptions)
+    labels: Column
+    bars: Column
+    line: Column
+    bar_label: str | None = None
+    line_label: str | None = None
     colors: list[Color] | None = None
 
 
@@ -477,6 +699,7 @@ FigureBinding = Annotated[
     CategoryBinding
     | PieBinding
     | MultiSeriesBinding
+    | ComboBinding
     | BoxPlotBinding
     | ScatterBinding
     | HistogramBinding

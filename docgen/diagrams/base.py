@@ -48,6 +48,9 @@ def palette(resource):
     return getattr(resource, "colors", None) or resource.options.palette
 
 
+_LINE_STYLES = {"solid": "-", "dashed": "--", "dotted": ":", "dashdot": "-."}
+
+
 def apply_axes_options(axes, resource) -> None:
     if resource.title:
         axes.set_title(resource.title)
@@ -64,6 +67,50 @@ def apply_axes_options(axes, resource) -> None:
         if options.grid:
             axis = "x" if resource.type in ("horizontal_bar", "gantt") else "y"
             axes.grid(axis=axis, alpha=0.3)
+        for ref_line in options.reference_lines:
+            color = "black" if options.monochrome else (ref_line.color or foreground(options))
+            linestyle = _LINE_STYLES[ref_line.style]
+            if ref_line.axis == "y":
+                axes.axhline(
+                    ref_line.value,
+                    color=color,
+                    linestyle=linestyle,
+                    linewidth=ref_line.width,
+                    zorder=4,
+                )
+                if ref_line.label:
+                    axes.text(
+                        0.99,
+                        ref_line.value,
+                        ref_line.label,
+                        transform=axes.get_yaxis_transform(),
+                        ha="right",
+                        va="bottom",
+                        color=color,
+                        fontsize=max(7, (options.font_size_pt or 10) - 1),
+                        zorder=5,
+                    )
+            else:
+                axes.axvline(
+                    ref_line.value,
+                    color=color,
+                    linestyle=linestyle,
+                    linewidth=ref_line.width,
+                    zorder=4,
+                )
+                if ref_line.label:
+                    axes.text(
+                        ref_line.value,
+                        0.98,
+                        ref_line.label,
+                        transform=axes.get_xaxis_transform(),
+                        ha="right",
+                        va="top",
+                        rotation=90,
+                        color=color,
+                        fontsize=max(7, (options.font_size_pt or 10) - 1),
+                        zorder=5,
+                    )
 
 
 def label(value: float, options: ChartOptions) -> str:

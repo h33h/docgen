@@ -176,6 +176,8 @@ def _slide_sources(document: DocumentConfig):
                 caption = block.get("caption", figure_captions[block["ref"]])
                 if caption:
                     block["caption"] = resolve(caption)
+            if block["type"] == "figure_group" and block.get("caption"):
+                block["caption"] = resolve(block["caption"])
             if block["type"] == "table":
                 caption = block.get("caption", table_captions[block["ref"]])
                 if caption:

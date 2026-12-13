@@ -25,12 +25,14 @@ STYLE_NAMES = {
     "listing_caption": "Docgen Listing Caption",
     "code": "Docgen Code Block",
     "bibliography": "Docgen Bibliography",
+    "glossary": "Docgen Glossary",
     "page_number": "Docgen Page Number",
     "appendix_label": "Docgen Appendix Label",
     "toc_entry": "Docgen Contents",
     "formula": "Docgen Formula",
     "formula_explanation": "Docgen Formula Explanation",
     "form": "Docgen Form",
+    "note": "Docgen Note",
     "footnote": "Docgen Footnote",
 }
 _ALIGNMENTS = {

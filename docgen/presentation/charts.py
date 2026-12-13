@@ -14,6 +14,7 @@ _CHART_TYPES = {
     "bar": XL_CHART_TYPE.COLUMN_CLUSTERED,
     "horizontal_bar": XL_CHART_TYPE.BAR_CLUSTERED,
     "line": XL_CHART_TYPE.LINE,
+    "multi_line": XL_CHART_TYPE.LINE,
     "grouped_bar": XL_CHART_TYPE.COLUMN_CLUSTERED,
     "stacked_bar": XL_CHART_TYPE.COLUMN_STACKED,
     "pie": XL_CHART_TYPE.PIE,
@@ -97,7 +98,7 @@ def _axes(chart, resource):
         if plot.has_data_labels:
             labels = plot.data_labels
             labels.show_value = True
-            if resource.type == "line":
+            if resource.type in ("line", "multi_line"):
                 labels.position = XL_DATA_LABEL_POSITION.ABOVE
             if options.value_decimals is not None or options.value_suffix:
                 digits = options.value_decimals
@@ -126,8 +127,9 @@ def _colors(chart, resource):
     if not colors:
         return
     palette_rgb = [RGBColor.from_string(to_hex(color)[1:]) for color in colors]
-    if resource.type == "line":
-        chart.series[0].format.line.color.rgb = palette_rgb[0]
+    if resource.type in ("line", "multi_line"):
+        for index, series in enumerate(chart.series):
+            series.format.line.color.rgb = palette_rgb[index % len(palette_rgb)]
         return
     if resource.type == "scatter":
         series = chart.series[0]

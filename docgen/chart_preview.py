@@ -32,6 +32,27 @@ def _data(figure):
     """Use resolved resource values so previews follow filtering and computations."""
     if isinstance(figure, models.MultiSeriesFigure):
         return ["Категория", *figure.series], zip(figure.labels, *figure.series.values())
+    if isinstance(figure, models.ComboFigure):
+        all_series = {**figure.bar_series(), **figure.line_series()}
+        return ["Категория", *all_series], zip(figure.labels, *all_series.values())
+    if isinstance(figure, models.SequenceFigure):
+        labels = {p.id: p.label for p in figure.participants}
+        rows = []
+        for event in figure.events:
+            if isinstance(event, models.SequenceMessage):
+                rows.append((labels[event.from_id], labels[event.to_id], event.text))
+            else:
+                target = ", ".join(labels[p] for p in event.participants)
+                rows.append((f"Заметка ({event.position})", target, event.text))
+        return ["Источник", "Получатель", "Событие"], rows
+    if isinstance(figure, models.ErFigure):
+        rows = [
+            (rel.left, f"{rel.left_cardinality}..{rel.right_cardinality}", rel.right, rel.label)
+            for rel in figure.relations
+        ]
+        if not rows:
+            rows = [(e.name, "", "", ", ".join(a.name for a in e.attributes)) for e in figure.entities]
+        return ["Сущность", "Связь", "Цель", "Описание"], rows
     if isinstance(figure, models.PieFigure):
         # Normalize before adding to avoid overflow on very large finite values.
         peak = max(figure.values)

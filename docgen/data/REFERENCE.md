@@ -2,7 +2,7 @@
 
 [Home](../../README.md) · **English** · [Русский](REFERENCE.ru.md)
 
-Load structured data from inline JSON, CSV, JSON, or Excel, compute unit-checked metrics, and render 15+ chart types or offline Mermaid flowcharts — shared identically across Word documents, PowerPoint decks, and standalone chart projects.
+Load structured data from inline JSON, CSV, JSON, or Excel, compute unit-checked metrics, and render 17+ chart types or offline Mermaid diagrams (flowcharts, sequence, ER) — shared identically across Word documents, PowerPoint decks, and standalone chart projects.
 
 **On this page:**
 [Quick example](#quick-example) · [Input data](#input-data) · [Metrics & units](#metrics) · [Chart types & bindings](#resource-bindings) · [Chart appearance](#chart-appearance) · [Mermaid flowcharts](#mermaid-flowcharts) · [Batch export](#batch-export)
@@ -99,6 +99,8 @@ Reference calculated values anywhere in prose, chart titles, or slides using pla
 |---|---|---|
 | `{{metric:change}}` | `-37.8` | Keeps underlying numeric value for downstream formulas |
 | `{{metric:change\|comma}}` | `-37,8` | Decimal comma display (useful for Russian/European text) |
+| `{{metric:delta\|+comma:.1f}}` | `+12,3` | Combinable safe modifiers: `+` (explicit plus), `comma` (decimal comma), `space` (`\u00a0` thousands separator), and `.Nf` (fixed decimals `0`–`15`) |
+| `{{metric:total\|space:comma:.2f}}` | `12\u00a0345,60` | Non-breaking space thousands separator with fixed precision |
 | `{{author.name}}` or `{{var:author.name}}` | Variable value | Nested dot paths into `variables` |
 | `{{upper:title}}` | Uppercase string | Uppercase transform for variables |
 
@@ -144,7 +146,8 @@ Give every entry in `resources.tables` or `resources.figures` a unique `id` with
 | `waterfall` | `labels`, `values` | Signed sequential deltas from zero in input order |
 | `pareto` | `labels`, `values` | Descending bars + cumulative % line (nonnegative values, positive total) |
 | `pie`, `donut` | `labels`, `values` | Part-to-whole shares (nonnegative counts, positive total) |
-| `grouped_bar`, `stacked_bar` | `labels`, `series` | Multiple series per category |
+| `grouped_bar`, `stacked_bar`, `multi_line` | `labels`, `series` | Multiple series per category (`multi_line` also supports native editable Word/PowerPoint charts) |
+| `combo` | `labels`, `bars`, `line` | Bars + line overlay; optional `bar_label`, `line_label`, `options.secondary_ylabel`, `options.secondary_ylim` for a secondary Y axis |
 | `scatter` | `x`, `y` | Paired numeric observations |
 | `histogram` | `values`, optional `bins` | Numeric distribution (`10` bins by default) |
 | `boxplot` | `series` | Named numeric samples (inline arrays may differ in length) |
@@ -152,7 +155,8 @@ Give every entry in `resources.tables` or `resources.figures` a unique `id` with
 | `gantt` | `labels`, `starts`, `durations` | Task schedules with numeric starts and positive durations |
 | `auto` | `dataset`, `purpose` | Deterministic chart selection by analytical intent (see below) |
 | `structure` | `nodes`, `connections`, `options` | Directed graph with `manual`, `tree`, `grid`, or `force` layout |
-| `mermaid` | `source` or `path` | Offline flowchart import (see [Mermaid flowcharts](#mermaid-flowcharts)) |
+| `sequence`, `er` | `participants`/`events` or `entities`/`relations` | Offline sequence and entity-relationship diagrams (authored directly or parsed from `mermaid`) |
+| `mermaid` | `source` or `path` | Offline import for `flowchart`/`graph`, `sequenceDiagram`, and `erDiagram` (see [Mermaid flowcharts](#mermaid-flowcharts)) |
 
 #### Deterministic `auto` chart selection
 
@@ -176,9 +180,10 @@ Set shared chart styling via `chart_style` (inline object or JSON file path such
 | Typography | `font_name`, `font_size_pt` |
 | Colors | `palette`, `background_color`, `foreground_color` (text, axes, and connectors — ideal for dark backgrounds) |
 | Monochrome / transparency | `monochrome` (overrides explicit `colors` and `palette`), `transparent` |
-| Axes & grid | `xlabel`, `ylabel`, `grid`, increasing `xlim` / `ylim` pairs |
+| Axes & grid | `xlabel`, `ylabel`, `grid`, increasing `xlim` / `ylim` pairs (`combo` also accepts `secondary_ylabel`, `secondary_ylim`) |
+| Reference lines & error bars | `reference_lines` (`[{axis: "y" \| "x", value, label, color, style, width}]`) and `error_bars` (list for `bar`/`line`; per-series map for `grouped_bar`/`multi_line`) |
 | Value annotations | `show_values`, `value_decimals`, `value_suffix` |
-| Legends (multi-bar charts) | `legend`: `"best"`, `"off"`, or corner name such as `"upper left"` |
+| Legends (multi-series charts) | `legend`: `"best"`, `"off"`, or corner name such as `"upper left"` |
 | Pie & donut options | `show_percentages`, `start_angle`, `minimum_label_percent` |
 
 > [!NOTE]
@@ -188,7 +193,7 @@ Set shared chart styling via `chart_style` (inline object or JSON file path such
 
 ## Mermaid flowcharts
 
-Render flowcharts cleanly to PNG or SVG **without JavaScript, Node.js, or a browser** — `docgen` parses a deterministic subset directly into its `structure` renderer:
+Render flowcharts, sequence diagrams, and ER diagrams cleanly to PNG or SVG **without JavaScript, Node.js, or a browser** — `docgen` parses documented subsets directly into its `structure`, `sequence`, and `er` Matplotlib renderers:
 
 ![Mermaid JSON resource definition and rendered Matplotlib flowchart output](../../assets/mermaid-flowchart.png)
 
@@ -196,9 +201,11 @@ Render flowcharts cleanly to PNG or SVG **without JavaScript, Node.js, or a brow
 {"type": "mermaid", "id": "flow", "source": "flowchart LR\nA[Input] --> B{Validate}\nB -->|Yes| C((Render))\nB -->|No| D[Report]"}
 ```
 
-- **Supported syntax:** `graph` or `flowchart` header with direction `LR`, `TD`, or `TB`; newline or `;` separators; plain node IDs; rectangles `[Text]`, circles `((Text))`, diamonds `{Text}`; chained arrows `-->` with optional plain-text labels `-->|Label|`; standalone nodes.
+- **Flowcharts (`flowchart` / `graph`):** Direction `LR`, `TD`, or `TB`; newline or `;` separators; plain node IDs; rectangles `[Text]`, circles `((Text))`, diamonds `{Text}`; chained arrows `-->` with optional plain-text labels `-->|Label|`; standalone nodes.
+- **Sequence diagrams (`sequenceDiagram`):** `participant` / `actor` declarations (with optional `as Alias`), solid (`->>`, `->`) and dashed (`-->>`, `-->`) messages including self-messages, and `Note left of` / `Note right of` / `Note over` (1 or 2 participants).
+- **Entity-relationship diagrams (`erDiagram`):** Entity blocks with typed attributes (`PK`, `FK`, `UK`, optional quoted comment) and crow's-foot relationships (`||--o{`, `}|..|{`, `o|--||`, etc.) with solid `--` or dashed `..` connectors and labels.
 - **External files:** Use `"path": "diagrams/flow.mmd"` for UTF-8 `.mmd` or `.mermaid` files.
-- **Not supported:** Other Mermaid diagram languages (sequence, ER, etc.), custom CSS styles, HTML labels, directives, and click actions. For custom coordinates or complex graphs, use a manual `structure` figure.
+- **Not supported:** Other Mermaid diagram languages (`classDiagram`, `stateDiagram`, etc.), custom CSS styles, HTML labels, directives (`%%{...}%%`), and click actions. For custom coordinates or complex graphs, use a manual `structure` figure.
 
 ---
 

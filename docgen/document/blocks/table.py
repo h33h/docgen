@@ -26,12 +26,25 @@ def _repeat_header(row) -> None:
 @BlockRendererRegistry.register("table")
 def render_table(block: TableBlock, context: RenderContext) -> None:
     resource = context.resources.table(block.ref)
-    for part in table_parts(block, resource, context.plan):
+    parts = list(table_parts(block, resource, context.plan))
+    last_table = None
+    for part in parts:
         if part.caption or part.continued:
             p = context.doc.add_paragraph(context.resolve(part.caption), style=STYLE_NAMES["table_caption"])
             if part.continued:
                 p.paragraph_format.page_break_before = True
-        _render_part(part, block, context, resource)
+        last_table = _render_part(part, block, context, resource)
+    if block.note and last_table is not None:
+        for cell in last_table.rows[-1].cells:
+            for paragraph in cell.paragraphs:
+                paragraph.paragraph_format.keep_with_next = True
+        note = context.doc.add_paragraph(style=STYLE_NAMES["note"])
+        context.inline(
+            note,
+            block.note,
+            markup=block.effective_markup(resource),
+            math=block.effective_math(resource),
+        )
 
 
 def apply_table_borders(table, doc, borders: str) -> None:
@@ -51,7 +64,9 @@ def apply_table_borders(table, doc, borders: str) -> None:
         table._tbl.tblPr.insert_element_before(tbl_borders, "w:shd", "w:tblLayout", "w:tblCellMar", "w:tblLook")
 
 
-def _render_part(part: TablePart, block: TableBlock, context: RenderContext, resource) -> None:
+def _render_part(part: TablePart, block: TableBlock, context: RenderContext, resource):
+    from docgen.config.common import Alignment
+
     table = context.doc.add_table(rows=len(part.rows), cols=len(part.rows[0]))
     appearance = context.config.style_profile.tables
     apply_table_borders(table, context.doc, appearance.borders)
@@ -65,18 +80,24 @@ def _render_part(part: TablePart, block: TableBlock, context: RenderContext, res
     for row_index, values_row in enumerate(part.rows):
         row = table.rows[row_index]
         _prevent_row_split(row)
-        is_header = row_index == 0 and resource.headers is not None
+        is_header = row_index < part.header_rows
+        is_col_numbers = row_index == part.column_number_row
         if is_header:
             _repeat_header(row)
         for column_index, value in enumerate(values_row):
             cell = row.cells[column_index]
             paragraph = cell.paragraphs[0]
             paragraph.style = STYLE_NAMES["table_header" if is_header else "table_cell"]
-            if block.column_alignments:
+            if is_col_numbers:
+                paragraph.alignment = paragraph_alignment(Alignment.CENTER)
+            elif block.column_alignments:
                 paragraph.alignment = paragraph_alignment(block.column_alignments[column_index])
             # An empty run becomes a stray paragraph when python-docx merges cells.
             if value:
-                context.inline(paragraph, value, markup=markup, math=math)
+                if is_col_numbers:
+                    paragraph.add_run(value)
+                else:
+                    context.inline(paragraph, value, markup=markup, math=math)
             if is_header and appearance.header_fill_color:
                 shading = OxmlElement("w:shd")
                 shading.set(qn("w:val"), "clear")
@@ -88,3 +109,4 @@ def _render_part(part: TablePart, block: TableBlock, context: RenderContext, res
         first = table.cell(merge.row, merge.column)
         last = table.cell(merge.row + merge.row_span - 1, merge.column + merge.column_span - 1)
         first.merge(last)
+    return table

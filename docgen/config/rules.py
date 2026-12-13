@@ -62,6 +62,8 @@ class HeadingRules(StrictModel):
     initial_capital: bool = False
     no_final_period: bool = False
     min_lines_after: NonNegativeInt = 3
+    min_subsections: int | None = Field(default=None, ge=2)
+    forbid_consecutive: bool = False
 
 
 class ListPunctuationRules(StrictModel):
@@ -87,6 +89,9 @@ class RuleSet(RootConfigModel):
     section_rules: dict[str, SectionRule] = Field(default_factory=dict)
     mentions_before: bool = False
     require_figure_captions: bool = False
+    check_abbreviations: bool = False
+    ignore_abbreviations: list[str] = Field(default_factory=list)
+    forbid_unused: list[Literal["references", "tables", "figures", "footnotes"]] = Field(default_factory=list)
     required_variables: list[str] = Field(default_factory=list)
     required_sections: list[str] = Field(default_factory=list)
     order: list[str] = Field(default_factory=list)
@@ -100,6 +105,8 @@ class RuleSet(RootConfigModel):
     def unique_order(self):
         if len(set(self.order)) != len(self.order):
             raise ValueError("section order must not contain duplicates")
+        if len(set(self.forbid_unused)) != len(self.forbid_unused):
+            raise ValueError("forbid_unused must not contain duplicates")
         return self
 
     def validate_for(self, kind, style_type):
@@ -113,6 +120,9 @@ class RuleSet(RootConfigModel):
             or self.section_rules
             or self.mentions_before
             or self.require_figure_captions
+            or self.check_abbreviations
+            or self.ignore_abbreviations
+            or any(item in {"references", "footnotes"} for item in self.forbid_unused)
         ):
             raise ValueError("section and mention rules require a document")
         for limit in self.limits:

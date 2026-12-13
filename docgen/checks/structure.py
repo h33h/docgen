@@ -2,14 +2,22 @@
 
 import re
 
-from docgen.config.citations import note_fragments
-from docgen.config.document import section_blocks
+from docgen.config.citations import (
+    iter_citation_ids,
+    iter_citation_text,
+    note_fragments,
+    used_footnote_ids,
+)
+from docgen.config.document import GlossarySection, section_blocks
 from docgen.config.numbering import REF_PATTERN
 from docgen.config.rules import ListPunctuationRules
-from docgen.project.markdown import visible_text
+from docgen.project.markdown import inline_spans, paragraph_inline_chunks, visible_text
 
 _INLINE_TAG = re.compile(r"\{\{(?:cite|ref|footnote|field):[^{}]*\}\}")
 _LEADING_PUNCT = ' \t«"\'([—–-'
+_URL = re.compile(r"https?://\S+")
+_ABBR = re.compile(r"(?<![A-Za-zА-Яа-яЁё0-9_])([A-ZА-ЯЁ]{2,})(?![A-Za-zА-Яа-яЁё0-9_])")
+_ROMAN = re.compile(r"^M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$")
 
 
 def _plain_prose(text: str, markup: str | None = None) -> str:
@@ -39,6 +47,12 @@ def _block_ref_texts(block, footnotes: dict[str, str], tables: dict | None = Non
             for cell in row:
                 for _, fragment in note_fragments(cell, footnotes):
                     yield fragment
+        if block.note:
+            for _, fragment in note_fragments(block.note, footnotes):
+                yield fragment
+    elif block.type in ("figure", "figure_group") and block.note:
+        for _, fragment in note_fragments(block.note, footnotes):
+            yield fragment
 
 
 def referenced_ids(config) -> set[str]:
@@ -128,6 +142,159 @@ def _section(section, role, rule, index, seen, emit):
                 emit("block_case", f"{path}.content.{j}", f"Use uppercase for {name}", "error")
 
 
+def _prose_fragments(
+    text: str, footnotes: dict[str, str], markup: str | None = None, math: str | None = None
+):
+    parts: list[str] = []
+    notes: list[str] = []
+    if math:
+        for kind, value, span in paragraph_inline_chunks(text, markup, math):
+            if kind == "text" and not (span and span.code):
+                for is_note, fragment in note_fragments(value, footnotes):
+                    (notes if is_note else parts).append(fragment)
+    elif markup:
+        for span in inline_spans(text, markup):
+            if not span.code:
+                for is_note, fragment in note_fragments(span.text, footnotes):
+                    (notes if is_note else parts).append(fragment)
+    else:
+        for is_note, fragment in note_fragments(text, footnotes):
+            (notes if is_note else parts).append(fragment)
+    main = _URL.sub("", _INLINE_TAG.sub("", "".join(parts)))
+    if main:
+        yield main
+    for note in notes:
+        cleaned = _URL.sub("", _INLINE_TAG.sub("", note))
+        if cleaned:
+            yield cleaned
+
+
+def _is_expanded_at(text: str, start: int, end: int) -> bool:
+    before = text[:start]
+    after = text[end:]
+    # Pattern 1: "... full phrase (ABBR)" or "... full phrase (далее — ABBR)"
+    if re.search(r"[a-zа-яё][A-Za-zА-Яа-яЁё0-9\s-]*\(\s*(?:(?:далее\s*[—–-]\s*|сокр\.?\s*))?$", before):
+        if re.match(r"\s*(?:[,;.)]|\))", after) and ")" in after.split("(", 1)[0]:
+            return True
+    # Pattern 2: "ABBR (Full Expansion)"
+    if re.match(r"\s*\([^)]*[a-zа-яё]{2,}[^)]*\)", after):
+        return True
+    # Pattern 3: "ABBR — full expansion" / "ABBR – full expansion"
+    if re.match(r"\s+[—–-]\s+[^\n]*[a-zа-яё]{2,}", after):
+        return True
+    return False
+
+
+def _abbr_texts(block, footnotes: dict[str, str], tables: dict):
+    if block.type == "paragraph":
+        yield from _prose_fragments(block.text, footnotes, block.markup, block.math)
+    elif block.type in ("bullet_list", "numbered_list"):
+        for item in block.items:
+            yield from _prose_fragments(item, footnotes, block.markup)
+    elif block.type == "heading":
+        yield from _prose_fragments(block.text, {}, block.markup)
+    elif block.type == "formula":
+        for explanation in block.explanations:
+            yield from _prose_fragments(
+                explanation, footnotes, block.explanations_markup, block.explanations_math
+            )
+    elif block.type == "table" and block.ref in tables:
+        table = tables[block.ref]
+        markup = block.effective_markup(table)
+        math = block.effective_math(table)
+        rows = ([table.headers] if table.headers is not None else []) + table.rows
+        for row in rows:
+            for cell in row:
+                yield from _prose_fragments(cell, footnotes, markup, math)
+        if block.note:
+            yield from _prose_fragments(block.note, footnotes, markup, math)
+    elif block.type in ("figure", "figure_group") and block.note:
+        yield from _prose_fragments(block.note, footnotes)
+
+
+def _check_abbreviations(config, rule, emit):
+    if not rule.check_abbreviations:
+        return
+    tables = {item.id: item for item in config.resources.tables}
+    known = set(rule.ignore_abbreviations)
+    for section in config.sections:
+        if isinstance(section, GlossarySection):
+            for entry in section.ordered_entries():
+                known.add(entry.term.strip())
+    seen: set[str] = set()
+
+    def scan(text: str, path: str) -> None:
+        # Skip all-caps headings/lines without any lowercase letters.
+        if not any(ch.islower() for ch in text):
+            return
+        for match in _ABBR.finditer(text):
+            abbr = match[1]
+            if abbr in known or abbr in seen or _ROMAN.fullmatch(abbr):
+                continue
+            seen.add(abbr)
+            if not _is_expanded_at(text, match.start(1), match.end(1)):
+                emit(
+                    "undefined_abbreviation",
+                    path,
+                    f"Abbreviation {abbr!r} is not defined in glossary or expanded at first mention",
+                    "error",
+                )
+
+    for index, section in enumerate(config.sections):
+        if isinstance(section, GlossarySection):
+            continue
+        if section.title:
+            for fragment in _prose_fragments(section.title, {}):
+                scan(fragment, f"sections.{index}.title")
+        for j, block in enumerate(section_blocks(section)):
+            path = f"sections.{index}.content.{j}"
+            for text in _abbr_texts(block, config.footnotes, tables):
+                scan(text, path)
+
+
+def _check_forbid_unused(config, rule, emit):
+    if not rule.forbid_unused:
+        return
+    categories = set(rule.forbid_unused)
+    if "references" in categories:
+        cited = {key for text in iter_citation_text(config) for key in iter_citation_ids(text)}
+        for i, ref in enumerate(config.references):
+            if ref.id not in cited:
+                emit("unused_reference", f"references.{i}", f"Unused source: {ref.id}", "error")
+    if "tables" in categories or "figures" in categories:
+        used_tables: set[str] = set()
+        used_figures: set[str] = set()
+        for section in config.sections:
+            for block in section_blocks(section):
+                if block.type == "table":
+                    used_tables.add(block.ref)
+                elif block.type == "figure":
+                    used_figures.add(block.ref)
+                elif block.type == "figure_group":
+                    used_figures.update(sub.ref for sub in block.subfigures)
+        if "tables" in categories:
+            for i, item in enumerate(config.resources.tables):
+                if item.id not in used_tables:
+                    emit("unused_resource", f"resources.tables.{i}", f"Unused table: {item.id}", "error")
+        if "figures" in categories:
+            for i, item in enumerate(config.resources.figures):
+                if item.id not in used_figures:
+                    emit("unused_resource", f"resources.figures.{i}", f"Unused figure: {item.id}", "error")
+    if "footnotes" in categories:
+        used_notes = used_footnote_ids(config)
+        for key in config.footnotes:
+            if key not in used_notes:
+                emit("unused_footnote", f"footnotes.{key}", f"Unused footnote: {key}", "error")
+
+
+def _block_has_content(block) -> bool:
+    if block.type == "page_break":
+        return False
+    if block.type == "paragraph":
+        return bool(block.text.strip())
+    return True
+
+
 def structure_checks(config, rule, emit):
     seen = set()
     captions = {item.id: item.caption for item in config.resources.figures}
@@ -135,6 +302,27 @@ def structure_checks(config, rule, emit):
     mentioned = set()
     mentioned_anywhere = referenced_ids(config) if rule.mentions_before else set()
     level = 0
+    heading_stack: list[list] = []
+    last_heading: tuple[str, str] | None = None
+    min_sub = rule.headings.min_subsections if rule.headings else None
+    forbid_consecutive = bool(rule.headings and rule.headings.forbid_consecutive)
+
+    def push_heading(h_level: int, path: str, title: str) -> None:
+        if min_sub is None:
+            return
+        while heading_stack and heading_stack[-1][0] >= h_level:
+            _, h_path, h_title, count = heading_stack.pop()
+            if 0 < count < min_sub:
+                emit(
+                    "min_subsections",
+                    h_path,
+                    f"Heading {h_title!r} has only {count} subsection(s), minimum is {min_sub}",
+                    "error",
+                )
+        if heading_stack:
+            heading_stack[-1][3] += 1
+        heading_stack.append([h_level, path, title, 0])
+
     for index, section in enumerate(config.sections):
         role = section.role or section.type
         if requirement := rule.section_rules.get(role):
@@ -142,16 +330,28 @@ def structure_checks(config, rule, emit):
         seen.add(role)
         if section.title:
             section_level = getattr(section, "level", 1)
-            _heading(section.title, f"sections.{index}.title", rule.headings, emit)
+            section_title_path = f"sections.{index}.title"
+            _heading(section.title, section_title_path, rule.headings, emit)
             if rule.headings and rule.headings.hierarchy and section_level > level + 1:
                 emit(
                     "heading_level",
-                    f"sections.{index}.title",
+                    section_title_path,
                     f"Heading level jumps from {level} to {section_level}",
                     "error",
                 )
+            if forbid_consecutive and last_heading is not None:
+                emit(
+                    "consecutive_headings",
+                    section_title_path,
+                    f"Consecutive headings without intervening content: {last_heading[1]!r} and {section.title!r}",
+                    "error",
+                )
+            push_heading(section_level, section_title_path, section.title)
             level = section_level
             mentioned.update(REF_PATTERN.findall(section.title))
+            last_heading = (section_title_path, section.title) if section.type == "content" else None
+        elif section.type != "content":
+            last_heading = None
         blocks = section_blocks(section)
         for j, block in enumerate(blocks):
             path = f"sections.{index}.content.{j}"
@@ -159,9 +359,21 @@ def structure_checks(config, rule, emit):
                 _heading(block.text, path, rule.headings, emit, block.markup)
                 if rule.headings and rule.headings.hierarchy and block.level > level + 1:
                     emit("heading_level", path, f"Heading level jumps from {level} to {block.level}", "error")
+                if forbid_consecutive and last_heading is not None:
+                    emit(
+                        "consecutive_headings",
+                        path,
+                        f"Consecutive headings without intervening content: {last_heading[1]!r} and {block.text!r}",
+                        "error",
+                    )
+                push_heading(block.level, path, block.text)
                 level = block.level
-            elif block.type in ("bullet_list", "numbered_list"):
-                _list_punctuation(blocks, j, path, rule.list_punctuation, emit)
+                last_heading = (path, block.text)
+            else:
+                if _block_has_content(block):
+                    last_heading = None
+                if block.type in ("bullet_list", "numbered_list"):
+                    _list_punctuation(blocks, j, path, rule.list_punctuation, emit)
             if block.type in ("figure", "table", "code"):
                 name = block.id or getattr(block, "ref", None)
                 if name and rule.mentions_before and name in mentioned_anywhere and name not in mentioned:
@@ -170,6 +382,29 @@ def structure_checks(config, rule, emit):
                     caption = block.caption if block.caption is not None else captions[block.ref]
                     if not (caption or "").strip():
                         emit("figure_caption", path, f"Figure {name} needs a caption", "error")
+            elif block.type == "figure_group":
+                if rule.mentions_before:
+                    targets = ([block.id] if block.id else []) + [
+                        sub.id or sub.ref for sub in block.subfigures
+                    ]
+                    for name in targets:
+                        if name in mentioned_anywhere and name not in mentioned:
+                            emit("late_mention", path, f"Introduce {name} before its placement", "error")
+                if rule.require_figure_captions and not (block.caption or "").strip():
+                    label = block.id or f"#{j + 1}"
+                    emit("figure_caption", path, f"Figure group {label} needs a caption", "error")
             if rule.mentions_before:
                 for text in _block_ref_texts(block, config.footnotes, tables):
                     mentioned.update(REF_PATTERN.findall(text))
+    if min_sub is not None:
+        while heading_stack:
+            _, h_path, h_title, count = heading_stack.pop()
+            if 0 < count < min_sub:
+                emit(
+                    "min_subsections",
+                    h_path,
+                    f"Heading {h_title!r} has only {count} subsection(s), minimum is {min_sub}",
+                    "error",
+                )
+    _check_abbreviations(config, rule, emit)
+    _check_forbid_unused(config, rule, emit)

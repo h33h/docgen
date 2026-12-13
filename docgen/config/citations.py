@@ -11,8 +11,10 @@ from .document import (
     ContentSection,
     DocumentConfig,
     FigureBlock,
+    FigureGroupBlock,
     FormBlock,
     FormulaBlock,
+    GlossarySection,
     HeadingBlock,
     NumberedListBlock,
     ParagraphBlock,
@@ -69,6 +71,11 @@ def _citation_text(config: DocumentConfig) -> Iterator[str]:
             yield section.title
         if isinstance(section, ContentSection) and section.appendix_status:
             yield section.appendix_status
+        if isinstance(section, GlossarySection):
+            for entry in section.ordered_entries():
+                yield entry.term
+                yield from _inline_text(entry.definition, None, None, config.footnotes)
+            continue
         if not isinstance(section, ContentSection) or section.content is None:
             continue
         for block in section.content:
@@ -96,6 +103,17 @@ def _citation_text(config: DocumentConfig) -> Iterator[str]:
                 caption = block.caption if block.caption is not None else figure_captions.get(block.ref)
                 if caption:
                     yield caption
+                if block.note:
+                    yield from _inline_text(block.note, None, None, config.footnotes)
+            elif isinstance(block, FigureGroupBlock):
+                for sub in block.subfigures:
+                    sub_caption = sub.caption if sub.caption is not None else figure_captions.get(sub.ref)
+                    if sub_caption:
+                        yield sub_caption
+                if block.caption:
+                    yield block.caption
+                if block.note:
+                    yield from _inline_text(block.note, None, None, config.footnotes)
             elif isinstance(block, TableBlock):
                 table = tables[block.ref]
                 caption = block.caption if block.caption is not None else table.caption
@@ -107,6 +125,8 @@ def _citation_text(config: DocumentConfig) -> Iterator[str]:
                 for row in rows:
                     for cell in row:
                         yield from _inline_text(cell, markup, math, config.footnotes)
+                if block.note:
+                    yield from _inline_text(block.note, markup, math, config.footnotes)
 
 
 def citation_items(group: str) -> Iterator[tuple[str, str | None]]:
@@ -128,3 +148,40 @@ def iter_citation_ids(text: str) -> Iterator[str]:
     for match in CITATION_PATTERN.finditer(text):
         for reference_id, _ in citation_items(match[1]):
             yield reference_id
+
+
+def used_footnote_ids(config: DocumentConfig) -> set[str]:
+    """Return every footnote key actually referenced anywhere in the document."""
+    used: set[str] = set()
+    tables = {item.id: item for item in config.resources.tables}
+
+    def collect(text: str) -> None:
+        used.update(FOOTNOTE_PATTERN.findall(text))
+
+    for section in config.sections:
+        if isinstance(section, GlossarySection):
+            for entry in section.ordered_entries():
+                collect(entry.definition)
+            continue
+        if not isinstance(section, ContentSection) or section.content is None:
+            continue
+        for block in section.content:
+            if isinstance(block, ParagraphBlock):
+                collect(block.text)
+            elif isinstance(block, (BulletListBlock, NumberedListBlock)):
+                for item in block.items:
+                    collect(item)
+            elif isinstance(block, FormulaBlock):
+                for explanation in block.explanations:
+                    collect(explanation)
+            elif isinstance(block, TableBlock):
+                table = tables[block.ref]
+                rows = ([table.headers] if table.headers is not None else []) + table.rows
+                for row in rows:
+                    for cell in row:
+                        collect(cell)
+                if block.note:
+                    collect(block.note)
+            elif isinstance(block, (FigureBlock, FigureGroupBlock)) and block.note:
+                collect(block.note)
+    return used

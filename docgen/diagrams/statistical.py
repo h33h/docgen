@@ -8,6 +8,7 @@ from docgen.config.resources import (
     HeatmapFigure,
     HistogramFigure,
     LineFigure,
+    MultiSeriesFigure,
     ScatterFigure,
 )
 
@@ -21,6 +22,16 @@ def render_line(resource: LineFigure, axes) -> None:
     (line,) = axes.plot(x, resource.values)
     colors = resource.colors if not resource.options.monochrome else None
     axes.scatter(x, resource.values, color=colors or line.get_color(), zorder=3)
+    if resource.options.error_bars is not None:
+        axes.errorbar(
+            x,
+            resource.values,
+            yerr=resource.options.error_bars,
+            fmt="none",
+            ecolor=foreground(resource.options),
+            capsize=4,
+            zorder=2.5,
+        )
     axes.set_xticks(x, resource.labels)
     if resource.options.show_values:
         for index, value in enumerate(resource.values):
@@ -31,6 +42,42 @@ def render_line(resource: LineFigure, axes) -> None:
                 textcoords="offset points",
                 ha="center",
             )
+
+
+@DiagramRegistry.register("multi_line")
+def render_multi_line(resource: MultiSeriesFigure, axes) -> None:
+    x = list(range(len(resource.labels)))
+    colors = palette(resource)
+    markers = ("o", "s", "^", "D", "v", "P")
+    linestyles = ("-", "--", "-.", ":")
+    errors = resource.options.error_bars if isinstance(resource.options.error_bars, dict) else {}
+    for index, (name, values) in enumerate(resource.series.items()):
+        color = colors[index % len(colors)] if colors else None
+        linestyle = linestyles[index % len(linestyles)] if resource.options.monochrome else "-"
+        marker = markers[index % len(markers)]
+        (line,) = axes.plot(x, values, color=color, marker=marker, linestyle=linestyle, label=name, zorder=3)
+        if name in errors:
+            axes.errorbar(
+                x,
+                values,
+                yerr=errors[name],
+                fmt="none",
+                ecolor=line.get_color(),
+                capsize=3,
+                zorder=2.5,
+            )
+        if resource.options.show_values:
+            for pos, value in enumerate(values):
+                axes.annotate(
+                    label(value, resource.options),
+                    (pos, value),
+                    xytext=(0, 6),
+                    textcoords="offset points",
+                    ha="center",
+                )
+    axes.set_xticks(x, resource.labels)
+    if resource.options.legend != "off":
+        axes.legend(loc=resource.options.legend)
 
 
 @DiagramRegistry.register("scatter")

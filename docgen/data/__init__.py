@@ -63,7 +63,7 @@ def _figure(binding: DatasetChart, data: Dataset) -> dict:
         resource["labels"] = values(resource["labels"], display)
     if "series" in resource:
         resource["series"] = {name: values(column) for name, column in resource["series"].items()}
-    for key in ("x", "y", "values", "starts", "durations"):
+    for key in ("x", "y", "values", "starts", "durations", "bars", "line"):
         if key in resource:
             resource[key] = values(resource[key])
     return resource

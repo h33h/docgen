@@ -60,6 +60,8 @@ class DocumentTextStyles(RoleDefaultsModel):
     toc_entry: DocumentTextStyle = DocumentTextStyle(**_STYLES["toc_entry"])
     appendix_label: DocumentTextStyle = DocumentTextStyle(**_STYLES["appendix_label"])
     bibliography: DocumentTextStyle = DocumentTextStyle(**_STYLES["bibliography"])
+    glossary: DocumentTextStyle = DocumentTextStyle(**_STYLES["glossary"])
+    note: DocumentTextStyle = DocumentTextStyle(**_STYLES["note"])
     footnote: DocumentTextStyle = DocumentTextStyle(**_STYLES["footnote"])
     page_number: DocumentTextStyle = DocumentTextStyle(**_STYLES["page_number"])
 

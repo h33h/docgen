@@ -12,6 +12,7 @@ from .document import (
     DocumentNode,
     DocumentNumbering,
     FigureBlock,
+    FigureGroupBlock,
     FormBlock,
     FormulaBlock,
     HeadingBlock,
@@ -22,9 +23,17 @@ from .document import (
 REF_PATTERN = re.compile(r"\{\{ref:([\w.-]+)\}\}")
 _SCOPE_FIELD = {
     "figure": "figures",
+    "figure_group": "figures",
     "table": "tables",
     "formula": "formulas",
     "code": "listings",
+}
+_COUNTER_KIND = {
+    "figure": "figure",
+    "figure_group": "figure",
+    "table": "table",
+    "formula": "formula",
+    "code": "code",
 }
 
 
@@ -61,12 +70,12 @@ class NumberingPlan:
             raise ValueError(f"invalid reference in {text!r}")
         return result
 
-    def caption(self, node: FigureBlock | TableBlock | CodeBlock, default: str | None = None) -> str:
+    def caption(self, node: FigureBlock | FigureGroupBlock | TableBlock | CodeBlock, default: str | None = None) -> str:
         caption = node.caption if node.caption is not None else default
         number = self.number(node)
         if not number:
             return caption or ""
-        if isinstance(node, FigureBlock):
+        if isinstance(node, (FigureBlock, FigureGroupBlock)):
             label = self.settings.figure_label
         elif isinstance(node, TableBlock):
             label = self.settings.table_label
@@ -74,6 +83,17 @@ class NumberingPlan:
             label = self.settings.listing_label
         prefix = f"{label} {number}".strip()
         return prefix + self.settings.separator + caption if caption else prefix
+
+    def subfigure_letter(self, block: FigureGroupBlock, index: int) -> str:
+        alphabet = block.alphabet or self.settings.subfigure_alphabet
+        return alphabet[index]
+
+    def subfigure_caption(self, block: FigureGroupBlock, index: int, default: str | None = None) -> str:
+        sub = block.subfigures[index]
+        letter = self.subfigure_letter(block, index)
+        text = sub.caption if sub.caption is not None else default
+        suffix = self.settings.subfigure_label_suffix
+        return f"{letter}{suffix} {text}".strip() if text else f"{letter}{suffix}"
 
 
 def _numbered(node: ContentSection | HeadingBlock, settings: DocumentNumbering) -> bool:
@@ -98,7 +118,7 @@ def _main_object_counts(config: DocumentConfig) -> Counter:
                 if _numbered(block, config.numbering):
                     appendix = False
             elif not appendix:
-                counts[block.type] += 1
+                counts[_COUNTER_KIND.get(block.type, block.type)] += 1
     return counts
 
 
@@ -148,20 +168,21 @@ class _Counters:
     def next_number(self, node: DocumentNode) -> str | None:
         if isinstance(node, (ContentSection, HeadingBlock)):
             return self.heading(node)
-        if not isinstance(node, (FigureBlock, TableBlock, FormulaBlock, CodeBlock)):
+        if not isinstance(node, (FigureBlock, FigureGroupBlock, TableBlock, FormulaBlock, CodeBlock)):
             return None
         scope = getattr(self.settings, _SCOPE_FIELD[node.type])
         if scope == "off":
             return None
+        kind_key = _COUNTER_KIND[node.type]
         prefix = ""
         if self.root.isalpha():
             prefix = self.root + "."
-        elif scope == "chapter" and not (self.settings.single_global and self.totals[node.type] == 1):
+        elif scope == "chapter" and not (self.settings.single_global and self.totals[kind_key] == 1):
             if not self.root:
-                kind = "listing" if node.type == "code" else node.type
+                kind = "listing" if node.type == "code" else kind_key
                 raise ValueError(f"{kind} chapter numbering needs a numbered chapter")
             prefix = self.root + "."
-        key = (node.type, prefix)
+        key = (kind_key, prefix)
         self.objects[key] += 1
         return f"{prefix}{self.objects[key]}"
 
@@ -186,6 +207,10 @@ def plan_document(config: DocumentConfig) -> NumberingPlan:
                     alphabet = lists.level_letter_alphabet(node.level)
                     if node.start - 1 + len(node.items) > len(alphabet):
                         raise ValueError("not enough letters in list letter_alphabet")
+            if isinstance(node, FigureGroupBlock):
+                alphabet = node.alphabet or config.numbering.subfigure_alphabet
+                if len(node.subfigures) > len(alphabet):
+                    raise ValueError("not enough letters in subfigure alphabet")
             if node.id:
                 if node.id in explicit:
                     raise ValueError(f"duplicate document id: {node.id}")
@@ -197,6 +222,20 @@ def plan_document(config: DocumentConfig) -> NumberingPlan:
                     plan.numbers[node.id] = number
                 elif isinstance(node, (FigureBlock, TableBlock)):
                     implicit.setdefault(node.ref, []).append(number)
+            if isinstance(node, FigureGroupBlock):
+                alphabet = node.alphabet or config.numbering.subfigure_alphabet
+                sep = config.numbering.subfigure_ref_separator
+                for sub_index, sub in enumerate(node.subfigures):
+                    if sub.id:
+                        if sub.id in explicit:
+                            raise ValueError(f"duplicate document id: {sub.id}")
+                        explicit.add(sub.id)
+                    if number is not None:
+                        sub_number = f"{number}{sep}{alphabet[sub_index]}"
+                        if sub.id:
+                            plan.numbers[sub.id] = sub_number
+                        else:
+                            implicit.setdefault(sub.ref, []).append(sub_number)
     for key, numbers in implicit.items():
         if len(numbers) == 1 and key not in explicit:
             plan.numbers[key] = numbers[0]

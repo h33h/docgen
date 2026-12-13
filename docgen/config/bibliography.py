@@ -56,12 +56,22 @@ class WebReference(StructuredSource):
     type: Literal["web"]
     url: str = Field(pattern=r"^https?://[^\s/]+(?:/\S*)?$")
     accessed: date
+    authors: Annotated[list[NonEmptyText], Field(min_length=1)] | None = None
+    year: PositiveInt | None = None
+    site: NonEmptyText | None = None
 
 
 class ArticleReference(AuthoredSource):
     type: Literal["article"]
     journal: NonEmptyText
     issue: NonEmptyText | PositiveInt
+    pages: PageRange
+
+
+class ConferenceReference(AuthoredSource):
+    type: Literal["conference"]
+    proceedings: NonEmptyText
+    city: NonEmptyText
     pages: PageRange
 
 
@@ -90,10 +100,52 @@ class StandardReference(StructuredSource):
     pages: PositiveInt
 
 
+class LawReference(StructuredSource):
+    type: Literal["law"]
+    kind: NonEmptyText
+    number: NonEmptyText
+    adopted: date | NonEmptyText = Field(union_mode="left_to_right")
+    source: NonEmptyText
+    url: str | None = Field(default=None, pattern=r"^https?://[^\s/]+(?:/\S*)?$")
+    accessed: date | None = None
+
+    @model_validator(mode="after")
+    def accessed_requires_url(self):
+        if self.accessed is not None and self.url is None:
+            raise ValueError("law accessed date requires url")
+        return self
+
+
+class PatentReference(AuthoredSource):
+    type: Literal["patent"]
+    number: NonEmptyText
+    country: NonEmptyText
+    ipc: NonEmptyText | None = None
+
+
 Structured = (
-    BookReference | WebReference | ArticleReference | ChapterReference | ThesisReference | StandardReference
+    BookReference
+    | WebReference
+    | ArticleReference
+    | ConferenceReference
+    | ChapterReference
+    | ThesisReference
+    | StandardReference
+    | LawReference
+    | PatentReference
 )
 Reference = ReferenceConfig | Annotated[Structured, Field(discriminator="type")]
+StructuredKind = Literal[
+    "book",
+    "web",
+    "article",
+    "conference",
+    "chapter",
+    "thesis",
+    "standard",
+    "law",
+    "patent",
+]
 _FIELDS = {
     get_args(model.model_fields["type"].annotation)[0]: set(model.model_fields)
     - set(Source.model_fields)
@@ -104,9 +156,12 @@ _DEFAULTS = {
     "book": "{authors}. {title}. – {city} : {publisher}, {year}. – {pages} с.",
     "web": "{title}. – URL: {url} (дата обращения: {accessed}).",
     "article": "{authors}. {title} // {journal}. – {year}. – № {issue}. – С. {pages}.",
+    "conference": "{authors}. {title} // {proceedings}. – {city}, {year}. – С. {pages}.",
     "chapter": "{authors}. {title} // {book_title}. – {city} : {publisher}, {year}. – С. {pages}.",
     "thesis": "{authors}. {title} : {degree} / {institution}. – {city}, {year}. – {pages} с.",
     "standard": "{designation}. {title}. – {city} : {publisher}, {year}. – {pages} с.",
+    "law": "{title} : {kind} от {adopted} {number_label} // {source}.",
+    "patent": "{title} : пат. {number} {country} / {authors}. – {year}.",
 }
 
 
@@ -117,10 +172,15 @@ class BibliographyStyle(StrictModel):
     page_label: str = "с. "
     via_label: str = "цит. по: "
     author_separator: str = ", "
+    max_authors: PositiveInt | None = None
+    et_al_label: str = " [и др.]"
+    citation_style: Literal["numeric", "author_year"] = "numeric"
+    sort_citations: bool = False
+    collapse_ranges: bool = False
     citation_open: str = "["
     citation_close: str = "]"
     citation_separator: str = "; "
-    templates: dict[Literal["book", "web", "article", "chapter", "thesis", "standard"], NonEmptyText] = Field(
+    templates: dict[StructuredKind, NonEmptyText] = Field(
         default_factory=dict,
     )
 
@@ -145,6 +205,12 @@ class BibliographyStyle(StrictModel):
                 raise ValueError(f"invalid {kind} template, use simple fields from {valid}")
         return self
 
+    def format_authors(self, authors: list[str]) -> str:
+        if self.max_authors is not None and len(authors) > self.max_authors:
+            shown = self.author_separator.join(authors[: self.max_authors])
+            return f"{shown}{self.et_al_label}"
+        return self.author_separator.join(authors)
+
     def format_entry(self, entry: Reference) -> str:
         text = self._format_source(entry)
         if entry.repository_url and entry.repository_url not in text:
@@ -156,13 +222,51 @@ class BibliographyStyle(StrictModel):
             return entry.text
         fields = entry.model_dump(include=_FIELDS[entry.type])
         if isinstance(entry, AuthoredSource):
-            fields["authors"] = self.author_separator.join(entry.authors)
+            fields["authors"] = self.format_authors(entry.authors)
         if isinstance(entry, WebReference):
             fields["accessed"] = entry.accessed.strftime("%d.%m.%Y")
+            fields["authors"] = self.format_authors(entry.authors) if entry.authors else ""
+            fields["year"] = entry.year if entry.year is not None else ""
+            fields["site"] = entry.site or ""
+        if isinstance(entry, LawReference):
+            fields["adopted"] = (
+                entry.adopted.strftime("%d.%m.%Y") if isinstance(entry.adopted, date) else entry.adopted
+            )
+            fields["url"] = entry.url or ""
+            fields["accessed"] = entry.accessed.strftime("%d.%m.%Y") if entry.accessed else ""
+        if isinstance(entry, PatentReference):
+            fields["ipc"] = entry.ipc or ""
         if entry.type in self.templates:
             return self.templates[entry.type].format_map(fields)
         # Default labels supply their own end punctuation.
-        for key in ("authors", "title"):
-            if key in fields:
+        for key in ("authors", "title", "site", "source"):
+            if isinstance(fields.get(key), str):
                 fields[key] = fields[key].rstrip(".")
+        if isinstance(entry, WebReference):
+            parts = []
+            if entry.authors:
+                parts.append(f"{fields['authors']}.")
+            title_part = fields["title"]
+            if entry.site:
+                title_part = f"{title_part} // {fields['site']}"
+            parts.append(f"{title_part}.")
+            head = " ".join(parts)
+            year_part = f" – {entry.year}." if entry.year is not None else ""
+            return f"{head}{year_part} – URL: {fields['url']} (дата обращения: {fields['accessed']})."
+        if isinstance(entry, LawReference):
+            number = entry.number.strip()
+            number_label = number if number.startswith("№") else f"№ {number}"
+            base = _DEFAULTS["law"].format_map({**fields, "number_label": number_label})
+            if entry.url:
+                if entry.accessed:
+                    return f"{base} – URL: {fields['url']} (дата обращения: {fields['accessed']})."
+                return f"{base} – URL: {fields['url']}."
+            return base
+        if isinstance(entry, PatentReference):
+            if entry.ipc:
+                return (
+                    f"{fields['title']} : пат. {fields['number']} {fields['country']} : "
+                    f"МПК {fields['ipc']} / {fields['authors']}. – {fields['year']}."
+                )
+            return _DEFAULTS["patent"].format_map(fields)
         return _DEFAULTS[entry.type].format_map(fields)

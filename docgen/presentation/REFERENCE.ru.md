@@ -109,8 +109,8 @@ docgen build ./slides
 
 | Слайд / компонент | Что создаётся в PPTX | Когда выбирать |
 |---|---|---|
-| `{"type": "chart", "ref": "time"}` | Нативная диаграмма PowerPoint со встроенной таблицей | `bar`, `horizontal_bar`, `grouped_bar`, `stacked_bar`, `line`, `scatter`, `pie`, `donut` — редактируется в PowerPoint, поддерживает `xlim`/`ylim`, подписи осей, сетку, `value_decimals`, `value_suffix` и `legend: "off"` |
-| `{"type": "figure", "ref": "time"}` | Изображение PNG высокой чёткости из Matplotlib | Полное визуальное совпадение с Word, специфические опции Matplotlib и остальные типы (`heatmap`, `waterfall`, `pareto`, `gantt`, `mermaid` и др.) |
+| `{"type": "chart", "ref": "time"}` | Нативная диаграмма PowerPoint со встроенной таблицей | `bar`, `horizontal_bar`, `grouped_bar`, `stacked_bar`, `line`, `multi_line`, `scatter`, `pie`, `donut` — редактируется в PowerPoint, поддерживает `xlim`/`ylim`, подписи осей, сетку, `value_decimals`, `value_suffix` и `legend: "off"` |
+| `{"type": "figure", "ref": "time"}` | Изображение PNG высокой чёткости из Matplotlib | Полное визуальное совпадение с Word, специфические опции Matplotlib (`reference_lines`, `error_bars`) и остальные типы (`combo`, `heatmap`, `waterfall`, `pareto`, `gantt`, `sequence`, `er`, `mermaid` и др.) |
 
 ### Встроенные и пользовательские макеты `composition`
 

@@ -109,8 +109,8 @@ Combine native PowerPoint charts (editable via embedded Excel workbooks) with bu
 
 | Slide / component | Output in PPTX | Best for |
 |---|---|---|
-| `{"type": "chart", "ref": "time"}` | Native PowerPoint chart + embedded workbook | `bar`, `horizontal_bar`, `grouped_bar`, `stacked_bar`, `line`, `scatter`, `pie`, `donut` — editable in PowerPoint, supports `xlim`/`ylim`, axis titles, gridlines, `value_decimals`, `value_suffix`, and `legend: "off"` |
-| `{"type": "figure", "ref": "time"}` | High-DPI Matplotlib PNG | Exact visual parity with Word, Matplotlib-specific options, and additional chart types (`heatmap`, `waterfall`, `pareto`, `gantt`, `mermaid`, etc.) |
+| `{"type": "chart", "ref": "time"}` | Native PowerPoint chart + embedded workbook | `bar`, `horizontal_bar`, `grouped_bar`, `stacked_bar`, `line`, `multi_line`, `scatter`, `pie`, `donut` — editable in PowerPoint, supports `xlim`/`ylim`, axis titles, gridlines, `value_decimals`, `value_suffix`, and `legend: "off"` |
+| `{"type": "figure", "ref": "time"}` | High-DPI Matplotlib PNG | Exact visual parity with Word, Matplotlib-specific options (`reference_lines`, `error_bars`), and additional chart types (`combo`, `heatmap`, `waterfall`, `pareto`, `gantt`, `sequence`, `er`, `mermaid`, etc.) |
 
 ### Built-in and custom composition layouts
 

@@ -3,6 +3,7 @@
 from .base import BlockRendererRegistry, RenderContext
 from . import code as _code
 from . import figure as _figure
+from . import figure_group as _figure_group
 from . import form as _form
 from . import formula as _formula
 from . import lists as _lists

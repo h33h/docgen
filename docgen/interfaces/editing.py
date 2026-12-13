@@ -153,7 +153,9 @@ class Collection:
         elif parent is not None:
             raise ValueError("Эта коллекция не требует родительского элемента.")
         path, keys = _locate(project, subject, parent)
-        if path.suffix.lower() not in ({".json", ".markdown", ".md"} if subject == "blocks" else {".json"}):
+        if path.name.lower().endswith(".csl.json") or path.suffix.lower() not in (
+            {".json", ".markdown", ".md"} if subject == "blocks" else {".json"}
+        ):
             raise ValueError("Редактировать можно только JSON и главы Markdown.")
         return cls(source, tool, project, subject, parent, path, keys, path.read_bytes())
 

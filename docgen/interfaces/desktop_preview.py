@@ -80,6 +80,10 @@ class Preview(tk.Canvas):
                             reference
                         )
                         bottom = self._text(value, 28, bottom, width, "bibliography")
+                elif section.type == "glossary":
+                    for entry in section.ordered_entries():
+                        value = self._resolve(f"{entry.term} – {entry.definition}")
+                        bottom = self._text(value, 28, bottom, width, "glossary")
                 elif section.type == "toc":
                     for item in config.sections:
                         if item.type == "content" and item.title and item.include_in_toc:
@@ -240,12 +244,28 @@ class Preview(tk.Canvas):
             self._image(block.ref, 28, y, width, width * 0.6)
             y += width * 0.6 + 12
             caption = self.plan.caption(block, self.resources.figure(block.ref).caption)
-            return self._text(self._resolve(caption), 28, y, width, "figure_caption") if caption else y
+            if caption:
+                y = self._text(self._resolve(caption), 28, y, width, "figure_caption")
+            return self._text(self._resolve(block.note), 28, y, width, "note") if block.note else y
+        if block.type == "figure_group":
+            cols = min(block.columns, len(block.subfigures))
+            cell_w = width / cols
+            for idx, sub in enumerate(block.subfigures):
+                col = idx % cols
+                if idx and col == 0:
+                    y += cell_w * 0.65 + 24
+                self._image(sub.ref, 28 + col * cell_w, y, cell_w - 8, cell_w * 0.6)
+            y += cell_w * 0.65 + 24
+            caption = self.plan.caption(block)
+            if caption:
+                y = self._text(self._resolve(caption), 28, y, width, "figure_caption")
+            return self._text(self._resolve(block.note), 28, y, width, "note") if block.note else y
         if block.type == "table":
             caption = self.plan.caption(block, self.resources.table(block.ref).caption)
             if caption:
                 y = self._text(self._resolve(caption), 28, y, width, "table_caption")
-            return self._table(block.ref, 28, y, width)
+            y = self._table(block.ref, 28, y, width)
+            return self._text(self._resolve(block.note), 28, y, width, "note") if block.note else y
         if block.type == "code":
             caption = self.plan.caption(block)
             if caption:

@@ -18,7 +18,7 @@ from docgen.diagrams.base import palette
 _TYPES = {
     "bar": "column", "horizontal_bar": "bar", "grouped_bar": "column",
     "stacked_bar": "column", "scatter": "scatter", "pie": "pie",
-    "donut": "doughnut", "line": "line",
+    "donut": "doughnut", "line": "line", "multi_line": "line",
 }
 
 
@@ -45,10 +45,10 @@ def _series_options(resource, index):
     colors = [to_hex(color) for color in palette(resource) or []]
     if colors:
         color = colors[index % len(colors)]
-        if isinstance(resource, MultiSeriesFigure):
-            options["fill"] = {"color": color}
-        elif resource.type == "line":
+        if resource.type in ("line", "multi_line"):
             options["line"] = {"color": color}
+        elif isinstance(resource, MultiSeriesFigure):
+            options["fill"] = {"color": color}
         elif resource.type == "scatter":
             options["marker"] = {"type": "circle", "fill": {"color": color}, "border": {"color": color}}
         else:

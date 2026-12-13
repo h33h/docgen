@@ -26,6 +26,7 @@ List sections in reading order inside `sections`:
 |---|---|---|
 | `content` | Chapter or body section | `title`, optional `id` / `role`, and **exactly one** of `content` (block array) or `content_file` (`.json` or `.md`) |
 | `toc` | Word Table of Contents field | Optional `title`, `min_level`, `max_level`, `page_break_before` |
+| `glossary` | Abbreviations and glossary list/table | Optional `title`, `entries` (inline `[{term, definition}]` or JSON file path), `sort: "alphabetical" \| "none"`, `layout: "list" \| "table"` |
 | `bibliography` | Cited sources list | Optional `title`, `prefix` (e.g. `"[{number}] "`) |
 
 ```json
@@ -39,14 +40,15 @@ List sections in reading order inside `sections`:
 | `paragraph` | `text` | Supports `markup: "markdown"`, `math`, `{{ref:...}}`, `{{cite:...}}`, `{{footnote:...}}` |
 | `heading` | `text`, `level` (`1`–`6`) | Optional `numbered`, `include_in_toc`, `alignment` |
 | `bullet_list`, `numbered_list` | `items` (list of strings) | Nested levels `0`–`8`; numbered lists support `start` and `format: "decimal" \| "letter"` |
-| `table`, `figure` | `ref` (resource ID) | Matches `resources.tables` or `resources.figures`; tables support inline `markup`, `math`, citations, refs, and footnotes |
+| `table`, `figure` | `ref` (resource ID) | Matches `resources.tables` or `resources.figures`; tables support `markup`, `math`, `number_columns`, `repeat_column_numbers`, and `note`; figures support `note` |
+| `figure_group` | `subfigures` (2+ items) | Multi-column subfigure grid (`columns`, `alphabet`, `caption`, `note`) with shared figure numbering and group/subfigure `{{ref:...}}` targets |
 | `code` | `code` or `content_file` | Code listing with optional `language`, `caption`, `line_numbers`, `lines_per_page`, `break_before_lines` |
 | `form` | `rows` | Editable grid/borderless layout table (see [Pages, forms & TOC](#pages-forms-and-contents)) |
 | `formula` | `expression` | Editable Office Math object with optional `punctuation`, `explanations_prefix`, `explanations_markup`, `explanations_math` |
 | `page_break` | *(type only)* | Inserts an explicit Word page break |
 
 > [!TIP]
-> Run `docgen describe block code` (or any block name) to inspect every accepted field. Insert document totals dynamically anywhere in text using `{{count:figures}}`, `{{count:tables}}`, `{{count:formulas}}`, `{{count:listings}}`, `{{count:references}}`, or `{{count:appendices}}`. Root config files also accept `"$schema"` for IDE autocompletion (`docgen schema document -o document.schema.json`).
+> Run `docgen describe block code` (or any block name) to inspect every accepted field. Insert document totals dynamically anywhere in text using `{{count:figures}}`, `{{count:tables}}`, `{{count:formulas}}`, `{{count:listings}}`, `{{count:references}}`, or `{{count:appendices}}` — optionally with pluralization (`{{count:figures|plural:figure,figures}}` for English or 3 forms for Russian/Belarusian/Ukrainian, e.g. `{{count:figures|plural:рисунок,рисунка,рисунков}}`). Root config files also accept `"$schema"` for IDE autocompletion (`docgen schema document -o document.schema.json`).
 
 ---
 
@@ -69,7 +71,7 @@ This concise profile overrides only the body font, level-1 heading, and table he
 
 ### How style inheritance works
 
-- **Word paragraph styles:** `docgen` maps roles (`body`, `heading_1`–`heading_6`, `list`, `table_header`, `table_cell`, `table_caption`, `figure_caption`, `listing_caption`, `code`, `form`, `formula`, `formula_explanation`, `toc_entry`, `appendix_label`, `bibliography`, `footnote`, `page_number`) to real Word styles rather than hardcoded inline formatting. Each role supports `all_caps` (OOXML `<w:caps/>` and CSS `text-transform: uppercase`).
+- **Word paragraph styles:** `docgen` maps roles (`body`, `heading_1`–`heading_6`, `list`, `table_header`, `table_cell`, `table_caption`, `figure_caption`, `listing_caption`, `code`, `form`, `formula`, `formula_explanation`, `toc_entry`, `appendix_label`, `bibliography`, `glossary`, `note`, `footnote`, `page_number`) to real Word styles rather than hardcoded inline formatting. Each role supports `all_caps` (OOXML `<w:caps/>` and CSS `text-transform: uppercase`).
 - **Partial overrides:** Omitted fields keep their role defaults. Set a secondary role property to `null` (for example `"heading_1": {"font_size_pt": null}`) to inherit from `body`.
 - **Priority:** Explicit block settings take priority over resource settings, which take priority over the profile (for example, figure width checks block → resource → profile).
 - **Flow control:** Use `keep_with_next` (keep heading glued to next paragraph), `keep_together` (prevent splitting a paragraph across pages), and `widow_control` (avoid single orphan/widow lines).
@@ -130,7 +132,7 @@ In the complete example below, the same table resource (`times`) is placed twice
 | `chapter_prefix`, `appendix_in_toc` | `string` (default `""`), `bool` (default `false`) | Prepends `chapter_prefix` (e.g. `"CHAPTER "`) to level-1 chapter headings; `appendix_in_toc: true` includes the appendix label (`Appendix A`) in Word TOC and HTML preview |
 | `appendix_status` | Optional string on `content` section (`role: "appendix"`) | Renders a status line (e.g. `"(mandatory)"` or `"(informative)"`) using the `appendix_label` style |
 | `figures`, `tables`, `formulas`, `listings` | `"off"` (default), `"global"`, `"chapter"` | Appendices reset their own object counters (`A.1`, `B.1`, ...). Set `single_global: true` to number a lone object outside appendices as `1` |
-| Labels & alphabet | `figure_label`, `table_label`, `table_continuation_label`, `listing_label`, `listing_continuation_label`, `appendix_label`, `alphabet`, `separator` | Defaults are Russian (`Рисунок`, `Таблица`, `Листинг`, `Приложение`, Cyrillic alphabet). Override them together for English or other languages |
+| Labels & alphabet | `figure_label`, `table_label`, `table_continuation_label`, `listing_label`, `listing_continuation_label`, `appendix_label`, `alphabet`, `subfigure_alphabet`, `subfigure_label_suffix`, `subfigure_ref_separator`, `separator` | Defaults are Russian (`Рисунок`, `Таблица`, `Листинг`, `Приложение`, Cyrillic alphabets). Override them together for English or other languages |
 | `{{ref:id}}` | Any section/block ID (or resource ID for a single placement) | Inserts only the number or appendix letter — keep words like `"Table "` in surrounding text. Works in paragraphs, headings, lists, titles, table cells, form cells, captions, and formula explanations |
 
 > [!TIP]
@@ -233,6 +235,8 @@ Tables support header and body cell merges plus explicit page breaks that repeat
 </details>
 
 - **Inline formatting in cells:** Set optional `markup: "markdown"` and/or `math: "unicode" | "latex"` on `TableResource` or override them on `TableBlock`. Headers and cells participate in reading-order resolution for `{{cite:...}}`, `{{ref:...}}`, and `{{footnote:...}}`.
+- **GOST column numbering & table notes:** Set `number_columns: true` on `TableBlock` to insert a centered `1, 2, 3, ...` row beneath the header; add `repeat_column_numbers: true` to repeat only the column-number row (instead of the full header) after `Продолжение таблицы N` on continuation pages. Add `note` for a note below the table kept attached to the last row (`note` style).
+- **Composite figures (`figure_group`):** Group 2+ figure resources in a `columns` grid (e.g. `1×2` or `2×2`) with local subfigure captions (`а)`, `б)`, `в)` or custom `alphabet`), shared figure numbering (`Рисунок 2.1 – ...`), optional `note`, and cross-references to both the group (`{{ref:group}}`) and individual subfigures (`{{ref:sub-a}}`). Single `figure` blocks also accept `note`.
 - **Merge coordinates:** Zero-based across the full table **including the header row** (if present). Place the cell text in the top-left cell and supply `""` in covered cells. Spans default to `1`, must be disjoint, and cannot cross between header and body.
 - **Explicit multi-page splits:** Use `rows_per_page` (fixed batch size of data rows per page) **or** `break_before_rows` (strictly increasing zero-based body row indexes excluding headers, e.g. `[2]`). Breaks cannot split a merged cell. Every fragment repeats headers and displays `table_continuation_label` with the table's number.
 - Automatic page overflow between explicit breaks is handled by Word (which can repeat headers without adding continuation captions — `docgen check --layout` detects this).
@@ -277,9 +281,9 @@ Insert native Office Math equations (block or inline) and Excel-backed editable 
 ### Editable charts (`"native": true`)
 
 Set `"native": true` on a `figure` block to embed a native Word chart with an editable spreadsheet workbook instead of a static PNG.
-- **Supported native types:** `bar`, `horizontal_bar`, `line`, `pie`, `donut`, `grouped_bar`, `stacked_bar`, `scatter`.
+- **Supported native types:** `bar`, `horizontal_bar`, `line`, `multi_line`, `pie`, `donut`, `grouped_bar`, `stacked_bar`, `scatter`.
 - Preserves data, axis labels, palette, value/percentage labels, and aspect ratio from `options.figsize`.
-- Omit `"native"` (default PNG) for Matplotlib-specific rendering or chart types outside the native set (such as `heatmap`, `waterfall`, `pareto`, `gantt`, or `mermaid`).
+- Omit `"native"` (default PNG) for Matplotlib-specific rendering or chart types outside the native set (such as `combo`, `heatmap`, `waterfall`, `pareto`, `gantt`, `sequence`, `er`, or `mermaid`).
 
 ---
 
@@ -360,7 +364,7 @@ Define footnotes in `footnotes` (an inline `{id: text}` object or path to a JSON
 
 ## Bibliography
 
-Add sources to `references`, cite them with `{{cite:id}}` (or multi-citations like `{{cite:a;b@45}}` and indirect citations like `{{cite:via:c@12–13}}`), and include a `bibliography` section. Only cited sources appear in the bibliography, and repeated citations reuse the same number.
+Add sources to `references` (an inline JSON array, a project-local `.json` file, or an external `.bib` BibTeX, `.ris`, or `.csl.json` file tracked automatically by `docgen watch`), cite them with `{{cite:id}}` (or multi-citations like `{{cite:a;b@45}}` and indirect citations like `{{cite:via:c@12–13}}`), and include a `bibliography` section. You can also convert `.bib`, `.ris`, or `.csl.json` into editable JSON with `docgen import references ./refs.bib -o ./references.json`. Only cited sources appear in the bibliography, and repeated citations reuse the same number.
 
 <details>
 <summary><strong>Complete example: language-grouped citations (document.json)</strong></summary>
@@ -396,7 +400,7 @@ That example renders: `См. [3; 1, с. 45] и [цит. по: 2, с. 12–13].`
 - **Language grouping (choose one):**
   - `language_order`: e.g. `["ru", "en"]` — each language forms its own sequential group.
   - `language_groups`: e.g. `[["be", "ru", "uk"], ["en", "de", "fr"]]` — sorts languages *together* within each group. Unlisted languages follow at the end; each language may appear once.
-- **Inline citation labels:** Customize `page_label`, `via_label`, `citation_open`, `citation_close`, and `citation_separator`.
+- **Inline citation style & grouping:** Set `citation_style: "numeric"` (default) or `"author_year"` (with automatic `2024a`/`2024b` disambiguation), `sort_citations: true` to sort multi-citations, `collapse_ranges: true` to collapse 3+ consecutive page-less numbers (`{{cite:a;b;c}}` → `[1–3]`, keeping `@45` page locators separate), `max_authors` / `et_al_label` (default `" [и др.]"`), and customize `page_label`, `via_label`, `citation_open`, `citation_close`, and `citation_separator`.
 - **Entry prefix:** Set `prefix` on the `bibliography` section (e.g. `"[{number}] "`). Only `{number}` is allowed; escape literal braces as `{{` and `}}`.
 - **Custom templates:** Provide `templates` per structured reference type using simple named placeholders from the table below. Optional `repository_url` (HTTP/S) appends the repository URL if not already present.
 
@@ -407,14 +411,17 @@ An unstructured entry `{"id": "a", "text": "Ready-made description."}` is render
 | `type` | Required fields (and available template placeholders) |
 |---|---|
 | `book` | `authors`, `title`, `city`, `publisher`, `year`, `pages` |
-| `web` | `title`, `url`, `accessed` |
+| `web` | `title`, `url`, `accessed` (optional: `authors`, `year`, `site`) |
 | `article` | `authors`, `title`, `journal`, `year`, `issue`, `pages` |
+| `conference` | `authors`, `title`, `proceedings`, `city`, `year`, `pages` |
 | `chapter` | `authors`, `title`, `book_title`, `city`, `publisher`, `year`, `pages` |
 | `thesis` | `authors`, `title`, `degree`, `institution`, `city`, `year`, `pages` |
 | `standard` | `designation`, `title`, `city`, `publisher`, `year`, `pages` |
+| `law` | `title`, `kind`, `number`, `adopted`, `source` (optional: `url`, `accessed`) |
+| `patent` | `authors`, `title`, `number`, `country`, `year` (optional: `ipc`) |
 
 > [!NOTE]
-> `authors` is a string array joined by `author_separator`. `accessed` uses ISO format (`"2025-01-21"`) and renders as `DD.MM.YYYY`. `pages` is a string range (`"21–23"`) for `article` and `chapter`, and a positive integer for other types. Always review bibliography formatting against your organization's specific guidelines before submission.
+> `authors` is a string array joined by `author_separator` (truncated after `max_authors` with `et_al_label`). `accessed` (and ISO `adopted` dates) use ISO format (`"2025-01-21"`) and render as `DD.MM.YYYY`. `pages` is a string range (`"21–23"`) for `article`, `conference`, and `chapter`, and a positive integer for other types. Always review bibliography formatting against your organization's specific guidelines before submission.
 
 ---
 

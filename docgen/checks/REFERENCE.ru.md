@@ -48,9 +48,14 @@ docgen check ./report --layout --engine auto
     "hierarchy": true,
     "initial_capital": true,
     "no_final_period": true,
-    "min_lines_after": 3
+    "min_lines_after": 3,
+    "min_subsections": 2,
+    "forbid_consecutive": true
   },
   "list_punctuation": true,
+  "check_abbreviations": true,
+  "ignore_abbreviations": ["ГОСТ", "HTML"],
+  "forbid_unused": ["references", "tables", "figures", "footnotes"],
   "section_rules": {
     "intro": {"unique": true, "title": true, "uppercase_blocks": ["keywords"]},
     "chapter": {"new_page": true, "title": true, "required_blocks": ["summary"]}
@@ -73,11 +78,13 @@ docgen check ./report --layout --engine auto
 | `required_sections` | DOCX | Роли (или типы) разделов, которые обязаны присутствовать |
 | `order` | DOCX | Обязательный относительный порядок ролей разделов (без повторов) |
 | `section_rules` | DOCX | Индивидуальные ограничения для каждой роли раздела (см. ниже) |
-| `headings` | DOCX | Регистр, точка в конце, пропуски уровней и висячие заголовки |
+| `headings` | DOCX | Регистр, точка в конце, пропуски уровней, число подразделов, подряд идущие и висячие заголовки |
 | `list_punctuation` | DOCX | `true` или `{lowercase_start, item_semicolon, final_period}` — проверяет строчную букву в начале пункта, `;` у промежуточных пунктов и `.` у последнего (с учётом вложенных списков) |
-| `require_mentions` | DOCX | Каждая вставленная таблица, рисунок и листинг кода должны упоминаться через `{{ref:...}}` |
-| `mentions_before` | DOCX | Первое упоминание `{{ref:...}}` должно идти **до** вставки таблицы, рисунка или листинга |
-| `require_figure_captions` | DOCX | У каждого блока рисунка (или его ресурса) должна быть непустая подпись |
+| `check_abbreviations`, `ignore_abbreviations` | DOCX | Находит аббревиатуры из 2+ заглавных букв, не описанные в `glossary` и не расшифрованные при первом упоминании в тексте |
+| `forbid_unused` | DOCX, PPTX | Список из `["references", "tables", "figures", "footnotes"]` (`tables` и `figures` работают и в PPTX) — отмечает неиспользованные ресурсы, источники и сноски как ошибки |
+| `require_mentions` | DOCX | Каждая вставленная таблица, рисунок (`figure` / `figure_group`) и листинг кода должны упоминаться через `{{ref:...}}` |
+| `mentions_before` | DOCX | Первое упоминание `{{ref:...}}` должно идти **до** вставки таблицы, рисунка (`figure` / `figure_group`) или листинга |
+| `require_figure_captions` | DOCX | У каждого блока `figure` или `figure_group` (или ресурса) должна быть непустая подпись |
 | `minimum_image_dpi` | DOCX | Минимальное разрешение DPI для растровых изображений |
 | `minimum_font_pt` | DOCX, PPTX | Нижний порог кегля шрифта в стилях |
 | `style` | DOCX, PPTX | Требуемые значения свойств из `style_profile` |
@@ -91,6 +98,8 @@ docgen check ./report --layout --engine auto
 | `initial_capital` | `false` | Требует, чтобы заголовок начинался с заглавной буквы |
 | `no_final_period` | `false` | Предупреждает о точке в конце заголовка |
 | `min_lines_after` | `3` | Используется в `--layout`: проверяет, что под заголовком внизу страницы осталось достаточно строк текста |
+| `min_subsections` | `null` | Минимальное число подразделов (`>= 2`), если раздел делится на подразделы (например выявляет единственный `1.1` без `1.2`) |
+| `forbid_consecutive` | `false` | Выдаёт ошибку, если два заголовка идут подряд без содержимого между ними |
 
 ### Параметры `section_rules.<роль>`
 

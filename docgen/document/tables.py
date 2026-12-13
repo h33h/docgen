@@ -17,6 +17,8 @@ class TablePart:
     continued: bool
     rows: list[list[str]]
     merges: list[TableMerge]
+    header_rows: int = 0
+    column_number_row: int | None = None
 
 
 def table_parts(block: TableBlock, resource: TableResource, plan: NumberingPlan) -> Iterator[TablePart]:
@@ -24,22 +26,40 @@ def table_parts(block: TableBlock, resource: TableResource, plan: NumberingPlan)
     continued = f"{plan.settings.table_continuation_label} {plan.number(block) or ''}".strip()
     breaks = block.breaks(len(resource.rows))
     headers = [resource.headers] if resource.headers else []
-    repeated = []
-    by_part = defaultdict(list)
+    column_numbers = (
+        [[str(index) for index in range(1, len(resource.rows[0]) + 1)]] if block.number_columns else []
+    )
+    header_merges: list[TableMerge] = []
+    body_merges: dict[int, list[tuple[TableMerge, int]]] = defaultdict(list)
     for merge in resource.merges:
         body_row = merge.row - len(headers)
         if body_row < 0:
-            repeated.append(merge)
+            header_merges.append(merge)
             continue
         part = bisect_right(breaks, body_row)
         offset = breaks[part - 1] if part else 0
-        by_part[part].append(merge.model_copy(update={"row": merge.row - offset}))
+        body_merges[part].append((merge, body_row - offset))
 
     boundaries = chain([0], breaks, [len(resource.rows)])
     for index, (first, end) in enumerate(pairwise(boundaries)):
+        is_continued = bool(first)
+        if is_continued and block.repeat_column_numbers:
+            prefix = column_numbers
+            part_header_merges: list[TableMerge] = []
+            col_num_row = 0 if column_numbers else None
+        else:
+            prefix = headers + column_numbers
+            part_header_merges = header_merges
+            col_num_row = len(headers) if column_numbers else None
+        shifted_body = [
+            merge.model_copy(update={"row": len(prefix) + rel_row})
+            for merge, rel_row in body_merges[index]
+        ]
         yield TablePart(
-            caption=continued if first else caption,
-            continued=bool(first),
-            rows=headers + resource.rows[first:end],
-            merges=repeated + by_part[index],
+            caption=continued if is_continued else caption,
+            continued=is_continued,
+            rows=prefix + resource.rows[first:end],
+            merges=part_header_merges + shifted_body,
+            header_rows=len(prefix),
+            column_number_row=col_num_row,
         )

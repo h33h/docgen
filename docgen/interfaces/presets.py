@@ -21,6 +21,14 @@ def _charts(key):
         {
             "Группы столбцов": {"type": "grouped_bar", "labels": labels, "series": series},
             "С накоплением": {"type": "stacked_bar", "labels": labels, "series": series},
+            "Несколько линий": {"type": "multi_line", "labels": labels, "series": series},
+            "Комбинированная": {
+                "type": "combo",
+                "labels": labels,
+                "bars": values,
+                "line": [12, 16],
+                "options": {"ylabel": "Столбцы", "secondary_ylabel": "Линия"},
+            },
             "Точечная": {"type": "scatter", "x": [1, 2], "y": values},
             "Гистограмма": {"type": "histogram", "values": [1, 3, 5, 6, 8, 8], "bins": 3},
             "Размах": {"type": "boxplot", "series": series},
@@ -80,12 +88,23 @@ def presets(collection, items):
         return {
             "Раздел": {"type": "content", "title": "Новый раздел", "content": []},
             "Оглавление": {"type": "toc", "title": "Содержание"},
+            "Глоссарий": {"type": "glossary", "title": "Перечень сокращений", "entries": []},
             "Библиография": {"type": "bibliography", "title": "Список источников"},
         }
 
     links = {}
     if resources.figures:
         links["Рисунок"] = {"type": "figure", "ref": resources.figures[0].id}
+        if subject == "blocks" and len(resources.figures) >= 2:
+            links["Составной рисунок"] = {
+                "type": "figure_group",
+                "columns": 2,
+                "caption": "Сравнение",
+                "subfigures": [
+                    {"ref": resources.figures[0].id, "caption": "А"},
+                    {"ref": resources.figures[1].id, "caption": "Б"},
+                ],
+            }
         chart = next((f for f in resources.figures if f.type in NATIVE_CHARTS), None)
         if chart is not None:
             links["Диаграмма Office"] = (

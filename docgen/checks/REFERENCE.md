@@ -48,9 +48,14 @@ Attach one or more rule profiles in `rules` on `document.json` or `presentation.
     "hierarchy": true,
     "initial_capital": true,
     "no_final_period": true,
-    "min_lines_after": 3
+    "min_lines_after": 3,
+    "min_subsections": 2,
+    "forbid_consecutive": true
   },
   "list_punctuation": true,
+  "check_abbreviations": true,
+  "ignore_abbreviations": ["PDF", "HTML"],
+  "forbid_unused": ["references", "tables", "figures", "footnotes"],
   "section_rules": {
     "intro": {"unique": true, "title": true, "uppercase_blocks": ["keywords"]},
     "chapter": {"new_page": true, "title": true, "required_blocks": ["summary"]}
@@ -73,11 +78,13 @@ Attach one or more rule profiles in `rules` on `document.json` or `presentation.
 | `required_sections` | DOCX | Section roles (or section types) that must appear at least once |
 | `order` | DOCX | Relative order in which named section roles must appear (no duplicates) |
 | `section_rules` | DOCX | Per-role constraints keyed by section role (see below) |
-| `headings` | DOCX | Heading casing, trailing punctuation, level jumps, and trailing lines after headings |
+| `headings` | DOCX | Heading casing, trailing punctuation, level jumps, subsection counts, consecutive headings, and trailing lines after headings |
 | `list_punctuation` | DOCX | `true` or `{lowercase_start, item_semicolon, final_period}` — checks list item lowercase starts, `;` on non-final items, and `.` on the final item (nested lists aware) |
-| `require_mentions` | DOCX | Every placed table, figure, and code listing must be referenced via `{{ref:...}}` |
-| `mentions_before` | DOCX | First `{{ref:...}}` mention must appear **before** the table, figure, or code listing placement |
-| `require_figure_captions` | DOCX | Every figure block (or its resource) must have a non-empty caption |
+| `check_abbreviations`, `ignore_abbreviations` | DOCX | Flags 2+ uppercase abbreviations not defined in a `glossary` section and not expanded inline at first mention |
+| `forbid_unused` | DOCX, PPTX | Subset of `["references", "tables", "figures", "footnotes"]` (`tables` / `figures` also work in PPTX) — reports declared but unused items as errors |
+| `require_mentions` | DOCX | Every placed table, figure (`figure` / `figure_group`), and code listing must be referenced via `{{ref:...}}` |
+| `mentions_before` | DOCX | First `{{ref:...}}` mention must appear **before** the table, figure (`figure` / `figure_group`), or code listing placement |
+| `require_figure_captions` | DOCX | Every `figure` or `figure_group` block (or its resource) must have a non-empty caption |
 | `minimum_image_dpi` | DOCX | Embedded raster images must meet a minimum DPI |
 | `minimum_font_pt` | DOCX, PPTX | Prevents overly small text sizes in styles |
 | `style` | DOCX, PPTX | Required subset of `style_profile` values to verify against the resolved profile |
@@ -91,6 +98,8 @@ Attach one or more rule profiles in `rules` on `document.json` or `presentation.
 | `initial_capital` | `false` | Requires headings to start with an uppercase letter |
 | `no_final_period` | `false` | Flags headings ending with a period (`.`) |
 | `min_lines_after` | `3` | Used during `--layout` to flag headings left near the bottom of a page with too few body lines beneath them |
+| `min_subsections` | `null` | Minimum number of subsections (`>= 2`) whenever a heading is subdivided (for example, flags a lone `1.1` without `1.2`) |
+| `forbid_consecutive` | `false` | Flags two consecutive headings with no intervening content |
 
 ### `section_rules.<role>` options
 

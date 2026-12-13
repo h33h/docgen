@@ -9,7 +9,7 @@ Keep reports, slide decks, tables, charts, and calculated metrics synchronized f
 
 ## Why docgen?
 
-- **One source of truth** — share CSV/JSON/Excel datasets, computed metrics (`{{metric:change}}`), tables, charts, and text blocks across both Word documents and PowerPoint decks.
+- **One source of truth** — share CSV/JSON/Excel datasets, computed metrics (`{{metric:change|+comma:.1f}}`), tables, charts, bibliographies (`.bib`, `.ris`, `.csl.json`), and text blocks across both Word documents and PowerPoint decks.
 - **Native, editable Office files** — produces real `.docx` (Word paragraph styles, Office Math equations, code listings, footnotes, editable charts, forms) and `.pptx` (typed slide layouts, embedded workbooks, speaker notes).
 - **Strict validation before rendering** — every configuration is checked against Pydantic schemas with `extra="forbid"`, path boundary enforcement, reference verification, and optional editorial/layout rules.
 - **Built for both humans and automation** — edit visually in the terminal (`docgen ui`) or desktop app (`docgen gui`), live-preview in HTML (`docgen watch`), or automate via CLI `--json`, local MCP, and Python plugins.
@@ -80,6 +80,7 @@ Try changing `title` in `report/variables.json` or any number in `report/resourc
 | Rebuild automatically on every save | `docgen watch ./report --html` |
 | Export PDF (via LibreOffice or Office on macOS) | `docgen build ./report --pdf` |
 | Export standalone SVG/PNG charts | `docgen charts export ./report --format svg` |
+| Convert BibTeX / RIS / CSL-JSON to JSON | `docgen import references ./refs.bib -o ./references.json` |
 | Export JSON Schema for IDE autocomplete (`$schema`) | `docgen schema document -o ./schemas/document.schema.json` |
 | Inspect fields for any block, slide, or chart | `docgen describe slide composition` |
 
@@ -133,9 +134,9 @@ Want a single paragraph edit to update both files automatically? See [Linking a 
 | Category | Guide | What it covers |
 |---|---|---|
 | **Workspace** | [Projects, Styles & PDF](docgen/project/REFERENCE.md) | Paired `project.json` workspaces, template reuse, `extends` inheritance, PDF engines |
-| **Word (DOCX)** | [DOCX Authoring Guide](docgen/document/REFERENCE.md) | Sections, blocks, typography profiles, auto-numbering, forms, tables, Office Math, Markdown, footnotes, bibliography, Word templates |
+| **Word (DOCX)** | [DOCX Authoring Guide](docgen/document/REFERENCE.md) | Sections (`content`, `toc`, `glossary`, `bibliography`), blocks (including `figure_group` and `code`), typography profiles, auto-numbering, forms, GOST tables, Office Math, Markdown, footnotes, Bibliography 2.0, Word templates |
 | **PowerPoint (PPTX)** | [PPTX Presentation Guide](docgen/presentation/REFERENCE.md) | Slide catalog, fractional layout grid, editable charts, multi-slot compositions, KPIs & timelines, linked slides, PowerPoint templates |
-| **Data & Visuals** | [Data, Metrics & Charts](docgen/data/REFERENCE.md) | Inline/CSV/JSON/Excel datasets, grouped views, metrics & units, 15+ chart types, offline Mermaid flowcharts, batch export |
+| **Data & Visuals** | [Data, Metrics & Charts](docgen/data/REFERENCE.md) | Inline/CSV/JSON/Excel datasets, grouped views, metrics & formatters, 17+ chart types (`multi_line`, `combo`, error bars, reference lines), offline Mermaid (flowcharts, sequence, ER), batch export |
 | **Quality** | [Validation, Rules & Layout Checks](docgen/checks/REFERENCE.md) | `validate` vs `check`, declarative `rules`, page/word limits, Russian typography & `--fix`, PDF `--layout` checks, HTML reports |
 | **Editors** | [Terminal & Desktop Editors](docgen/interfaces/INTERACTIVE.md) | `docgen ui` (Textual TUI) and `docgen gui` (Tk desktop app), keyboard shortcuts, structure editing |
 | **Automation** | [CLI, Component Packages & MCP](docgen/interfaces/AUTOMATION.md) | Machine-readable `--json` CLI, standalone wheels, local stdio MCP server, check & template plugins |

@@ -63,7 +63,14 @@ def prepare(
         "bibliography_style",
     ):
         if isinstance(data.get(key), str):
-            data[key] = read_json(resolve_project_path(root, Path(data[key])))
+            path = resolve_project_path(root, Path(data[key]))
+            if key == "references":
+                from .bibliography_import import is_external_bibliography_path, load_references_file
+
+                if is_external_bibliography_path(path):
+                    data[key] = load_references_file(path)
+                    continue
+            data[key] = read_json(path)
 
     if isinstance(data.get("rules"), list):
         rules = []
@@ -132,4 +139,11 @@ def prepare(
                 if tables:
                     target = data.setdefault("resources", {}).setdefault("tables", [])
                     target.extend(expand(tables, variables, metrics))
+            elif (
+                isinstance(section, dict)
+                and section.get("type") == "glossary"
+                and isinstance(section.get("entries"), str)
+            ):
+                path = resolve_project_path(root, Path(section["entries"]))
+                section["entries"] = expand(read_json(path), variables, metrics)
     return data, metrics

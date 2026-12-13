@@ -48,6 +48,8 @@ def stylesheet(profile: DocumentStyleProfile) -> str:
   background:white;overflow-wrap:anywhere}}
 .docgen-doc p {{white-space:pre-wrap}}
 .docgen-doc figure {{text-align:{profile.figures.alignment.value};margin-inline:0}}
+.docgen-doc .figure-group .subfigure-grid {{display:grid;gap:.75rem;align-items:end}}
+.docgen-doc .figure-group .subfigure {{margin:0}}
 .docgen-doc img {{max-width:100%;height:auto}}
 .docgen-doc table {{width:100%;border-collapse:collapse}}
 .docgen-doc :is(th,td) {{padding:.25rem .4rem;vertical-align:top}}
@@ -65,6 +67,9 @@ def stylesheet(profile: DocumentStyleProfile) -> str:
 .docgen-doc .formula span {{float:right}}
 .docgen-doc .formula-explanations {{display:grid;grid-template-columns:max-content 1fr;column-gap:.4em;align-items:baseline}}
 .docgen-doc .formula-explanations p {{margin-block:0}}
+.docgen-doc dl.glossary {{display:grid;grid-template-columns:max-content 1fr;gap:.25rem .75rem}}
+.docgen-doc dl.glossary dt {{font-weight:bold}}
+.docgen-doc dl.glossary dd {{margin:0}}
 .docgen-doc hr {{border:none;border-top:1px dashed;margin-block:2rem}}
 """
     ]
@@ -84,6 +89,8 @@ def stylesheet(profile: DocumentStyleProfile) -> str:
         ".formula": "formula",
         ".formula-explanation, .formula-prefix": "formula_explanation",
         ".bibliography": "bibliography",
+        "dl.glossary": "glossary",
+        ".block-note": "note",
         "nav a": "toc_entry",
     }
     for selector, role in roles.items():

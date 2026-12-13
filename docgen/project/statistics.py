@@ -1,13 +1,35 @@
 """Populate counts from actual placements and used sources before rendering."""
 
 import re
-from docgen.config.document import section_blocks
 from collections import Counter
+from collections.abc import Sequence
 
 from docgen.config.citations import iter_citation_ids, iter_citation_text
-from docgen.config.document import DocumentConfig
+from docgen.config.document import DocumentConfig, section_blocks
 
-_COUNT = re.compile(r"\{\{count:([\w-]+)\}\}")
+_COUNT = re.compile(r"\{\{count:([\w-]+)(?:\|([^{}]*))?\}\}")
+
+
+def format_plural(count: int, forms: Sequence[str]) -> str:
+    """Format a non-negative integer with 2 (en) or 3 (ru/be/uk) plural noun forms."""
+    cleaned = [form.strip() for form in forms]
+    if len(cleaned) not in (2, 3) or not all(cleaned):
+        raise ValueError("plural modifier requires 2 or 3 non-empty forms")
+    n = abs(count)
+    if len(cleaned) == 2:
+        word = cleaned[0] if n == 1 else cleaned[1]
+    else:
+        mod100 = n % 100
+        mod10 = n % 10
+        if 11 <= mod100 <= 14:
+            word = cleaned[2]
+        elif mod10 == 1:
+            word = cleaned[0]
+        elif 2 <= mod10 <= 4:
+            word = cleaned[1]
+        else:
+            word = cleaned[2]
+    return f"{count} {word}"
 
 
 def _caption_texts(config: DocumentConfig):
@@ -26,14 +48,25 @@ def expand_counts(config: DocumentConfig) -> DocumentConfig:
         block.type for section in config.sections for block in section_blocks(section)
     )
     totals = {name + "s": counts[name] for name in ("figure", "table", "formula")}
+    totals["figures"] += counts["figure_group"]
     totals["listings"] = counts["code"]
     totals["references"] = len({key for text in texts for key in iter_citation_ids(text)})
     totals["appendices"] = sum(s.role == "appendix" for s in config.sections)
 
     def format_count(match):
-        if match[1] not in totals:
-            raise ValueError(f"unknown document count: {match[1]}")
-        return str(totals[match[1]])
+        name, modifier = match[1], match[2]
+        if name not in totals:
+            raise ValueError(f"unknown document count: {name}")
+        value = totals[name]
+        if modifier is None:
+            return str(value)
+        if not modifier.startswith("plural:"):
+            raise ValueError(f"unsupported count modifier in {match[0]}")
+        forms = modifier.removeprefix("plural:").split(",")
+        try:
+            return format_plural(value, forms)
+        except ValueError as error:
+            raise ValueError(f"{error} in {match[0]}") from error
 
     def replace(node):
         if isinstance(node, dict):

@@ -57,7 +57,9 @@ def _count(config, limit):
     blocks = [b for s in sections for b in section_blocks(s)]
     if limit.block_role:
         blocks = [b for b in blocks if b.role == limit.block_role]
-    if limit.measure in ("tables", "figures", "formulas"):
+    if limit.measure == "figures":
+        return sum(block.type in ("figure", "figure_group") for block in blocks)
+    if limit.measure in ("tables", "formulas"):
         return sum(block.type == limit.measure[:-1] for block in blocks)
     if limit.measure == "listings":
         return sum(block.type == "code" for block in blocks)
@@ -133,6 +135,26 @@ def _rules(config, rule, emit):
                     limit.severity,
                 )
     if not isinstance(config, DocumentConfig):
+        if rule.forbid_unused:
+            from docgen.config.presentation_layout import slide_regions
+
+            resources = ResourceRegistry(config.resources)
+            used_tables: set[str] = set()
+            used_figures: set[str] = set()
+            for slide in config.slides:
+                for region in slide_regions(config, slide, resources):
+                    if region.role == "table":
+                        used_tables.add(region.value)
+                    elif region.role == "figure":
+                        used_figures.add(region.value)
+            if "tables" in rule.forbid_unused:
+                for i, item in enumerate(config.resources.tables):
+                    if item.id not in used_tables:
+                        emit("unused_resource", f"resources.tables.{i}", f"Unused table: {item.id}", "error")
+            if "figures" in rule.forbid_unused:
+                for i, item in enumerate(config.resources.figures):
+                    if item.id not in used_figures:
+                        emit("unused_resource", f"resources.figures.{i}", f"Unused figure: {item.id}", "error")
         return
     from .structure import structure_checks
 
@@ -157,6 +179,18 @@ def _rules(config, rule, emit):
                         f"No reference to {block.type} {block.id or block.ref}",
                         "error",
                     )
+                elif block.type == "figure_group":
+                    sub_names = [sub.id or sub.ref for sub in block.subfigures]
+                    group_mentioned = bool(block.id and block.id in refs)
+                    sub_mentioned = any(name in refs for name in sub_names)
+                    if not group_mentioned and not sub_mentioned:
+                        label = block.id or f"#{j + 1}"
+                        emit(
+                            "missing_mention",
+                            f"sections.{i}.content.{j}",
+                            f"No reference to figure group {label}",
+                            "error",
+                        )
                 elif block.type == "code":
                     is_listing = bool(block.id or block.caption or config.numbering.listings != "off")
                     if is_listing and (not block.id or block.id not in refs):
@@ -185,6 +219,9 @@ def _document(config, emit, typography):
             here = f"{path}.content.{j}"
             if block.type in ("figure", "table"):
                 used.add((block.type, block.ref))
+            elif block.type == "figure_group":
+                for sub in block.subfigures:
+                    used.add(("figure", sub.ref))
             if block.type == "table":
                 columns = resources.table(block.ref).column_widths_cm
                 if columns and sum(columns) > width + 1e-6:
@@ -201,6 +238,25 @@ def _document(config, emit, typography):
                         dpi = pic.width / inches
                     if dpi < min_dpi:
                         emit("image_resolution", here, f"Effective {dpi:.0f} dpi is below {min_dpi:g} dpi")
+            elif block.type == "figure_group":
+                total_in = block.width_inches or config.style_profile.figures.width_inches
+                if total_in * 2.54 > width + 1e-6:
+                    emit("figure_width", here, f"Figure group wider than the {width:g} cm text area")
+                cols = min(block.columns, len(block.subfigures))
+                cell_in = total_in / cols
+                if min_dpi:
+                    for sub_index, sub in enumerate(block.subfigures):
+                        figure = resources.figure(sub.ref)
+                        if figure.type == "image":
+                            sub_in = min(sub.width_inches or (cell_in * 0.94), cell_in)
+                            with Image.open(figure.path) as pic:
+                                dpi = pic.width / sub_in
+                            if dpi < min_dpi:
+                                emit(
+                                    "image_resolution",
+                                    f"{here}.subfigures.{sub_index}",
+                                    f"Effective {dpi:.0f} dpi is below {min_dpi:g} dpi",
+                                )
             texts = []
             if block.type == "paragraph":
                 texts = [block.text]
@@ -211,16 +267,19 @@ def _document(config, emit, typography):
                     emit("placeholder", here, "Unresolved placeholder", "error")
                 if normalize(text, typography) != text:
                     emit("spacing", here, f"Suggested spacing: {normalize(text, typography)}")
+    forbid_unused = {item for rule in config.rules for item in rule.forbid_unused}
     citations = {key for text in iter_citation_text(config) for key in iter_citation_ids(text)}
     seen = set()
     for i, ref in enumerate(config.references):
-        if ref.id not in citations:
+        if ref.id not in citations and "references" not in forbid_unused:
             emit("unused_reference", f"references.{i}", f"Unused source: {ref.id}")
         key = " ".join(config.bibliography_style.format_entry(ref).casefold().split())
         if key in seen:
             emit("duplicate_reference", f"references.{i}", f"Possible duplicate: {ref.id}")
         seen.add(key)
     for key in ("figure", "table"):
+        if key + "s" in forbid_unused:
+            continue
         for i, item in enumerate(getattr(config.resources, key + "s")):
             if (key, item.id) not in used:
                 emit("unused_resource", f"resources.{key}s.{i}", f"Unused {key}: {item.id}")

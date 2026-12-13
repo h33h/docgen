@@ -67,6 +67,13 @@ def create_parser(tool=None) -> argparse.ArgumentParser:
     charts = commands.add_parser("charts", help="list or export charts")
     actions = charts.add_subparsers(dest="action", required=True)
     add_chart_actions(actions)
+    if tool in (None, "document"):
+        importer = commands.add_parser("import", help="convert external bibliography files to docgen JSON")
+        import_actions = importer.add_subparsers(dest="import_kind", required=True)
+        import_refs = import_actions.add_parser("references", help="import .bib, .ris or .csl.json references")
+        import_refs.add_argument("input", type=Path, help="source .bib, .ris or .csl.json file")
+        import_refs.add_argument("-o", "--output", type=Path, help="write editable JSON references to a file")
+        import_refs.add_argument("--format", choices=["bib", "ris", "csl"], default=None)
     if not tool:
         server = commands.add_parser("mcp", help="serve local MCP tools over stdio")
         server.add_argument("--root", type=Path, default=Path("."))
@@ -157,6 +164,22 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
                 from .charts import export_charts
 
                 print(*export_charts(args.config, args.output, args.format), sep="\n")
+            return 0
+
+        if args.command == "import":
+            from .io import atomic_save
+            from .project.bibliography_import import load_references_file
+
+            entries = load_references_file(args.input, fmt=args.format)
+            if args.output is not None:
+                target = args.output.resolve(strict=False)
+                if target.exists() and target.is_dir():
+                    raise ValueError(f"import output must be a file: {target}")
+                payload = json.dumps(entries, ensure_ascii=False, indent=2) + "\n"
+                written = atomic_save(lambda name: Path(name).write_text(payload, encoding="utf-8"), target)
+                print(written)
+            else:
+                _print(entries)
             return 0
 
         if args.command == "templates":
