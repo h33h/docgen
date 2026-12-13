@@ -6,7 +6,7 @@ from tools.build_packages import COMMANDS, metadata, tomllib
 
 def test_package_exposes_version():
     project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert __version__ == project["version"] == "1.3.0"
+    assert __version__ == project["version"] == "1.3.1"
     assert project["license"] == "MIT"
     assert Path("LICENSE").is_file()
 
