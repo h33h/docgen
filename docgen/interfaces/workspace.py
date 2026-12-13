@@ -30,6 +30,7 @@ EXTRAS = {
     "charts": "Графики PNG",
     "report": "Отчёт о проверке",
     "pdf": "Экспорт в PDF",
+    "speech": "Речь доклада (DOCX)",
 }
 PDF_ENGINES = {
     "default": "PDF · по умолчанию",
@@ -59,11 +60,16 @@ class Edit:
 
 def _summary(project: LoadedProject):
     config = project.config
+    prefix = (
+        f"{project.name} · "
+        if project.name and project.name not in ("document", "presentation")
+        else ""
+    )
     if config.kind == "document":
-        result = f"DOCX   Разделов {len(config.sections)}   Источников {len(config.references)}"
+        result = f"{prefix}DOCX   Разделов {len(config.sections)}   Источников {len(config.references)}"
     else:
         duration = sum(s.duration_seconds or 0 for s in config.slides)
-        result = f"PPTX   Слайдов {len(config.slides)}"
+        result = f"{prefix}PPTX   Слайдов {len(config.slides)}"
         if duration:
             result += f"   Время {duration // 60}:{duration % 60:02}"
     resources = config.resources
@@ -93,10 +99,18 @@ class Workspace:
 
     @property
     def targets(self) -> dict[str, str]:
-        names = [project.config.kind for project in self.projects]
-        if len(names) > 1:
-            names.insert(0, "all")
-        return {key: TARGETS[key] for key in names}
+        result: dict[str, str] = {}
+        if len(self.projects) > 1:
+            custom = any(p.name not in (None, "document", "presentation") for p in self.projects)
+            result["all"] = "Все цели" if custom else TARGETS["all"]
+        for project in self.projects:
+            key = project.target_name
+            if key in TARGETS and project.name in (None, "document", "presentation"):
+                result[key] = TARGETS[key]
+            else:
+                fmt = "DOCX" if project.config.kind == "document" else "PPTX"
+                result[key] = f"{key} · {fmt}"
+        return result
 
     @property
     def summary(self) -> str:
@@ -104,11 +118,11 @@ class Workspace:
 
     def structure(self):
         for project in self.projects:
-            yield project.config.kind, project.source.name, list(_entries(project))
+            yield project.target_name, project.source.name, list(_entries(project))
 
     def open(self, path: Path):
         source = find_source(path.expanduser(), self.tool)
-        projects = load_targets(source, self.tool)
+        projects = load_targets(source, tool=self.tool)
         self.source, self.projects = source, projects
         self.previews = []
         return [f"Открыт проект  {source}"]
@@ -125,15 +139,16 @@ class Workspace:
             raise ValueError("Сначала откройте или создайте проект")
         if target and target not in self.targets:
             raise ValueError(f"Недоступный формат  {target}")
-        return self.tool or (None if target == "all" else target)
+        return None if target in (None, "all") else target
 
     def perform(
         self, action: str, target: str | None = None, extras: tuple[str, ...] = (), engine: str | None = None
     ) -> list[str]:
         only = self._only(target)
-        projects = load_targets(self.source, only)
+        projects = load_targets(self.source, only, tool=self.tool)
         if only:
-            self.projects = [projects[0] if p.config.kind == only else p for p in self.projects]
+            by_name = {p.target_name: p for p in projects}
+            self.projects = [by_name.get(p.target_name, p) for p in self.projects]
         else:
             self.projects = projects
         if action == "build":
@@ -162,7 +177,7 @@ class Workspace:
     def edit(self, field: str, target: str | None = None) -> Edit:
         if field not in {"variables", "style_profile"}:
             raise ValueError(f"Недоступное поле  {field}")
-        project = load_targets(self.source, self._only(target))[0]
+        project = load_targets(self.source, self._only(target), tool=self.tool)[0]
         source = project.source
         root = project.root
         raw = read_json(source)

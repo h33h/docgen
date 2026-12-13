@@ -1,11 +1,14 @@
 """Profile-relative regions shared by slide rendering, previews and layout checks."""
 
 from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Literal
 
 from docgen.resources import ResourceRegistry
 
 from . import presentation as models
-from .presentation_style import SlideBox
+from .math import MathFormat
+from .presentation_style import PresentationStyleProfile, SlideBox
 
 
 @dataclass(frozen=True)
@@ -17,22 +20,50 @@ class Region:
     anchor: str = "top"
     native: bool = False
     placeholder: int | None = None
+    markup: Literal["markdown"] | None = None
+    bullet_prefix: str = ""
+    math: MathFormat | None = None
+    image_path: Path | None = None
 
     @property
     def value(self) -> str:
         """Flatten list paragraphs for previews and text measurements."""
-        return self.content if isinstance(self.content, str) else "\n".join(self.content)
+        if isinstance(self.content, str):
+            return self.content
+        if self.bullet_prefix:
+            return "\n".join(f"{self.bullet_prefix}{item}" for item in self.content)
+        return "\n".join(self.content)
 
 
 def bullet_paragraphs(profile, items) -> tuple[str, ...]:
     return tuple(f"{profile.bullet} {item}" for item in items)
 
 
+def _show_chrome(show_on_first: bool, show_on_last: bool, index: int, total: int) -> bool:
+    if index == 1 and not show_on_first:
+        return False
+    if index == total and not show_on_last:
+        return False
+    return True
+
+
+def chrome_regions(profile: PresentationStyleProfile, index: int, total: int):
+    logo = profile.logo
+    if logo.path is not None and _show_chrome(logo.show_on_first, logo.show_on_last, index, total):
+        yield Region("logo", logo.box, "logo", str(logo.path), image_path=logo.path)
+    footer = profile.footer
+    if footer.text and _show_chrome(footer.show_on_first, footer.show_on_last, index, total):
+        yield Region("footer", footer.box, "footer", footer.text, anchor="middle")
+    num = profile.slide_number
+    if num.enabled and _show_chrome(num.show_on_first, num.show_on_last, index, total):
+        yield Region("slide_number", num.box, "slide_number", num.render(index, total), anchor="middle")
+
+
 def validate_regions(config, slide, index):
     profile = config.style_profile
     resources = ResourceRegistry(config.resources)
     for region in slide_regions(config, slide, resources):
-        if region.role in {"figure", "rule"}:
+        if region.role in {"figure", "rule", "logo"}:
             continue
         width = region.box.width * profile.slide_width_inches
         height = region.box.height * profile.slide_height_inches
@@ -59,7 +90,9 @@ def panel_regions(item, cell: SlideBox, profile, prefix: str = "", ordinal: int 
         if item.detail:
             yield area("detail", "step_detail", item.detail)
     elif isinstance(item, models.Quote):
-        yield area("text", "quote", item.text, "middle")
+        yield Region(
+            prefix + "text", layout.quote.inside(cell), "quote", item.text, "middle", markup=item.markup
+        )
         if item.attribution:
             yield area("attribution", "attribution", item.attribution)
 
@@ -125,6 +158,44 @@ def _profile_regions(config, slide, resources):
         if slide.subtitle:
             yield Region("subtitle", layout.closing_subtitle, "closing_subtitle", slide.subtitle)
         return
+    if isinstance(slide, models.SectionDividerSlide):
+        if slide.number is not None:
+            yield Region("number", layout.divider_number, "divider_number", str(slide.number), "bottom")
+        yield Region("title", layout.divider_title, "divider_title", slide.title, "middle")
+        if slide.subtitle:
+            yield Region("subtitle", layout.divider_subtitle, "divider_subtitle", slide.subtitle, "top")
+        return
+    if isinstance(slide, models.FormulaSlide):
+        if slide.title:
+            yield Region("title", layout.title, "title", slide.title)
+        if slide.explanations:
+            gap = layout.presets.gap_y
+            expr_h = (layout.content.height - gap) * 0.48
+            expl_h = layout.content.height - gap - expr_h
+            expr_box = SlideBox(
+                x=layout.content.x, y=layout.content.y, width=layout.content.width, height=expr_h
+            )
+            expl_box = SlideBox(
+                x=layout.content.x,
+                y=layout.content.y + expr_h + gap,
+                width=layout.content.width,
+                height=expl_h,
+            )
+            yield Region("expression", expr_box, "formula", slide.expression, "middle", math=slide.format)
+            yield Region(
+                "explanations",
+                expl_box,
+                "bullets",
+                tuple(slide.explanations),
+                bullet_prefix=f"{style.bullet} ",
+            )
+        else:
+            yield Region(
+                "expression", layout.content, "formula", slide.expression, "middle", math=slide.format
+            )
+        if slide.caption:
+            yield Region("caption", layout.caption, "caption", slide.caption)
+        return
     if isinstance(slide, (models.FigureSlide, models.ChartSlide)):
         figure = resources.figure(slide.ref)
         title = slide.title or getattr(figure, "title", None)
@@ -154,9 +225,27 @@ def _profile_regions(config, slide, resources):
             key = f"components.{index}"
             box = slots[component.slot]
             if isinstance(component, models.TextComponent):
-                yield Region(key, box, component.role, component.text)
+                yield Region(key, box, component.role, component.text, markup=component.markup)
             elif isinstance(component, models.BulletsComponent):
-                yield Region(key, box, "bullets", bullet_paragraphs(style, component.items))
+                yield Region(
+                    key,
+                    box,
+                    "bullets",
+                    tuple(component.items),
+                    markup=component.markup,
+                    bullet_prefix=f"{style.bullet} ",
+                )
+            elif isinstance(component, models.FormulaComponent):
+                if component.caption:
+                    cap_h = layout.presets.caption_height
+                    if cap_h >= box.height:
+                        raise ValueError("formula caption leaves no space for expression")
+                    expr_box = SlideBox(x=box.x, y=box.y, width=box.width, height=box.height - cap_h)
+                    cap_box = SlideBox(x=box.x, y=box.y + expr_box.height, width=box.width, height=cap_h)
+                    yield Region(key, expr_box, "formula", component.expression, "middle", math=component.format)
+                    yield Region(key + ".caption", cap_box, "caption", component.caption, "middle")
+                else:
+                    yield Region(key, box, "formula", component.expression, "middle", math=component.format)
             elif isinstance(component, (models.Quote, models.Metric, models.Step)):
                 yield from panel_regions(component, box, style, key + ".")
             else:
@@ -173,13 +262,27 @@ def _profile_regions(config, slide, resources):
                     x=box.x, y=layout.content.y, width=box.width, height=layout.column_title_height
                 )
                 yield Region(f"{name}_title", header, "column_title", heading)
-            yield Region(name, box, "bullets", bullet_paragraphs(style, getattr(slide, name)))
+            yield Region(
+                name,
+                box,
+                "bullets",
+                tuple(getattr(slide, name)),
+                markup=slide.markup,
+                bullet_prefix=f"{style.bullet} ",
+            )
     else:
         subtitle = getattr(slide, "subtitle", None)
         content = layout.content_with_subtitle if subtitle else layout.content
         if subtitle:
             yield Region("subtitle", layout.subtitle, "subtitle", subtitle)
         if isinstance(slide, models.TextSlide):
-            yield Region("text", content, "body", slide.text)
+            yield Region("text", content, "body", slide.text, markup=slide.markup)
         else:
-            yield Region("items", content, "bullets", bullet_paragraphs(style, slide.items))
+            yield Region(
+                "items",
+                content,
+                "bullets",
+                tuple(slide.items or ()),
+                markup=getattr(slide, "markup", None),
+                bullet_prefix=f"{style.bullet} ",
+            )

@@ -1,14 +1,18 @@
 """Escaped HTML preview of the generated slides, using the same profile geometry."""
 
+from base64 import b64encode
 from collections.abc import Callable
 from html import escape
+from pathlib import Path
+
+from PIL import Image
 
 from docgen.chart_preview import CHART_STYLE, chart_details
 from docgen.config.loader import LoadedProject
-from docgen.config.presentation_layout import Region, slide_regions
+from docgen.config.presentation_layout import Region, chrome_regions, slide_regions
 from docgen.config.presentation_style import PresentationStyleProfile
 from docgen.export import css_string
-from docgen.project.markdown import visible_text
+from docgen.project.markdown import inline_spans, visible_text
 from docgen.resources import ResourceRegistry
 
 _CSS = """<style>
@@ -23,7 +27,45 @@ _CSS = """<style>
 .dg-slides details {margin-bottom:1.2rem; white-space:pre-wrap}
 .dg-slides summary {cursor:pointer}
 .dg-slides .dg-label {margin-top:1.5rem; color:#52617a; font-variant-numeric:tabular-nums}
+.dg-slides code {font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 </style>"""
+
+
+def _inline_html(text: str, markup: str | None) -> str:
+    if not markup:
+        return escape(text)
+    parts: list[str] = []
+    for span in inline_spans(text, markup):
+        piece = escape(span.text)
+        if span.code:
+            piece = f"<code>{piece}</code>"
+        if span.emphasis:
+            piece = f"<em>{piece}</em>"
+        if span.strong:
+            piece = f"<strong>{piece}</strong>"
+        if span.href:
+            piece = f'<a href="{escape(span.href, quote=True)}">{piece}</a>'
+        parts.append(piece)
+    return "".join(parts)
+
+
+def _file_data_uri(path: Path) -> str:
+    with Image.open(path) as pic:
+        mime = pic.get_format_mimetype() or "application/octet-stream"
+    return f"data:{mime};base64," + b64encode(path.read_bytes()).decode("ascii")
+
+
+def _formula_html(expression: str, math_format: str | None) -> str:
+    if math_format == "latex":
+        try:
+            from latex2mathml.converter import convert as to_mathml
+
+            mathml = to_mathml(expression)
+            if "<!" not in mathml and "<?" not in mathml:
+                return mathml
+        except Exception:
+            pass
+    return escape(expression)
 
 
 def _text_style(profile: PresentationStyleProfile, role: str) -> str:
@@ -77,12 +119,15 @@ def _table(profile, table):
     return "".join(parts)
 
 
-def _region(profile, region: Region, resources, image):
+def _region(profile, region: Region, resources, image, logo_uri: str | None = None):
     box = region.box
     css = (
         f"left:{100 * box.x:g}%;top:{100 * box.y:g}%;width:{100 * box.width:g}%;height:{100 * box.height:g}%;"
     )
-    if region.role == "figure":
+    extra_attr = ""
+    if region.role == "logo" and logo_uri is not None:
+        content = f'<img src="{escape(logo_uri)}" alt="logo">'
+    elif region.role == "figure":
         data = escape(image(region.value))
         content = f'<img src="{data}" alt="{escape(region.value)}">'
     elif region.role == "table":
@@ -90,13 +135,32 @@ def _region(profile, region: Region, resources, image):
     elif region.role == "rule":
         css += f"background:{region.value}"
         content = ""
+    elif region.role == "formula":
+        css += _text_style(profile, "formula")
+        css += ";display:grid;align-content:center"
+        extra_attr = f' data-formula="{escape(region.value, quote=True)}"'
+        content = _formula_html(region.value, region.math)
     else:
         css += _text_style(profile, region.role)
         if region.anchor != "top":
             anchor = "center" if region.anchor == "middle" else "end"
             css += f";display:grid;align-content:{anchor}"
-        content = escape(region.value)
-    return f'<div class="dg-region" style="{css}">{content}</div>'
+        if region.markup:
+            if isinstance(region.content, str):
+                paragraphs = region.content.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+                content = "\n".join(_inline_html(line, region.markup) for line in paragraphs)
+            else:
+                rendered = []
+                for item in region.content:
+                    lines = item.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+                    rendered.append(
+                        escape(region.bullet_prefix)
+                        + "\n".join(_inline_html(line, region.markup) for line in lines)
+                    )
+                content = "\n".join(rendered)
+        else:
+            content = escape(region.value)
+    return f'<div class="dg-region"{extra_attr} style="{css}">{content}</div>'
 
 
 def render(loaded: LoadedProject, image: Callable[[str], str]) -> str:
@@ -104,16 +168,19 @@ def render(loaded: LoadedProject, image: Callable[[str], str]) -> str:
     profile = config.style_profile
     resources = ResourceRegistry(config.resources)
     ratio = f"{profile.slide_width_inches:g} / {profile.slide_height_inches:g}"
+    logo_uri = _file_data_uri(profile.logo.path) if profile.logo.path is not None else None
+    total = len(config.slides)
     parts = [_CSS, CHART_STYLE, '<div class="dg-slides">']
     for index, slide in enumerate(config.slides, 1):
         timing = f" · {slide.duration_seconds} s" if slide.duration_seconds else ""
-        parts.append(f'<div class="dg-label">{index} / {len(config.slides)}{timing}</div>')
+        parts.append(f'<div class="dg-label">{index} / {total}{timing}</div>')
         parts.append(
             f'<div class="dg-page" style="aspect-ratio:{ratio};background:{profile.background_color}">'
         )
         regions = list(slide_regions(config, slide, resources))
-        for region in regions:
-            parts.append(_region(profile, region, resources, image))
+        chrome = list(chrome_regions(profile, index, total))
+        for region in (*regions, *chrome):
+            parts.append(_region(profile, region, resources, image, logo_uri))
         parts.append("</div>")
         for ref in dict.fromkeys(r.value for r in regions if r.role == "figure"):
             parts.append(chart_details(resources.figure(ref)))

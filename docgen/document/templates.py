@@ -5,9 +5,11 @@ from bisect import bisect_right
 from copy import deepcopy
 from dataclasses import dataclass
 from io import BytesIO
+from pathlib import Path
 from zipfile import BadZipFile
 
 from docx import Document
+from docx.enum.style import WD_STYLE_TYPE
 from docx.oxml.ns import qn
 from docx.oxml.xmlchemy import BaseOxmlElement
 from docx.parts.hdrftr import FooterPart, HeaderPart
@@ -154,3 +156,36 @@ def prepare_template(config: DocumentConfig, metrics: dict):
 
 def validate_template(config: DocumentConfig, metrics: dict) -> None:
     prepare_template(config, metrics)
+
+
+def inspect_template(path: Path) -> dict:
+    """List paragraph/table styles and ordered content markers in a DOCX template."""
+    resolved = Path(path).resolve()
+    if not resolved.is_file():
+        raise ValueError(f"template file not found: {path}")
+    try:
+        doc = Document(BytesIO(resolved.read_bytes()))
+    except (OSError, KeyError, ValueError, BadZipFile, XMLSyntaxError) as error:
+        raise ValueError(f"invalid DOCX template {path}: {error}") from error
+
+    paragraph_styles = [style.name for style in doc.styles if style.type == WD_STYLE_TYPE.PARAGRAPH]
+    table_styles = [style.name for style in doc.styles if style.type == WD_STYLE_TYPE.TABLE]
+    markers = []
+    for index, paragraph in enumerate(doc.paragraphs):
+        text = paragraph.text
+        for match in _SLOT.finditer(text):
+            markers.append(
+                {
+                    "marker": match.group(0),
+                    "slot": match.group(1),
+                    "paragraph_index": index,
+                    "standalone": bool(_SLOT.fullmatch(text.strip())),
+                }
+            )
+    return {
+        "kind": "docx",
+        "path": str(resolved),
+        "paragraph_styles": paragraph_styles,
+        "table_styles": table_styles,
+        "content_markers": markers,
+    }

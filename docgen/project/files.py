@@ -10,23 +10,32 @@ from pydantic import ValidationError
 
 from docgen.config.paths import ConfigLoadError, resolve_project_path
 
-_proposal: ContextVar[tuple[Path, str] | None] = ContextVar("docgen_proposal", default=None)
+_proposal: ContextVar[dict[Path, str] | None] = ContextVar("docgen_proposal", default=None)
 
 
 @contextmanager
-def proposed_json(path: Path, text: str):
-    """Validate a single unsaved edit in this task through the normal project loader."""
-    token = _proposal.set((path, text))
+def proposed_files(mapping: dict[Path, str]):
+    """Validate one or more unsaved edits in this task through the normal project loader."""
+    current = _proposal.get() or {}
+    merged = {**current, **mapping}
+    token = _proposal.set(merged)
     try:
         yield
     finally:
         _proposal.reset(token)
 
 
+@contextmanager
+def proposed_json(path: Path, text: str):
+    """Validate a single unsaved edit in this task through the normal project loader."""
+    with proposed_files({path: text}):
+        yield
+
+
 def read_text(path: Path) -> str:
-    candidate = _proposal.get()
-    if candidate is not None and candidate[0] == path:
-        return candidate[1]
+    candidates = _proposal.get()
+    if candidates is not None and path in candidates:
+        return candidates[path]
     return path.read_text(encoding="utf-8")
 
 

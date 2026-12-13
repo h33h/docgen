@@ -62,8 +62,13 @@ def create_parser(tool=None) -> argparse.ArgumentParser:
     )
     schema_parser.add_argument("-o", "--output", type=Path, help="write JSON Schema to a file")
     describe = commands.add_parser("describe", help="print schema for one renderer")
-    describe.add_argument("category", choices=("block", "section", "slide", "chart"))
+    describe.add_argument("category", choices=("block", "section", "slide", "component", "chart"))
     describe.add_argument("name")
+    inspect_tpl = commands.add_parser(
+        "inspect-template", help="inspect DOCX styles/markers or PPTX layouts/placeholders"
+    )
+    inspect_tpl.add_argument("template_path", type=Path, help="path to .docx or .pptx template file")
+    inspect_tpl.add_argument("--json", action="store_true", help="write machine-readable JSON output")
     charts = commands.add_parser("charts", help="list or export charts")
     actions = charts.add_subparsers(dest="action", required=True)
     add_chart_actions(actions)
@@ -95,7 +100,11 @@ def create_parser(tool=None) -> argparse.ArgumentParser:
         if command != "watch":
             sub.add_argument("--json", action="store_true", help="write machine-readable diagnostics")
         group = sub.add_mutually_exclusive_group()
-        group.add_argument("--only", choices=[tool] if tool else KINDS, default=tool, help="select one target")
+        group.add_argument(
+            "--only",
+            default=None,
+            help="select one target name or format (document/presentation)",
+        )
         if not tool:
             group.add_argument("--all", action="store_true", help="select the entire manifest (default)")
         if command in {"check", "watch", "build"}:
@@ -106,9 +115,25 @@ def create_parser(tool=None) -> argparse.ArgumentParser:
                 "--typography", action="store_true", help="include Russian quotes, dashes and unit spacing"
             )
             sub.add_argument("--fix", action="store_true", help="rewrite spacing in JSON and Markdown source files")
+            sub.add_argument(
+                "--fix-tables",
+                action="store_true",
+                help="compute break_before_rows for overflowing tables via PDF layout inspection",
+            )
         if command in {"watch", "build"}:
             sub.add_argument("--html", action="store_true", help="write HTML previews")
             sub.add_argument("--pdf", action="store_true", help="export PDF using a local Office application")
+            sub.add_argument(
+                "--speech",
+                action="store_true",
+                help="write defense speech DOCX from presentation notes",
+            )
+        if command == "preview":
+            sub.add_argument(
+                "--speech",
+                action="store_true",
+                help="also write HTML preview of defense speech from presentations",
+            )
         if command == "build":
             sub.add_argument("-o", "--output", type=Path, help="DOCX or PPTX file for a single target")
             sub.add_argument("--report", action="store_true", help="write validation-report.html")
@@ -149,6 +174,70 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
                 print("Detection does not open files. Use --engine microsoft to request macOS Automation access.")
             return 0
 
+        if args.command == "inspect-template":
+            path = args.template_path
+            suffix = path.suffix.lower()
+            if suffix == ".pptx":
+                if tool == "document":
+                    raise ValueError("docgen-doc only inspects .docx templates")
+                try:
+                    from .presentation.template import inspect_template as inspect_pptx
+                except ModuleNotFoundError as error:
+                    name = error.name or ""
+                    if name in {"pptx", "docgen.presentation"} or name.startswith(("pptx.", "docgen.presentation.")):
+                        raise ImportError(
+                            "PPTX template inspection requires python-pptx; install docgen[presentation] or docgen-slides"
+                        ) from error
+                    raise
+                info = inspect_pptx(path)
+            elif suffix == ".docx":
+                if tool == "presentation":
+                    raise ValueError("docgen-slides only inspects .pptx templates")
+                try:
+                    from .document.templates import inspect_template as inspect_docx
+                except ModuleNotFoundError as error:
+                    name = error.name or ""
+                    if name in {"docx", "docgen.document"} or name.startswith(("docx.", "docgen.document.")):
+                        raise ImportError(
+                            "DOCX template inspection requires python-docx; install docgen[document] or docgen-doc"
+                        ) from error
+                    raise
+                info = inspect_docx(path)
+            else:
+                raise ValueError(f"inspect-template requires a .docx or .pptx file: {path}")
+            if args.json:
+                _print(info)
+            elif info["kind"] == "pptx":
+                print(
+                    f"PPTX template: {info['path']} "
+                    f"({info['slide_width_inches']} × {info['slide_height_inches']} in)"
+                )
+                for layout in info["layouts"]:
+                    print(f"[{layout['index']}] {layout['name']}")
+                    for ph in layout["placeholders"]:
+                        box = ph["box"]
+                        box_str = (
+                            f"x={box['x']}, y={box['y']}, w={box['width']}, h={box['height']}"
+                            if box
+                            else "no geometry"
+                        )
+                        print(f"  idx={ph['idx']}  name={ph['name']!r}  type={ph['type']}  box=({box_str})")
+            else:
+                print(f"DOCX template: {info['path']}")
+                print("Content markers:")
+                if info["content_markers"]:
+                    for item in info["content_markers"]:
+                        slot = item["slot"] or "default"
+                        print(f"  {item['marker']} (slot: {slot}, paragraph {item['paragraph_index']})")
+                else:
+                    print("  (none)")
+                print(
+                    f"Paragraph styles ({len(info['paragraph_styles'])}): "
+                    + ", ".join(info["paragraph_styles"])
+                )
+                print(f"Table styles ({len(info['table_styles'])}): " + ", ".join(info["table_styles"]))
+            return 0
+
         if args.command == "plugins":
             from .plugins import describe
 
@@ -183,10 +272,11 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
             return 0
 
         if args.command == "templates":
-            from .plugins import templates
+            from .plugins import template_catalog
             from .project.starters import templates_for
 
-            for key, name in (templates_for(tool) | templates()).items():
+            plugin_labels = {key: label for key, (_, label) in template_catalog().items()}
+            for key, name in (templates_for(tool) | plugin_labels).items():
                 print(f"{key:22} {name}")
             return 0
 
@@ -209,7 +299,14 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
             from .watch import watch
 
             return watch(
-                args.config, args.only, html=args.html, pdf=args.pdf, engine=args.engine, prog=parser.prog
+                args.config,
+                args.only,
+                html=args.html,
+                pdf=args.pdf,
+                speech=args.speech,
+                engine=args.engine,
+                prog=parser.prog,
+                tool=tool,
             )
         elif args.command == "init":
             from .project.starters import copy_project, init_project
@@ -227,9 +324,9 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
 
             _print(describe(args.category, args.name))
         elif args.command == "inspect":
-            projects = load_targets(args.config, args.only)
+            projects = load_targets(args.config, args.only, tool=tool)
             result = {
-                p.config.kind: {
+                p.target_name: {
                     "config": p.config.model_dump(mode="json", by_alias=True),
                     "metrics": p.metrics,
                     "metric_units": p.metric_units,
@@ -241,8 +338,8 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
             if args.json:
                 _print(result)
             else:
-                for kind, info in result.items():
-                    print(f"{kind} → {info['config']['output']}")
+                for name, info in result.items():
+                    print(f"{name} → {info['config']['output']}")
                     print("Inputs", *info["inputs"], sep="\n  ")
                     for key, value in info["metrics"].items():
                         unit = info["metric_units"].get(key, "")
@@ -265,7 +362,7 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
             if args.command == "preview":
                 from .export import preview_targets
 
-                results = preview_targets(load_targets(args.config, args.only))
+                results = preview_targets(load_targets(args.config, args.only, tool=tool), speech=args.speech)
             else:
                 results = build(
                     args.config,
@@ -276,6 +373,8 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
                     html=args.html,
                     charts=args.charts,
                     report=args.report,
+                    speech=args.speech,
+                    tool=tool,
                 )
             if args.json:
                 _print({"outputs": results, "errors": []})
@@ -285,12 +384,23 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
             from .checks import check
             from .checks.spacing import fix_spacing
 
-            projects = load_targets(args.config, args.only)
-            fixed = fix_spacing(projects, args.typography) if args.fix else []
+            projects = load_targets(args.config, args.only, tool=tool)
+            fixed = list(fix_spacing(projects, args.typography)) if args.fix else []
             if fixed:
-                projects = load_targets(args.config, args.only)
+                projects = load_targets(args.config, args.only, tool=tool)
+            if args.fix_tables:
+                from .checks.tables import fix_tables
+
+                table_fixed = fix_tables(
+                    args.config, projects, engine=args.engine, only=args.only, tool=tool
+                )
+                for path in table_fixed:
+                    if path not in fixed:
+                        fixed.append(path)
+                if table_fixed:
+                    projects = load_targets(args.config, args.only, tool=tool)
             issues = [i for p in projects for i in check(p, typography=args.typography)]
-            if args.layout:
+            if args.layout or args.fix_tables:
                 from .checks.layout import inspect_layout
 
                 issues.extend(inspect_layout(projects, engine=args.engine))
@@ -328,7 +438,7 @@ def main(argv: list[str] | None = None, *, tool: str | None = None) -> int:
                 validate_charts(chart_source.resolve())
                 inputs = [chart_source.resolve()]
             else:
-                inputs = [p.source for p in load_targets(args.config, args.only)]
+                inputs = [p.source for p in load_targets(args.config, args.only, tool=tool)]
             if args.json:
                 _print({"valid": True, "inputs": inputs, "errors": []})
             else:

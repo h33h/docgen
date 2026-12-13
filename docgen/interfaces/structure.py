@@ -26,14 +26,23 @@ class Structure:
 
     def __init__(self, state: Workspace, target=None):
         self.state = state
-        self.target = state.projects[0].config.kind if target in ("all", None) else target
-        self.primary = "sections" if self.target == "document" else "slides"
+        selected = (
+            state.projects[0]
+            if target in ("all", None)
+            else next(
+                (p for p in state.projects if p.target_name == target or p.config.kind == target),
+                state.projects[0],
+            )
+        )
+        self.target = selected.target_name
+        self.kind = selected.config.kind
+        self.primary = "sections" if self.kind == "document" else "slides"
         self.key = self.primary
         self.reload()
 
     def reload(self, index=0):
         top = self.state.collection(self.primary, self.target)
-        if self.target == "document":
+        if self.kind == "document":
             self.menu = {"sections": "Разделы"}
             for i, section in enumerate(top.items):
                 if section["type"] == "content":

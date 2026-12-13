@@ -81,12 +81,12 @@ def contents(model: models.ContentsSlide, ctx: RenderContext):
 
 @render_slide.register
 def text(model: models.TextSlide, ctx: RenderContext):
-    return ctx.factory.add_text_slide(model.title, model.text, model.subtitle)
+    return ctx.factory.add_text_slide(model.title, model.text, model.subtitle, markup=model.markup)
 
 
 @render_slide.register
 def bullets(model: models.BulletsSlide, ctx: RenderContext):
-    return ctx.factory.add_bullets_slide(model.title, model.items, model.subtitle)
+    return ctx.factory.add_bullets_slide(model.title, model.items, model.subtitle, markup=model.markup)
 
 
 @render_slide.register
@@ -97,6 +97,7 @@ def columns(model: models.TwoColumnSlide, ctx: RenderContext):
         model.right,
         model.left_title,
         model.right_title,
+        markup=model.markup,
     )
 
 
@@ -130,6 +131,8 @@ def thanks(model: models.ThanksSlide, ctx: RenderContext):
 @render_slide.register(models.CompositionSlide)
 @render_slide.register(models.GridSlide)
 @render_slide.register(models.QuoteSlide)
+@render_slide.register(models.SectionDividerSlide)
+@render_slide.register(models.FormulaSlide)
 def render_regions(model, ctx: RenderContext):
     slide = ctx.factory.add_composition_slide(None)
     for region in slide_regions(ctx.config, model, ctx.resources):

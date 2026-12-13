@@ -109,6 +109,11 @@ def _rules(config, rule, emit):
                 )
 
         for name, text_style in style.styles:
+            if not isinstance(config, DocumentConfig):
+                if name == "slide_number" and not style.slide_number.enabled:
+                    continue
+                if name == "footer" and not style.footer.text:
+                    continue
             size = text_style.font_size_pt or style.styles.body.font_size_pt
             verify_size(size, f"style_profile.styles.{name}.font_size_pt")
         if isinstance(config, DocumentConfig):
@@ -135,6 +140,15 @@ def _rules(config, rule, emit):
                     limit.severity,
                 )
     if not isinstance(config, DocumentConfig):
+        if rule.require_slide_notes:
+            for i, slide in enumerate(config.slides):
+                if not (slide.notes or "").strip():
+                    emit(
+                        "missing_slide_notes",
+                        f"slides.{i}.notes",
+                        f"Slide {i + 1} has no speaker notes",
+                        "warning",
+                    )
         if rule.forbid_unused:
             from docgen.config.presentation_layout import slide_regions
 

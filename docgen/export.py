@@ -78,12 +78,29 @@ def preview(project: LoadedProject) -> Path:
     return atomic_save(lambda name: Path(name).write_text(text, encoding="utf-8"), target)
 
 
-def preview_targets(projects: list[LoadedProject]) -> list[Path]:
-    targets = [resolve_project_output(p.root, p.config.output.with_suffix(".html")) for p in projects]
+def preview_targets(projects: list[LoadedProject], *, speech: bool = False) -> list[Path]:
+    exports = frozenset().union(*(p.exports for p in projects))
+    include_speech = speech or "speech" in exports
+    items: list[tuple[LoadedProject, Path]] = [
+        (p, resolve_project_output(p.root, p.config.output.with_suffix(".html"))) for p in projects
+    ]
+    if include_speech:
+        from .speech import speech_document_project
+
+        documents = {p.source: p for p in projects if p.config.kind == "document"}
+        for p in projects:
+            if p.config.kind == "presentation":
+                speech_docx = resolve_project_output(
+                    p.root, p.config.output.with_name(f"{p.config.output.stem}-speech.docx")
+                )
+                speech_html = resolve_project_output(p.root, speech_docx.with_suffix(".html"))
+                items.append((speech_document_project(p, speech_docx, documents=documents), speech_html))
+    targets = [target for _, target in items]
     if len(targets) == 1:
-        return [preview(projects[0])]
+        text = render_html(items[0][0])
+        return [atomic_save(lambda name: Path(name).write_text(text, encoding="utf-8"), targets[0])]
     with staged_outputs(targets) as paths:
-        for project, path in zip(projects, paths):
+        for (project, _), path in zip(items, paths):
             path.write_text(render_html(project), encoding="utf-8")
     return targets
 
@@ -98,7 +115,7 @@ def report_html(issues, projects, pages, engines=None):
         for issue in issues
     )
     inputs = "".join(
-        f"<li>{escape(p.source.name)} · "
+        f"<li>{escape(f'{p.name} ({p.source.name})' if p.name and p.name not in ('document', 'presentation') else p.source.name)} · "
         + (f"{pages[p.source]} стр." if p.source in pages else "проверка исходных данных")
         + (f" · {escape(engines[p.source])}" if engines and p.source in engines else "")
         + "</li>"

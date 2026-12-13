@@ -76,15 +76,37 @@ def schema(kind: str) -> dict:
     return result
 
 
+def _prune_defs(node, definitions: dict) -> dict:
+    used: dict = {}
+
+    def walk(value):
+        if isinstance(value, dict):
+            ref = value.get("$ref")
+            if isinstance(ref, str) and ref.startswith("#/$defs/"):
+                key = ref.split("/")[-1]
+                if key in definitions and key not in used:
+                    used[key] = definitions[key]
+                    walk(definitions[key])
+            for child in value.values():
+                walk(child)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(node)
+    return used
+
+
 def describe(category: str, name: str) -> dict:
-    """Extract one discriminated member, including definitions it references."""
+    """Extract one discriminated member, including only the definitions it references."""
     from .document import ContentBlock, DocumentSection
-    from .presentation import PresentationSlide
+    from .presentation import PresentationSlide, SlideComponent
 
     contracts = {
         "block": ContentBlock,
         "section": DocumentSection,
         "slide": PresentationSlide,
+        "component": SlideComponent,
         "chart": _chart_contract(),
     }
     if category not in contracts:
@@ -94,4 +116,6 @@ def describe(category: str, name: str) -> dict:
     if path is None:
         raise ValueError(f"unknown {category}: {name}")
     definitions = union["$defs"]
-    return {**definitions[path.split("/")[-1]], "$defs": definitions}
+    member = definitions[path.split("/")[-1]]
+    used = _prune_defs(member, definitions)
+    return {**member, "$defs": used} if used else dict(member)

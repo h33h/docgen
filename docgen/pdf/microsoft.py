@@ -1,4 +1,4 @@
-"""Local PDF export with Word or PowerPoint on macOS, using only private copies."""
+"""Local PDF export with Word or PowerPoint on macOS and Windows, using only private copies."""
 
 import os
 import shutil
@@ -9,6 +9,7 @@ from subprocess import TimeoutExpired, run
 
 _OSASCRIPT = "/usr/bin/osascript"
 _APPS = {".docx": "Microsoft Word", ".pptx": "Microsoft PowerPoint"}
+_WIN_EXES = {".docx": "WINWORD.EXE", ".pptx": "POWERPNT.EXE"}
 
 # The paths are arguments, never script source. Address the unique temporary file
 # by name even if the user switches windows during conversion.
@@ -74,12 +75,135 @@ end run
 """
 
 
+_WORD_WIN = r"""
+$ErrorActionPreference = 'Stop'
+$source = $env:DOCGEN_WORK_PATH
+$target = $env:DOCGEN_PDF_PATH
+$word = $null
+$doc = $null
+try {
+    $word = New-Object -ComObject Word.Application
+    $word.Visible = $false
+    $word.DisplayAlerts = 0
+    $doc = $word.Documents.Open($source, $false, $true, $false)
+    $doc.Repaginate()
+    foreach ($toc in @($doc.TablesOfContents)) {
+        $toc.Update()
+    }
+    $doc.Repaginate()
+    foreach ($toc in @($doc.TablesOfContents)) {
+        $toc.UpdatePageNumbers()
+    }
+    foreach ($field in @($doc.Fields)) {
+        if ($field.Type -eq 26 -or $field.Type -eq 37) {
+            $field.Update() | Out-Null
+        }
+    }
+    $doc.SaveAs2([ref]$target, [ref]17)
+} finally {
+    if ($doc -ne $null) {
+        try { $doc.Close($false) } catch {}
+        try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($doc) } catch {}
+    }
+    if ($word -ne $null) {
+        try { $word.Quit($false) } catch {}
+        try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($word) } catch {}
+    }
+}
+"""
+
+_POWERPOINT_WIN = r"""
+$ErrorActionPreference = 'Stop'
+$source = $env:DOCGEN_WORK_PATH
+$target = $env:DOCGEN_PDF_PATH
+$ppt = $null
+$pres = $null
+try {
+    $ppt = New-Object -ComObject PowerPoint.Application
+    $pres = $ppt.Presentations.Open($source, -1, 0, 0)
+    $pres.SaveAs($target, 32)
+} finally {
+    if ($pres -ne $null) {
+        try { $pres.Close() } catch {}
+        try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($pres) } catch {}
+    }
+    if ($ppt -ne $null) {
+        try { $ppt.Quit() } catch {}
+        try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($ppt) } catch {}
+    }
+}
+"""
+
+
 def label(suffix: str) -> str:
     return _APPS[suffix]
 
 
+def _platform() -> str:
+    return sys.platform
+
+
+def _find_powershell() -> str | None:
+    for candidate in ("powershell.exe", "pwsh.exe", "powershell"):
+        found = shutil.which(candidate)
+        if found:
+            return found
+    return None
+
+
+def _find_windows_registry(exe: str) -> str | None:
+    try:
+        import winreg
+    except ImportError:
+        return None
+    subkeys = (
+        rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}",
+        rf"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\{exe}",
+    )
+    for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        for subkey in subkeys:
+            try:
+                with winreg.OpenKey(hive, subkey) as key:
+                    value, _ = winreg.QueryValueEx(key, "")
+            except OSError:
+                continue
+            if isinstance(value, str) and value.strip():
+                candidate = Path(value.strip().strip('"'))
+                if candidate.is_file():
+                    return str(candidate)
+    return None
+
+
+def _find_windows(suffix: str) -> str | None:
+    if not _find_powershell():
+        return None
+    exe = _WIN_EXES[suffix]
+    found = _find_windows_registry(exe)
+    if found:
+        return found
+    roots = [
+        Path(value)
+        for key in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")
+        if (value := os.environ.get(key))
+    ]
+    subdirs = (
+        Path("Microsoft Office") / "root" / "Office16",
+        Path("Microsoft Office") / "Office16",
+        Path("Microsoft Office") / "Office15",
+        Path("Microsoft Office") / "Office14",
+    )
+    for root in roots:
+        for sub in subdirs:
+            candidate = root / sub / exe
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
 def find(suffix: str) -> str | None:
-    if sys.platform != "darwin" or not os.access(_OSASCRIPT, os.X_OK):
+    if _platform() == "win32":
+        return _find_windows(suffix)
+    if _platform() != "darwin" or not os.access(_OSASCRIPT, os.X_OK):
         return None
     name = label(suffix)
     for folder in (Path("/Applications"), Path.home() / "Applications"):
@@ -89,8 +213,10 @@ def find(suffix: str) -> str | None:
     return None
 
 
-def automation_status(suffix: str) -> str:
-    """Status is only available for running apps. Never open files to test access."""
+def automation_status(suffix: str) -> str | None:
+    """Status is only available for running apps on macOS. Never open files to test access."""
+    if _platform() != "darwin":
+        return None
     bundle = "com.microsoft.Word" if suffix == ".docx" else "com.microsoft.Powerpoint"
     try:
         check = subprocess.run(
@@ -127,9 +253,12 @@ def _cache_root() -> Path:
 
 
 def render(application: str, work: Path, pdf: Path) -> None:
-    # Office remembers the user's save permission for a specific folder.
-    # Use a dedicated one per app, with unique names from the private work dir.
     word = work.suffix == ".docx"
+    if _platform() == "win32":
+        _export_windows(_WORD_WIN if word else _POWERPOINT_WIN, work, pdf)
+        return
+    # Office remembers the user's save permission for a specific folder on macOS.
+    # Use a dedicated one per app, with unique names from the private work dir.
     cache = _cache_root() / ("word-pdf" if word else "powerpoint-pdf")
     if cache.parent.is_symlink() or cache.is_symlink():
         raise RuntimeError(f"{label(work.suffix)} PDF cache cannot be a symbolic link: {cache}")
@@ -142,6 +271,33 @@ def render(application: str, work: Path, pdf: Path) -> None:
         shutil.copyfile(output, pdf)
     finally:
         output.unlink(missing_ok=True)
+
+
+def _export_windows(script: str, work: Path, pdf: Path) -> None:
+    name = label(work.suffix)
+    shell = _find_powershell()
+    if not shell:
+        raise RuntimeError(f"{name} PDF export requires PowerShell on Windows.")
+    env = {
+        **os.environ,
+        "DOCGEN_WORK_PATH": str(work.resolve()),
+        "DOCGEN_PDF_PATH": str(pdf.resolve(strict=False)),
+    }
+    try:
+        result = run(
+            [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "-"],
+            input=script,
+            env=env,
+            capture_output=True,
+            timeout=120,
+            text=True,
+            errors="replace",
+        )
+    except TimeoutExpired as error:
+        raise RuntimeError(f"{name} timed out while exporting PDF via COM automation.") from error
+    if result.returncode or not pdf.is_file():
+        detail = result.stderr.strip() or result.stdout.strip() or "missing PDF"
+        raise RuntimeError(f"{name} PDF export failed: {detail}")
 
 
 def _export(script: str, work: Path, pdf: Path) -> None:

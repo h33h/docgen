@@ -1,6 +1,8 @@
 """Reusable PPTX typography, palette and relative slide geometry."""
 
 import json
+from pathlib import Path
+from string import Formatter
 from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
@@ -19,6 +21,9 @@ _DEFAULT = json.loads((PROFILE_DIR / "presentation.json").read_text(encoding="ut
 _STYLES = _DEFAULT["styles"]
 _LAYOUT = _DEFAULT["layout"]
 _PRESETS = _LAYOUT["presets"]
+_SLIDE_NUMBER = _DEFAULT["slide_number"]
+_FOOTER = _DEFAULT["footer"]
+_LOGO = _DEFAULT["logo"]
 
 Fraction = Annotated[NonNegativeNumber, Field(le=1)]
 PositiveFraction = Annotated[PositiveNumber, Field(le=1)]
@@ -79,6 +84,47 @@ class PresentationTextStyles(RoleDefaultsModel):
     step_detail: PresentationTextStyle = PresentationTextStyle(**_STYLES["step_detail"])
     quote: PresentationTextStyle = PresentationTextStyle(**_STYLES["quote"])
     attribution: PresentationTextStyle = PresentationTextStyle(**_STYLES["attribution"])
+    slide_number: PresentationTextStyle = PresentationTextStyle(**_STYLES["slide_number"])
+    footer: PresentationTextStyle = PresentationTextStyle(**_STYLES["footer"])
+    divider_number: PresentationTextStyle = PresentationTextStyle(**_STYLES["divider_number"])
+    divider_title: PresentationTextStyle = PresentationTextStyle(**_STYLES["divider_title"])
+    divider_subtitle: PresentationTextStyle = PresentationTextStyle(**_STYLES["divider_subtitle"])
+    formula: PresentationTextStyle = PresentationTextStyle(**_STYLES["formula"])
+
+
+class SlideNumberStyle(RoleDefaultsModel):
+    enabled: bool = _SLIDE_NUMBER["enabled"]
+    format: str = _SLIDE_NUMBER["format"]
+    box: SlideBox = SlideBox(**_SLIDE_NUMBER["box"])
+    show_on_first: bool = _SLIDE_NUMBER["show_on_first"]
+    show_on_last: bool = _SLIDE_NUMBER["show_on_last"]
+
+    @model_validator(mode="after")
+    def valid_format(self):
+        for _, field_name, _, conversion in Formatter().parse(self.format):
+            if field_name is None:
+                continue
+            if field_name not in {"number", "total"} or conversion is not None:
+                raise ValueError("slide_number.format may only use {number} and {total}")
+        self.format.format(number=1, total=1)
+        return self
+
+    def render(self, number: int, total: int) -> str:
+        return self.format.format(number=number, total=total)
+
+
+class FooterStyle(RoleDefaultsModel):
+    text: str | None = _FOOTER["text"]
+    box: SlideBox = SlideBox(**_FOOTER["box"])
+    show_on_first: bool = _FOOTER["show_on_first"]
+    show_on_last: bool = _FOOTER["show_on_last"]
+
+
+class LogoStyle(RoleDefaultsModel):
+    path: Path | None = _LOGO["path"]
+    box: SlideBox = SlideBox(**_LOGO["box"])
+    show_on_first: bool = _LOGO["show_on_first"]
+    show_on_last: bool = _LOGO["show_on_last"]
 
 
 class PresetLayout(RoleDefaultsModel):
@@ -127,6 +173,9 @@ class PresentationLayout(RoleDefaultsModel):
     cover_details: SlideBox = SlideBox(**_LAYOUT["cover_details"])
     closing_title: SlideBox = SlideBox(**_LAYOUT["closing_title"])
     closing_subtitle: SlideBox = SlideBox(**_LAYOUT["closing_subtitle"])
+    divider_number: SlideBox = SlideBox(**_LAYOUT["divider_number"])
+    divider_title: SlideBox = SlideBox(**_LAYOUT["divider_title"])
+    divider_subtitle: SlideBox = SlideBox(**_LAYOUT["divider_subtitle"])
     column_gap: Fraction = _LAYOUT["column_gap"]
     column_title_height: PositiveFraction = _LAYOUT["column_title_height"]
     column_title_gap: Fraction = _LAYOUT["column_title_gap"]
@@ -177,6 +226,9 @@ class PresentationStyleProfile(RootConfigModel):
     text_margin_inches: NonNegativeNumber = _DEFAULT["text_margin_inches"]
     bullet: str = Field(default=_DEFAULT["bullet"], min_length=1, max_length=1)
     styles: PresentationTextStyles = Field(default_factory=PresentationTextStyles)
+    slide_number: SlideNumberStyle = Field(default_factory=SlideNumberStyle)
+    footer: FooterStyle = Field(default_factory=FooterStyle)
+    logo: LogoStyle = Field(default_factory=LogoStyle)
     layout: PresentationLayout = Field(default_factory=PresentationLayout)
 
     def color(self, role: str) -> str:
@@ -193,6 +245,10 @@ class PresentationStyleProfile(RootConfigModel):
         for layout, slots in self.layout.compositions.items():
             for name, box in slots.items():
                 boxes[f"compositions.{layout}.{name}"] = box
+        if self.slide_number.enabled:
+            boxes["slide_number"] = self.slide_number.box
+        if self.footer.text:
+            boxes["footer"] = self.footer.box
         for name, box in boxes.items():
             available = min(box.width * self.slide_width_inches, box.height * self.slide_height_inches)
             if 2 * self.text_margin_inches >= available:

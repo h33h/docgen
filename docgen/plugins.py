@@ -71,20 +71,50 @@ def run_checks(project: LoadedProject) -> Iterator[Issue]:
             raise ValueError(f"check plugin {entry.name!r} failed: {error}") from error
 
 
-def templates() -> dict[str, Path]:
-    """Load starter directories suitable for copying into a fresh user project."""
-    result = {}
+def _load_template_entry(entry) -> tuple[Path, str | None]:
+    raw = entry.load()()
+    description: str | None = None
+    if isinstance(raw, tuple) and len(raw) == 2:
+        raw_path, desc = raw
+        if not isinstance(desc, str) or not desc.strip():
+            raise ValueError("template description must be a non-empty string")
+        description = desc.strip()
+    elif isinstance(raw, dict):
+        if "path" not in raw or set(raw) - {"path", "description"}:
+            raise ValueError("template descriptor dict supports only 'path' and optional 'description'")
+        raw_path = raw["path"]
+        desc = raw.get("description")
+        if desc is not None:
+            if not isinstance(desc, str) or not desc.strip():
+                raise ValueError("template description must be a non-empty string")
+            description = desc.strip()
+    else:
+        raw_path = raw
+    folder = Path(raw_path).resolve(strict=True)
+    validate_starter(folder)
+    return folder, description
+
+
+def template_catalog() -> dict[str, tuple[Path, str]]:
+    """Load allowlisted starter directories and human-readable descriptions."""
+    result: dict[str, tuple[Path, str]] = {}
     from docgen.project.starters import TEMPLATES
-    for _, entry in _entries("docgen.templates"):
+
+    for dist, entry in _entries("docgen.templates"):
         if entry.name in TEMPLATES:
             raise ValueError(f"duplicate built-in template: {entry.name}")
         try:
-            folder = Path(entry.load()()).resolve(strict=True)
-            validate_starter(folder)
-            result[entry.name] = folder
+            folder, description = _load_template_entry(entry)
+            label = description or f"{dist.metadata['Name']} ({folder})"
+            result[entry.name] = (folder, label)
         except Exception as error:
             raise ValueError(f"template plugin {entry.name!r} failed: {error}") from error
     return result
+
+
+def templates() -> dict[str, Path]:
+    """Load starter directories suitable for copying into a fresh user project."""
+    return {name: folder for name, (folder, _) in template_catalog().items()}
 
 
 def validate_starter(folder: Path):

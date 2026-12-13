@@ -44,6 +44,13 @@ class LoadedProject:
     exports: frozenset[str] = frozenset()
     style_sources: dict[str, str] = field(default_factory=dict)
     metric_units: dict[str, str] = field(default_factory=dict)
+    name: str | None = None
+    datasets: dict = field(default_factory=dict, repr=False)
+    dataset_units: dict[str, str] = field(default_factory=dict, repr=False)
+
+    @property
+    def target_name(self) -> str:
+        return self.name or self.config.kind
 
     def output_path(self, output: Path | None = None) -> Path:
         """Only an explicit output can be outside the project directory."""
@@ -71,7 +78,19 @@ def _resolve_images(config: ProjectConfig, root: Path, target_kind: str) -> Proj
             figure = figure.model_copy(update={"path": path})
         figures.append(figure)
     resources = config.resources.model_copy(update={"figures": figures})
-    return config.model_copy(update={"resources": resources})
+    updates: dict = {"resources": resources}
+    if isinstance(config, PresentationConfig) and isinstance(config.style_profile, PresentationStyleProfile):
+        logo = config.style_profile.logo
+        if logo.path is not None:
+            try:
+                logo_path = resolve_project_path(root, logo.path)
+                validate_image(logo_path, target_kind)
+            except ValueError as error:
+                raise ConfigLoadError(f"style_profile.logo: {error}") from error
+            updates["style_profile"] = config.style_profile.model_copy(
+                update={"logo": logo.model_copy(update={"path": logo_path})}
+            )
+    return config.model_copy(update=updates)
 
 
 def _resolve_code_blocks(config: DocumentConfig, root: Path) -> DocumentConfig:
@@ -157,6 +176,35 @@ def _resolve_resource_captions(document: DocumentConfig) -> DocumentConfig:
     return document.model_copy(update={"resources": resources})
 
 
+def _document_contents(document: DocumentConfig) -> list[str]:
+    from docgen.project.markdown import visible_text
+
+    resolve = _document_resolver(document)
+    numbers = plan_document(document)
+    items: list[str] = []
+    for section in document.sections:
+        if section.type == "toc":
+            continue
+        if section.title and getattr(section, "level", 1) == 1 and getattr(section, "include_in_toc", True):
+            title = resolve(section.title)
+            prefix = numbers.heading_prefix(section) if isinstance(section, ContentSection) else ""
+            items.append(f"{prefix} {title}".strip() if prefix else title)
+        for block in section_blocks(section):
+            if block.type == "heading" and block.level == 1 and block.include_in_toc:
+                title = resolve(visible_text(block.text, block.markup))
+                prefix = numbers.heading_prefix(block)
+                items.append(f"{prefix} {title}".strip() if prefix else title)
+    return items
+
+
+def _document_sources(document: DocumentConfig) -> list[str]:
+    from docgen.project.citations import CitationRegistry
+
+    citations = CitationRegistry.from_document(document)
+    style = document.bibliography_style
+    return [style.format_entry(entry) for _, entry in citations.used_entries()]
+
+
 def _slide_sources(document: DocumentConfig):
     from docgen.project.markdown import visible_text
 
@@ -189,7 +237,16 @@ def _slide_sources(document: DocumentConfig):
     return result
 
 
-def _load(source: Path, *, linked=False, charts_only=False) -> LoadedProject:
+def _load(
+    source: Path,
+    *,
+    linked: str | None = None,
+    charts_only=False,
+    source_chain: tuple[Path, ...] = (),
+) -> LoadedProject:
+    if source in source_chain:
+        cycle = " -> ".join(path.name for path in (*source_chain, source))
+        raise ConfigLoadError(f"source_document cycle: {cycle}")
     raw = read_json(source)
     if not isinstance(raw, dict):
         raise ConfigLoadError(f"configuration root must be an object: {source}")
@@ -204,15 +261,27 @@ def _load(source: Path, *, linked=False, charts_only=False) -> LoadedProject:
         template_sources = {} if "template" in raw else None
         raw = inherit(root, raw, "template", (source,), origins=template_sources)
         parent = None
-        if kind == "presentation" and isinstance(raw.get("source_document"), str):
+        if isinstance(raw.get("source_document"), str):
             parent = _load(
-                resolve_project_path(root, Path(raw["source_document"])), linked=True, charts_only=charts_only
+                resolve_project_path(root, Path(raw["source_document"])),
+                linked=linked or kind,
+                charts_only=charts_only,
+                source_chain=(*source_chain, source),
             )
-            parent = replace(parent, config=_resolve_resource_captions(parent.config))
+            if kind == "presentation":
+                parent = replace(parent, config=_resolve_resource_captions(parent.config))
         origins = {}
-        style_sources, units = {}, {}
+        style_sources, units, datasets_map, dataset_units_map = {}, {}, {}, {}
         data, metrics = prepare(
-            source, raw, style_type, parent, origins, style_sources=style_sources, units=units
+            source,
+            raw,
+            style_type,
+            parent,
+            origins,
+            style_sources=style_sources,
+            units=units,
+            datasets_out=datasets_map,
+            dataset_units_out=dataset_units_map,
         )
         if template_sources and isinstance(raw.get("style_profile"), dict):
             for name, origin in style_sources.items():
@@ -231,23 +300,35 @@ def _load(source: Path, *, linked=False, charts_only=False) -> LoadedProject:
             if output == base:
                 raise ConfigLoadError("base_template cannot also be the output")
             config = config.model_copy(update={"base_template": base})
-        target = "presentation" if linked else kind
+        target = linked or kind
         config = _resolve_images(config, root, "charts" if charts_only else target)
         if isinstance(config, DocumentConfig):
             from docgen.project.statistics import expand_counts
 
             config = _resolve_code_blocks(config, root)
             config = expand_counts(config)
-            _validate_document(config, linked or charts_only, metrics)
+            _validate_document(config, bool(linked) or charts_only, metrics)
         else:
             from .presentation import resolve_slides
 
             config = resolve_slides(
-                config, _slide_sources(parent.config) if parent else [], charts_only=charts_only
+                config,
+                _slide_sources(parent.config) if parent else [],
+                charts_only=charts_only,
+                document_contents=_document_contents(parent.config) if parent else None,
+                document_sources=_document_sources(parent.config) if parent else None,
             )
         validate_components(config)
         return LoadedProject(
-            config, source, root, metrics, origins, style_sources=style_sources, metric_units=units
+            config,
+            source,
+            root,
+            metrics,
+            origins,
+            style_sources=style_sources,
+            metric_units=units,
+            datasets=datasets_map,
+            dataset_units=dataset_units_map,
         )
     except ValidationError as error:
         raise validation_error(source, error) from error

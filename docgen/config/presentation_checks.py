@@ -5,10 +5,11 @@ from functools import lru_cache
 from itertools import combinations
 from unicodedata import east_asian_width
 
+from docgen.project.markdown import InlineSpan, inline_spans
 from docgen.resources import ResourceRegistry
 
 from .presentation import PresentationConfig
-from .presentation_layout import Region, slide_regions
+from .presentation_layout import Region, chrome_regions, slide_regions
 from .presentation_style import PresentationStyleProfile, SlideBox
 
 
@@ -72,21 +73,91 @@ def _line_count(text, font, width):
     return count
 
 
+def _span_line_count(spans: list[tuple[str, object]], width: float) -> float:
+    """Measure line count across mixed-style inline runs without counting Markdown syntax."""
+    if width <= 0:
+        return float("inf")
+    count = 1
+    used = pending = 0.0
+    for text, font in spans:
+        parts = text.split("\n")
+        for part_index, part in enumerate(parts):
+            if part_index > 0:
+                count += 1
+                used = pending = 0.0
+            for word in re.findall(r"[ \t]+|[^ \t]+", part):
+                length = sum(_advance(font, char) for char in word)
+                if word[0] in " \t":
+                    pending += length
+                    continue
+                if used and used + pending + length > width:
+                    count += 1
+                    used = pending = 0.0
+                if length <= width:
+                    used += pending + length
+                else:
+                    for char in word:
+                        glyph = _advance(font, char)
+                        if glyph > width:
+                            return float("inf")
+                        if used + glyph > width:
+                            count += 1
+                            used = 0.0
+                        used += glyph
+                pending = 0.0
+    return count
+
+
 def _overflow(region: Region, profile: PresentationStyleProfile, resources: ResourceRegistry) -> str | None:
-    if region.role in {"figure", "rule"}:
+    if region.role in {"figure", "rule", "logo"}:
         return None
     width = region.box.width * profile.slide_width_inches * 72
     height = region.box.height * profile.slide_height_inches * 72
     padding = 2 * profile.text_margin_inches * 72
 
-    def extent(content: str | tuple[str, ...], role: str, available: float) -> float:
+    def extent(
+        content: str | tuple[str, ...],
+        role: str,
+        available: float,
+        *,
+        markup: str | None = None,
+        bullet_prefix: str = "",
+    ) -> float:
         style = getattr(profile.styles, role)
-        font = _font(style.font_name or profile.font_name, style.bold, style.italic)
+        family = style.font_name or profile.font_name
+        base_font = _font(family, style.bold, style.italic)
         scale = style.font_size_pt / 100
         paragraphs = content.split("\n") if isinstance(content, str) else content
-        lines = sum(_line_count(text, font, (available - padding) / scale) for text in paragraphs)
+        if not markup:
+            lines = sum(
+                _line_count(
+                    f"{bullet_prefix}{text}" if bullet_prefix else text, base_font, (available - padding) / scale
+                )
+                for text in paragraphs
+            )
+            line_height = sum(base_font.getmetrics())
+        else:
+            lines = 0.0
+            line_height = sum(base_font.getmetrics())
+            for text in paragraphs:
+                runs: list[tuple[str, object]] = []
+                if bullet_prefix:
+                    runs.append((bullet_prefix, base_font))
+                for line_idx, line in enumerate(text.replace("\r\n", "\n").replace("\r", "\n").split("\n")):
+                    if line_idx > 0:
+                        runs.append(("\n", base_font))
+                    for span in inline_spans(line, markup):
+                        span_family = "Courier New" if span.code else family
+                        span_font = _font(
+                            span_family,
+                            style.bold or span.strong,
+                            style.italic or span.emphasis,
+                        )
+                        line_height = max(line_height, sum(span_font.getmetrics()))
+                        runs.append((span.text, span_font))
+                lines += _span_line_count(runs, (available - padding) / scale)
         return (
-            lines * sum(font.getmetrics()) * scale * style.line_spacing
+            lines * line_height * scale * style.line_spacing
             + (len(paragraphs) - 1) * style.space_after_pt
             + padding
         )
@@ -97,7 +168,13 @@ def _overflow(region: Region, profile: PresentationStyleProfile, resources: Reso
         return f"possible overflow: estimated height {needed:.1f} pt, available {available:.1f} pt"
 
     if region.role != "table":
-        needed = extent(region.content, region.role, width)
+        needed = extent(
+            region.content,
+            region.role,
+            width,
+            markup=region.markup,
+            bullet_prefix=region.bullet_prefix,
+        )
         return diagnostic(needed, height) if needed > height else None
 
     table = resources.table(region.value)
@@ -117,7 +194,7 @@ def _overflow(region: Region, profile: PresentationStyleProfile, resources: Reso
             merge = merges.get((r, c))
             cell_width = sum(widths[c : c + merge.column_span]) if merge else widths[c]
             cell_height = row_height * merge.row_span if merge else row_height
-            needed = extent(value, role, cell_width)
+            needed = extent(value, role, cell_width, markup=table.markup)
             if needed > cell_height:
                 return f"row {r + 1}, column {c + 1}: {diagnostic(needed, cell_height)}"
     return None
@@ -125,9 +202,11 @@ def _overflow(region: Region, profile: PresentationStyleProfile, resources: Reso
 
 def layout_warnings(config: PresentationConfig):
     resources = ResourceRegistry(config.resources)
+    total = len(config.slides)
     for index, slide in enumerate(config.slides):
         boxes = list(slide_regions(config, slide, resources))
-        for region in boxes:
+        chrome = list(chrome_regions(config.style_profile, index + 1, total))
+        for region in (*boxes, *chrome):
             issue = _overflow(region, config.style_profile, resources)
             if issue:
                 yield f"slides.{index}.{region.name}", issue

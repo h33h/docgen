@@ -26,7 +26,7 @@ Run `docgen <command> --help` for full flags on any command (or `python -m docge
 
 ### Scripting, `--json` & exit codes
 
-`validate`, `check`, `inspect`, `preview`, `build`, `doctor`, and `engines list` support `--json` for structured stdout output.
+`validate`, `check`, `inspect`, `inspect-template`, `preview`, `build`, `doctor`, and `engines list` support `--json` for structured stdout output.
 
 | Exit code | Meaning |
 |---|---|
@@ -75,17 +75,22 @@ docgen mcp --root ./projects
 
 | Category | Tool | Purpose |
 |---|---|---|
-| **Discovery & setup** | `list_templates()` | List available starter templates |
-| | `get_schema(kind)` | Return JSON Schema for `project`, `document`, `presentation`, `chart`, or `charts` |
+| **Discovery & setup** | `list_templates()` | List built-in and explicitly allowlisted `docgen.templates` starters |
+| | `get_schema(kind)` | Return full JSON Schema for `project`, `document`, `presentation`, `chart`, `charts`, `document_style`, `presentation_style`, or `rules` |
+| | `describe_component(category, name)` | Compact JSON Schema for a single `block`, `section`, `slide`, `component`, or `chart` (with pruned `$defs`) |
 | | `create_project(path, kind, template)` | Initialize a new or empty directory (`kind` defaults to `"document"`) |
-| **Inspect & build** | `read_project(path)` | Read validated target JSON and computed metrics |
+| **Inspect & build** | `read_project(path)` | Read validated target JSON and computed metrics (including named targets) |
 | | `validate_project(path)` | Validate configs and inputs without writing files |
-| | `check_document(path)` | Return structured rule & overflow issues for all targets |
-| | `build_project(path, only)` | Build all targets or one chosen format |
-| | `build_document(path)` / `build_presentation(path)` | Build the DOCX or PPTX target |
+| | `check_document(path, layout, typography, engine)` | Return structured rule, typography, overflow, and optional rendered PDF layout issues |
+| | `render_preview_pages(path, target, pages, engine, output_dir, dpi)` | Render DOCX pages or PPTX slides to PNG images (up to 20 pages per call, within a private temp dir or workspace-relative `output_dir` under `--root`) |
+| | `build_project(path, only)` | Build all targets or one chosen target name / format |
+| | `build_document(path)` / `build_presentation(path)` | Build DOCX or PPTX targets |
 | **Structured editing** | `read_collection(collection, path, target, parent)` | Read raw editable items, source file path, and current `revision` |
 | | `edit_collection(collection, operation, path, target, parent, index, item, destination, revision)` | Insert, update, replace, move, or remove an item |
-| | `add_section`, `add_block`, `update_block`, `add_chart`, `add_slide` | Convenience write helpers with optimistic `revision` checks |
+| | `read_config_field(field, path, target, key_path)` | Read `variables`, `datasets`, `metrics`, `units`, `footnotes`, `style_profile`, or `rules` (including nested `key_path` and external JSON files) with `revision` |
+| | `edit_config_field(field, value, operation, path, target, key_path, revision)` | `set`, `merge`, or `delete` a config field or nested path with `revision` check |
+| | `batch_edit(operations, path, revisions)` | Transactionally apply a sequence of collection and config-field edits across one or more files with single whole-project validation and atomic `staged_outputs` |
+| | `add_section`, `add_block`, `update_block`, `add_chart`, `add_slide` | Convenience write helpers with optimistic `revision` checks and optional `target` |
 
 ---
 
@@ -118,6 +123,18 @@ result = await client.call_tool("update_block", {
     "path": "paper", "section": 0, "index": 0,
     "changes": {"text": "Updated introduction."},
     "revision": view.structured_content["revision"],
+})
+
+# Atomic multi-file batch edit (add chart + referencing slide + variable together)
+batch = await client.call_tool("batch_edit", {
+    "path": "report",
+    "revisions": {charts["source"]: charts["revision"], slides["source"]: slides["revision"]},
+    "operations": [
+        {"collection": "charts", "target": "document", "operation": "add",
+         "item": {"id": "speedup", "type": "bar", "labels": ["Old", "New"], "values": [100, 40]}},
+        {"collection": "slides", "target": "presentation", "operation": "add",
+         "item": {"type": "figure", "ref": "speedup", "title": "Speedup"}},
+    ],
 })
 ```
 
@@ -165,7 +182,10 @@ def review(project):
         )
 
 def starter():
-    return Path(__file__).parent / "annual-report"
+    return {
+        "path": Path(__file__).parent / "annual-report",
+        "description": "Annual report starter with shared styles and rules",
+    }
 ```
 
 Run with the allowlist enabled:
@@ -179,7 +199,7 @@ docgen plugins list
 > **Trust boundary:** `DOCGEN_PLUGINS` controls discovery only — enabled plugins run with your full local user permissions. Start `docgen mcp` in a clean environment without `DOCGEN_PLUGINS` if you want built-in checks only.
 
 - Check callbacks receive a `LoadedProject` and yield `Issue` objects (or matching dicts).
-- Template callbacks take no arguments and return a directory of regular files (no symlinks or special files).
+- Template callbacks take no arguments and return either a directory `Path` of regular files (no symlinks or special files), `(path, description)`, or `{"path": path, "description": "..."}`. Combine `docgen.templates` with `"extends"` in `styles/*.json` and `rules/*.json` to distribute university or organization kits cleanly outside the core `docgen` repository (see [Creating an external university template package](../project/REFERENCE.md#reusing-projects-and-templates)).
 - Duplicate entry-point names in a group fail discovery. `docgen plugins list` reads metadata only without importing plugin code.
 - To register custom typed **blocks, sections, slides, or charts**, see the [Component SDK](SDK.md).
 

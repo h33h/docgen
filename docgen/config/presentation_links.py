@@ -2,10 +2,13 @@
 
 from .presentation import (
     BulletsSlide,
+    ContentsSlide,
     FigureSlide,
+    FormulaSlide,
     LinkedSlide,
     OutlineSlide,
     PresentationSlide,
+    SourcesSlide,
     TableSlide,
     TextSlide,
     TitleSlide,
@@ -27,12 +30,24 @@ def _project(block: dict, origin: LinkedSlide | OutlineSlide | TextSlide | Bulle
         return FigureSlide(
             type="figure", ref=block["ref"], title=title, caption=block.get("caption"), **common
         )
+    if kind == "formula":
+        return FormulaSlide(
+            type="formula",
+            title=title,
+            format=block.get("format", "unicode"),
+            expression=block["expression"],
+            explanations=block.get("explanations", []),
+            **common,
+        )
     title = title or block.get("role") or block.get("id") or ""
     if kind == "heading":
         return TitleSlide(type="title", title=getattr(origin, "title", None) or block["text"], **common)
     subtitle = getattr(origin, "subtitle", None)
+    markup = getattr(origin, "markup", None)
     if kind == "paragraph":
-        return TextSlide(type="text", title=title, text=block["text"], subtitle=subtitle, **common)
+        return TextSlide(
+            type="text", title=title, text=block["text"], subtitle=subtitle, markup=markup, **common
+        )
     if kind == "content":
         items = []
         for child in block.get("content") or []:
@@ -46,10 +61,19 @@ def _project(block: dict, origin: LinkedSlide | OutlineSlide | TextSlide | Bulle
         items = block["items"]
     else:
         raise ValueError(f"unsupported document source type {kind!r}")
-    return BulletsSlide(type="bullets", title=title, items=items, subtitle=subtitle, **common)
+    return BulletsSlide(
+        type="bullets", title=title, items=items, subtitle=subtitle, markup=markup, **common
+    )
 
 
-def project_slides(slides: list[PresentationSlide], blocks: list[dict]) -> list[PresentationSlide]:
+def project_slides(
+    slides: list[PresentationSlide],
+    blocks: list[dict],
+    *,
+    has_document: bool = False,
+    document_contents: list[str] | None = None,
+    document_sources: list[str] | None = None,
+) -> list[PresentationSlide]:
     by_id = {}
     for block in blocks:
         if key := block.get("id"):
@@ -59,12 +83,44 @@ def project_slides(slides: list[PresentationSlide], blocks: list[dict]) -> list[
 
     resolved = []
     for index, slide in enumerate(slides):
-        if isinstance(slide, OutlineSlide):
+        if isinstance(slide, ContentsSlide) and slide.from_document:
+            if not has_document:
+                raise ValueError(f"slides.{index}: from_document requires source_document")
+            if not document_contents:
+                raise ValueError(f"slides.{index}: source_document has no level-1 headings for contents slide")
+            resolved.append(
+                ContentsSlide(
+                    type="contents",
+                    title=slide.title,
+                    items=list(document_contents),
+                    notes=slide.notes,
+                    duration_seconds=slide.duration_seconds,
+                    template_layout=slide.template_layout,
+                    template_bindings=slide.template_bindings,
+                )
+            )
+        elif isinstance(slide, SourcesSlide) and slide.from_document:
+            if not has_document:
+                raise ValueError(f"slides.{index}: from_document requires source_document")
+            if not document_sources:
+                raise ValueError(f"slides.{index}: source_document has no cited sources for sources slide")
+            resolved.append(
+                SourcesSlide(
+                    type="sources",
+                    title=slide.title,
+                    items=list(document_sources),
+                    notes=slide.notes,
+                    duration_seconds=slide.duration_seconds,
+                    template_layout=slide.template_layout,
+                    template_bindings=slide.template_bindings,
+                )
+            )
+        elif isinstance(slide, OutlineSlide):
             selected = [
                 block
                 for block in blocks
                 if block["type"]
-                in {"content", "heading", "paragraph", "numbered_list", "bullet_list", "table", "figure"}
+                in {"content", "heading", "paragraph", "numbered_list", "bullet_list", "table", "figure", "formula"}
                 and (
                     block.get("role") in slide.roles if slide.roles else block.get("role") or block.get("id")
                 )

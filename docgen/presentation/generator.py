@@ -32,8 +32,10 @@ class PresentationGenerator:
 
         with TemporaryDirectory(prefix="docgen-") as temporary:
             context = RenderContext(config, factory, ResourceRegistry(config.resources), Path(temporary))
-            for model in config.slides:
+            total = len(config.slides)
+            for index, model in enumerate(config.slides, 1):
                 slide = context.compose(model)
+                factory.apply_chrome(slide, index, total)
                 if model.notes is not None:
                     frame = slide.notes_slide.notes_text_frame
                     if frame is None:

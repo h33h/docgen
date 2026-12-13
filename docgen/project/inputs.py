@@ -46,7 +46,16 @@ def profile(data, root, source, model, origins=None):
 
 
 def prepare(
-    source: Path, raw: dict, style_type, inherited=None, origins=None, *, style_sources=None, units=None
+    source: Path,
+    raw: dict,
+    style_type,
+    inherited=None,
+    origins=None,
+    *,
+    style_sources=None,
+    units=None,
+    datasets_out=None,
+    dataset_units_out=None,
 ):
     root = source.parent
     data = raw.copy()
@@ -91,13 +100,8 @@ def prepare(
     variables = data.pop("variables", {})
     if not isinstance(variables, dict):
         raise ConfigLoadError("variables must be an object")
-    inherited_resources = None
     if inherited:
         variables = inherited.config.variables | variables
-        if "resources" not in data:
-            inherited_resources = inherited.config.resources.model_dump(
-                mode="json", by_alias=True, exclude_unset=True
-            )
     metrics = dict(inherited.metrics) if inherited else {}
     if "style_profile" in data:
         data["style_profile"] = profile(data["style_profile"], root, source, style_type, style_sources)
@@ -107,21 +111,53 @@ def prepare(
 
     bindings = {key: data.pop(key) for key in DataConfig.model_fields if key in data}
     spec = DataConfig.model_validate(bindings)
-    datasets = load_datasets(spec, root)
+    datasets = load_datasets(spec, root, base=inherited.datasets if inherited else None)
+    if datasets_out is not None:
+        datasets_out.update(datasets)
     from docgen.data.units import metric_units
 
-    current = calculate_metrics(spec, datasets)
-    resolved_units = metric_units(spec, datasets, current)
+    current = calculate_metrics(spec, datasets, base=inherited.metrics if inherited else None)
+    resolved_units = metric_units(
+        spec,
+        datasets,
+        current,
+        base_units=inherited.metric_units if inherited else None,
+        base_dataset_units=inherited.dataset_units if inherited else None,
+        dataset_units_out=dataset_units_out,
+    )
     if units is not None:
         if inherited:
             units.update({k: v for k, v in inherited.metric_units.items() if k not in current})
         units.update(resolved_units)
     metrics.update(current)
     data = expand(data, variables, metrics)
-    if inherited_resources is not None:
-        data["resources"] = inherited_resources
     if "resources" in data:
         data["resources"] = expand_resources(spec, data["resources"], datasets, root)
+        if inherited and isinstance(data["resources"], dict):
+            parent_res = inherited.config.resources.model_dump(
+                mode="json", by_alias=True, exclude_unset=True
+            )
+            for bucket in ("tables", "figures"):
+                child_items = data["resources"].get(bucket, [])
+                if not isinstance(child_items, list):
+                    continue
+                child_ids = {item["id"] for item in child_items if isinstance(item, dict) and "id" in item}
+                extra = [
+                    item
+                    for item in parent_res.get(bucket, [])
+                    if isinstance(item, dict) and item.get("id") not in child_ids
+                ]
+                if extra:
+                    data["resources"][bucket] = [*extra, *child_items]
+    elif inherited:
+        data["resources"] = inherited.config.resources.model_dump(
+            mode="json", by_alias=True, exclude_unset=True
+        )
+    if inherited and data.get("kind") == "document" and "references" not in data and inherited.config.references:
+        data["references"] = [
+            ref.model_dump(mode="json", by_alias=True, exclude_unset=True)
+            for ref in inherited.config.references
+        ]
     data["variables"] = variables
     if isinstance(data.get("sections"), list):
         for i, section in enumerate(data["sections"]):

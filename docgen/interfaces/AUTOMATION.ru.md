@@ -26,7 +26,7 @@
 
 ### Флаг `--json` и коды завершения
 
-Команды `validate`, `check`, `inspect`, `preview`, `build`, `doctor` и `engines list` поддерживают `--json` для машиночитаемого вывода в `stdout`.
+Команды `validate`, `check`, `inspect`, `inspect-template`, `preview`, `build`, `doctor` и `engines list` поддерживают `--json` для машиночитаемого вывода в `stdout`.
 
 | Код выхода | Значение |
 |---|---|
@@ -75,17 +75,22 @@ docgen mcp --root ./projects
 
 | Группа | Инструмент | Действие |
 |---|---|---|
-| **Поиск и создание** | `list_templates()` | Список встроенных шаблонов |
-| | `get_schema(kind)` | JSON Schema для `project`, `document`, `presentation`, `chart` или `charts` |
+| **Поиск и создание** | `list_templates()` | Список встроенных и разрешённых плагинных шаблонов `docgen.templates` |
+| | `get_schema(kind)` | Полная JSON Schema для `project`, `document`, `presentation`, `chart`, `charts`, `document_style`, `presentation_style` или `rules` |
+| | `describe_component(category, name)` | Компактная JSON Schema для одного `block`, `section`, `slide`, `component` или `chart` (только используемые `$defs`) |
 | | `create_project(path, kind, template)` | Создать проект в новой или пустой папке (по умолчанию `kind="document"`) |
-| **Чтение и сборка** | `read_project(path)` | Прочитать проверенный JSON и рассчитанные метрики |
+| **Чтение и сборка** | `read_project(path)` | Прочитать проверенный JSON и рассчитанные метрики (включая именованные цели) |
 | | `validate_project(path)` | Проверить конфиг и входные файлы без записи |
-| | `check_document(path)` | Вернуть структурированный список замечаний по всем целям |
-| | `build_project(path, only)` | Собрать все цели или один формат |
-| | `build_document(path)` / `build_presentation(path)` | Собрать DOCX или PPTX |
+| | `check_document(path, layout, typography, engine)` | Вернуть замечания правил, типографики, переполнения и (опционально) PDF-вёрстки |
+| | `render_preview_pages(path, target, pages, engine, output_dir, dpi)` | Отрендерить страницы DOCX или слайды PPTX в PNG (до 20 страниц за вызов, во временную папку или `output_dir` внутри `--root`) |
+| | `build_project(path, only)` | Собрать все цели или выбранное имя цели / формат |
+| | `build_document(path)` / `build_presentation(path)` | Собрать цели DOCX или PPTX |
 | **Правка структуры** | `read_collection(collection, path, target, parent)` | Прочитать исходные элементы, путь к файлу и текущую `revision` |
 | | `edit_collection(collection, operation, path, target, parent, index, item, destination, revision)` | Добавить, обновить, заменить, переместить или удалить элемент |
-| | `add_section`, `add_block`, `update_block`, `add_chart`, `add_slide` | Удобные операции записи с проверкой версии `revision` |
+| | `read_config_field(field, path, target, key_path)` | Прочитать `variables`, `datasets`, `metrics`, `units`, `footnotes`, `style_profile` или `rules` (включая вложенный `key_path` и внешние JSON-файлы) с `revision` |
+| | `edit_config_field(field, value, operation, path, target, key_path, revision)` | Выполнить `set`, `merge` или `delete` для поля конфигурации или вложенного пути с проверкой `revision` |
+| | `batch_edit(operations, path, revisions)` | Транзакционно применить серию правок коллекций и полей конфигурации по одному или нескольким файлам с единой валидацией проекта и атомарным `staged_outputs` |
+| | `add_section`, `add_block`, `update_block`, `add_chart`, `add_slide` | Удобные операции записи с проверкой `revision` и опциональным `target` |
 
 ---
 
@@ -118,6 +123,18 @@ result = await client.call_tool("update_block", {
     "path": "paper", "section": 0, "index": 0,
     "changes": {"text": "Обновлённое введение."},
     "revision": view.structured_content["revision"],
+})
+
+# Транзакционная правка нескольких файлов (добавить график + слайд со ссылкой за один шаг)
+batch = await client.call_tool("batch_edit", {
+    "path": "report",
+    "revisions": {charts["source"]: charts["revision"], slides["source"]: slides["revision"]},
+    "operations": [
+        {"collection": "charts", "target": "document", "operation": "add",
+         "item": {"id": "speedup", "type": "bar", "labels": ["До", "После"], "values": [100, 40]}},
+        {"collection": "slides", "target": "presentation", "operation": "add",
+         "item": {"type": "figure", "ref": "speedup", "title": "Ускорение"}},
+    ],
 })
 ```
 
@@ -165,7 +182,10 @@ def review(project):
         )
 
 def starter():
-    return Path(__file__).parent / "annual-report"
+    return {
+        "path": Path(__file__).parent / "annual-report",
+        "description": "Стартовый шаблон отчёта с общими стилями и правилами",
+    }
 ```
 
 Запуск с разрешённым пакетом:
@@ -179,7 +199,7 @@ docgen plugins list
 > **Граница доверия:** `DOCGEN_PLUGINS` управляет только обнаружением, а не изоляцией — разрешённый код выполняется с правами текущего пользователя. Если MCP-сервер должен работать только со встроенными проверками, запускайте его в чистом окружении без `DOCGEN_PLUGINS`.
 
 - Функция проверки получает `LoadedProject` и возвращает итератор объектов `Issue` (или словарей с теми же полями).
-- Функция шаблона вызывается без аргументов и возвращает каталог обычных файлов (без символических ссылок и специальных файлов).
+- Функция шаблона вызывается без аргументов и возвращает каталог обычных файлов (`Path`), кортеж `(path, description)` или словарь `{"path": path, "description": "..."}` (без символических ссылок и специальных файлов). Сочетайте `docgen.templates` с `"extends"` в `styles/*.json` и `rules/*.json`, чтобы оформлять шаблоны вуза или организации внешним пакетом (см. [Внешний пакет шаблонов и правил вуза](../project/REFERENCE.ru.md#повторное-использование-шаблонов)).
 - Повторяющиеся имена в одной группе отклоняются. `docgen plugins list` читает только метаданные без импорта кода.
 - Чтобы добавить собственные типизированные **блоки, разделы, слайды или графики**, см. [Расширения и SDK](SDK.ru.md).
 

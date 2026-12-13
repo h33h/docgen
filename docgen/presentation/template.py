@@ -1,6 +1,7 @@
 """Resolve a layout by name across the masters of an optional base slide deck."""
 
 from io import BytesIO
+from pathlib import Path
 from zipfile import BadZipFile
 
 from pptx import Presentation
@@ -38,7 +39,9 @@ def _compatible(region: Region, kind):
         return kind in (PH.OBJECT, PH.PICTURE, PH.BITMAP)
     if region.role == "table":
         return kind in (PH.OBJECT, PH.TABLE)
-    return region.role != "rule" and kind in _TITLES + _BODY
+    if region.role == "formula":
+        return kind in _BODY
+    return region.role not in {"rule", "logo"} and kind in _TITLES + _BODY
 
 
 def _index(layout):
@@ -157,3 +160,71 @@ def validate_template(config: PresentationConfig) -> PresentationConfig:
         AttributeError,
     ) as error:
         raise ValueError(f"invalid base_template {path}: {error}") from error
+
+
+def inspect_template(path: Path) -> dict:
+    """List slide layouts and placeholder boxes ready for template_bindings."""
+    resolved = Path(path).resolve()
+    if not resolved.is_file():
+        raise ValueError(f"template file not found: {path}")
+    try:
+        prs = Presentation(BytesIO(resolved.read_bytes()))
+    except (
+        PythonPptxError,
+        BadZipFile,
+        KeyError,
+        ValueError,
+        OSError,
+        SyntaxError,
+        TypeError,
+        AttributeError,
+    ) as error:
+        raise ValueError(f"invalid PPTX template {path}: {error}") from error
+
+    width = prs.slide_width
+    height = prs.slide_height
+    layouts = []
+    index = 0
+    for master_index, master in enumerate(prs.slide_masters):
+        for layout in master.slide_layouts:
+            placeholders = []
+            for shape in layout.iter_cloneable_placeholders():
+                ph_type = shape.placeholder_format.type
+                type_name = getattr(ph_type, "name", str(ph_type))
+                box = None
+                if None not in (shape.left, shape.top, shape.width, shape.height) and width and height:
+                    left = max(0, shape.left)
+                    top = max(0, shape.top)
+                    right = min(width, shape.left + shape.width)
+                    bottom = min(height, shape.top + shape.height)
+                    if right > left and bottom > top:
+                        box = {
+                            "x": round(left / width, 4),
+                            "y": round(top / height, 4),
+                            "width": round((right - left) / width, 4),
+                            "height": round((bottom - top) / height, 4),
+                        }
+                placeholders.append(
+                    {
+                        "idx": shape.placeholder_format.idx,
+                        "name": shape.name,
+                        "type": type_name,
+                        "box": box,
+                    }
+                )
+            layouts.append(
+                {
+                    "index": index,
+                    "master_index": master_index,
+                    "name": layout.name,
+                    "placeholders": placeholders,
+                }
+            )
+            index += 1
+    return {
+        "kind": "pptx",
+        "path": str(resolved),
+        "slide_width_inches": round(width.inches, 4),
+        "slide_height_inches": round(height.inches, 4),
+        "layouts": layouts,
+    }

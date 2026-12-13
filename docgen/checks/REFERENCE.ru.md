@@ -87,6 +87,7 @@ docgen check ./report --layout --engine auto
 | `require_figure_captions` | DOCX | У каждого блока `figure` или `figure_group` (или ресурса) должна быть непустая подпись |
 | `minimum_image_dpi` | DOCX | Минимальное разрешение DPI для растровых изображений |
 | `minimum_font_pt` | DOCX, PPTX | Нижний порог кегля шрифта в стилях |
+| `require_slide_notes` | PPTX | Выдаёт предупреждение (`missing_slide_notes`) для каждого слайда без заметок `notes` (полезно при экспорте речи доклада `--speech`) |
 | `style` | DOCX, PPTX | Требуемые значения свойств из `style_profile` |
 | `limits` | DOCX, PPTX | Минимальные и максимальные ограничения на число слов, объектов, слайдов, секунд или страниц |
 
@@ -164,6 +165,7 @@ docgen check ./report --fix --typography
 ```bash
 docgen check ./report --layout
 docgen check ./report --layout --engine libreoffice
+docgen check ./report --layout --fix-tables
 ```
 
 Что проверяет `--layout`:
@@ -171,7 +173,7 @@ docgen check ./report --layout --engine libreoffice
   - Лимиты `pages` и `text_pages` из `rules`
   - Пустые страницы без извлекаемого текста (`empty_page`)
   - Висячие заголовки у нижнего края страницы (`short_after_heading`, по порогу `headings.min_lines_after`)
-  - Многостраничные таблицы с автоматическим повтором шапки без подписи «Продолжение таблицы» (`table_continuation`)
+  - Многостраничные таблицы с автоматическим повтором шапки без подписи «Продолжение таблицы» (`table_continuation`) — добавьте `--fix-tables`, чтобы итеративно вычислить минимальный корректный набор `break_before_rows` (без рассечения вертикальных `merges`) и атомарно обновить исходный JSON через `save_candidate`
 - **PPTX:**
   - Совпадение числа отрендеренных слайдов с моделью (`page_count`)
   - Присутствие текста каждой не-медиа области на отрендеренном слайде (`missing_text`, помогает заметить обрезанное переполнение)

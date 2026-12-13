@@ -10,6 +10,7 @@ from pydantic import Field, FiniteFloat, PrivateAttr, StrictInt, model_validator
 from docgen.components import extend
 
 from .common import StrictModel
+from .math import MathFormat, latex_xml
 from .native_charts import NATIVE_CHARTS
 from .presentation_style import PresentationStyleProfile, SlideBox
 from .project import ProjectBase
@@ -17,6 +18,16 @@ from .resources import ResourcesConfig
 
 Name = Annotated[str, Field(min_length=1)]
 Placeholder = Annotated[int, Field(ge=0, strict=True)] | Name
+
+
+def _validate_markdown(markup: Literal["markdown"] | None, *values: str | None) -> None:
+    if not markup:
+        return
+    from docgen.project.markdown import inline_spans
+
+    for value in values:
+        if value is not None:
+            inline_spans(value, markup)
 
 
 class Slide(StrictModel):
@@ -47,11 +58,13 @@ class TextSlide(Slide):
     text: str | None = None
     source: Name | None = None
     subtitle: str | None = None
+    markup: Literal["markdown"] | None = None
 
     @model_validator(mode="after")
     def check_content(self):
         if (self.text is None) == (self.source is None):
             raise ValueError("text slide requires exactly one of text or source")
+        _validate_markdown(self.markup, self.text)
         return self
 
 
@@ -61,18 +74,30 @@ class BulletsSlide(Slide):
     items: list[str] | None = Field(default=None, min_length=1)
     source: Name | None = None
     subtitle: str | None = None
+    markup: Literal["markdown"] | None = None
 
     @model_validator(mode="after")
     def check_content(self):
         if (self.items is None) == (self.source is None):
             raise ValueError("bullets slide requires exactly one of items or source")
+        if self.items is not None:
+            _validate_markdown(self.markup, *self.items)
         return self
 
 
 class ContentsSlide(Slide):
     type: Literal["contents"]
     title: str = "Contents"
-    items: list[str] = Field(min_length=1)
+    items: list[str] | None = Field(default=None, min_length=1)
+    from_document: bool = False
+
+    @model_validator(mode="after")
+    def check_content(self):
+        if self.from_document and self.items is not None:
+            raise ValueError("contents slide cannot combine items and from_document")
+        if not self.from_document and self.items is None:
+            raise ValueError("contents slide requires items or from_document")
+        return self
 
 
 class TwoColumnSlide(Slide):
@@ -82,6 +107,12 @@ class TwoColumnSlide(Slide):
     right: list[str] = Field(min_length=1)
     left_title: str | None = None
     right_title: str | None = None
+    markup: Literal["markdown"] | None = None
+
+    @model_validator(mode="after")
+    def check_markup(self):
+        _validate_markdown(self.markup, *self.left, *self.right)
+        return self
 
 
 class TableSlide(Slide):
@@ -107,13 +138,44 @@ class ChartSlide(Slide):
 class SourcesSlide(Slide):
     type: Literal["sources"]
     title: str = "Sources"
-    items: list[str] = Field(min_length=1)
+    items: list[str] | None = Field(default=None, min_length=1)
+    from_document: bool = False
+
+    @model_validator(mode="after")
+    def check_content(self):
+        if self.from_document and self.items is not None:
+            raise ValueError("sources slide cannot combine items and from_document")
+        if not self.from_document and self.items is None:
+            raise ValueError("sources slide requires items or from_document")
+        return self
 
 
 class ThanksSlide(Slide):
     type: Literal["thanks"]
     title: str = "Thank you"
     subtitle: str | None = None
+
+
+class SectionDividerSlide(Slide):
+    type: Literal["section_divider"]
+    title: str
+    subtitle: str | None = None
+    number: str | StrictInt | None = None
+
+
+class FormulaSlide(Slide):
+    type: Literal["formula"]
+    title: str | None = None
+    format: MathFormat = "unicode"
+    expression: str = Field(min_length=1, pattern=r"\S")
+    caption: str | None = None
+    explanations: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check_math(self):
+        if self.format == "latex":
+            latex_xml(self.expression)
+        return self
 
 
 class LinkedSlide(Slide):
@@ -135,11 +197,23 @@ class TextComponent(Component):
     type: Literal["text"]
     text: str
     role: Literal["body", "subtitle", "column_title", "caption"] = "body"
+    markup: Literal["markdown"] | None = None
+
+    @model_validator(mode="after")
+    def check_markup(self):
+        _validate_markdown(self.markup, self.text)
+        return self
 
 
 class BulletsComponent(Component):
     type: Literal["bullets"]
     items: list[str] = Field(min_length=1)
+    markup: Literal["markdown"] | None = None
+
+    @model_validator(mode="after")
+    def check_markup(self):
+        _validate_markdown(self.markup, *self.items)
+        return self
 
 
 class TableComponent(Component):
@@ -155,6 +229,19 @@ class FigureComponent(Component):
 class ChartComponent(Component):
     type: Literal["chart"]
     ref: str
+
+
+class FormulaComponent(Component):
+    type: Literal["formula"]
+    format: MathFormat = "unicode"
+    expression: str = Field(min_length=1, pattern=r"\S")
+    caption: str | None = None
+
+    @model_validator(mode="after")
+    def check_math(self):
+        if self.format == "latex":
+            latex_xml(self.expression)
+        return self
 
 
 class Metric(StrictModel):
@@ -175,6 +262,12 @@ class Milestone(Step):
 class Quote(StrictModel):
     text: Name
     attribution: Name | None = None
+    markup: Literal["markdown"] | None = None
+
+    @model_validator(mode="after")
+    def check_markup(self):
+        _validate_markdown(self.markup, self.text)
+        return self
 
 
 class Panel(StrictModel):
@@ -239,6 +332,7 @@ SlideComponent = Annotated[
     | TableComponent
     | FigureComponent
     | ChartComponent
+    | FormulaComponent
     | MetricComponent
     | StepComponent
     | QuoteComponent,
@@ -270,6 +364,8 @@ PresentationSlide = Annotated[
     | ChartSlide
     | SourcesSlide
     | ThanksSlide
+    | SectionDividerSlide
+    | FormulaSlide
     | CompositionSlide
     | MetricsSlide
     | StepsSlide
@@ -327,20 +423,33 @@ class PresentationConfig(ProjectBase):
                         raise ValueError(f"slides.{index}: unsupported native chart resource: {item.ref}")
                     if isinstance(item, ChartPanel) and figures[item.ref].type == "image":
                         raise ValueError(f"slides.{index}: expected chart resource: {item.ref}")
-            if isinstance(slide, (GridSlide, QuoteSlide, CompositionSlide)) and isinstance(
-                self.style_profile, PresentationStyleProfile
-            ):
+            if isinstance(
+                slide, (GridSlide, QuoteSlide, CompositionSlide, SectionDividerSlide, FormulaSlide)
+            ) and isinstance(self.style_profile, PresentationStyleProfile):
                 from .presentation_layout import validate_regions
 
                 validate_regions(self, slide, index)
         return self
 
 
-def resolve_slides(config: PresentationConfig, blocks: list[dict], *, charts_only=False) -> PresentationConfig:
+def resolve_slides(
+    config: PresentationConfig,
+    blocks: list[dict],
+    *,
+    charts_only=False,
+    document_contents: list[str] | None = None,
+    document_sources: list[str] | None = None,
+) -> PresentationConfig:
     """Finish cross-file validation once styles, template and document data are resolved."""
     from .presentation_links import project_slides
 
-    slides = project_slides(config.slides, blocks)
+    slides = project_slides(
+        config.slides,
+        blocks,
+        has_document=config.source_document is not None,
+        document_contents=document_contents,
+        document_sources=document_sources,
+    )
     resolved = PresentationConfig.model_validate({**dict(config), "slides": slides})
     if not charts_only and (config.base_template is not None or any(s.template_layout for s in slides)):
         from docgen.presentation.template import validate_template

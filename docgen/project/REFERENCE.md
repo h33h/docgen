@@ -54,6 +54,36 @@ flowchart TB
 | `resources/metrics.json`, `resources/objects.json` | Metric formulas, table definitions, and chart configurations |
 | `document.json`, `presentation.json` | Entry configs tying together styles, rules, resources, and output paths |
 
+### Multi-target workspaces (`targets`)
+
+When a project produces a full publication or defense kit — for example, a thesis, slides, handout, and abstract — declare named targets in `project.json` using `targets` instead of `document`/`presentation`:
+
+```json
+{
+  "kind": "project",
+  "targets": {
+    "thesis": "thesis.json",
+    "slides": "slides.json",
+    "handout": "handout.json",
+    "abstract": "abstract.json"
+  },
+  "exports": ["html", "speech", "report"]
+}
+```
+
+- Secondary documents (`handout.json`, `abstract.json`) and presentations (`slides.json`) can set `"source_document": "thesis.json"` to inherit `variables`, `datasets`, `metrics`, `units`, `resources`, and `references` from one canonical source.
+- `--only` accepts either a target name (`--only handout`, `--only slides`) or a format kind (`--only document`, `--only presentation`).
+- `docgen watch` tracks per-target dependencies and rebuilds only affected targets when an input changes.
+- Output path collisions and `source_document` cycles are rejected before rendering.
+
+### Defense speech export (`--speech`)
+
+Pass `--speech` to `docgen build` / `docgen watch` / `docgen preview` (or add `"speech"` to `Workspace.exports`) to generate an editable `<slides>-speech.docx` (and `<slides>-speech.html` when `--html` is enabled) from every presentation target:
+
+- Header displays total slide count and cumulative presentation duration.
+- Each slide heading prints its number, cumulative timing interval from `duration_seconds` (e.g. `Слайд 3 · 01:15–02:00`), and slide title, followed by its speaker `notes`.
+- Uses the linked `source_document`'s `DocumentStyleProfile` (or neutral defaults) and imports `python-docx` lazily.
+
 ### Try a live edit
 
 1. Change any number in the `after` column of `resources/results.csv`, then rebuild — both the Word table and the chart on slide 4 update together.
@@ -116,8 +146,58 @@ In the [interactive editors](../interfaces/INTERACTIVE.md), pick a format and op
 | Share visual design only | Copy `styles/*.json` into another project (or reference via `extends`) |
 | Clone an entire starter project | `docgen init ./new-report --from ./report` |
 | List built-in and plugin starters | `docgen templates list` |
+| Inspect styles/markers or layouts/placeholders of an Office file | `docgen inspect-template ./template.docx` · `docgen inspect-template ./template.pptx --json` |
 | Inherit project structure/settings | Set `"template": "base.json"` in `document.json` or `presentation.json` |
 | Start from an existing Office file | Set `base_template` for [Word](../document/REFERENCE.md#existing-word-templates) or [PowerPoint](../presentation/REFERENCE.md#using-an-existing-deck) |
+
+### Creating an external university or organization template package (`docgen.templates` + `extends`)
+
+`docgen` intentionally keeps built-in templates neutral (`document`, `presentation`, `research`). Package institution-specific styles, GOST rules, Word/PowerPoint `base_template` files, and multi-target defense kits in a separate Python package exposing a `docgen.templates` entry point:
+
+1. **Lay out a self-contained starter directory** inside your package (no symlinks), using `"extends"` inside `styles/*.json` and `rules/*.json` to layer department overrides over shared university defaults:
+
+   ```text
+   my_university_kit/
+   ├── __init__.py
+   └── starter/
+       ├── project.json          # multi-target kit: thesis + slides + handout + abstract
+       ├── thesis.json           # style_profile: "styles/thesis.json", rules: ["rules/department.json"]
+       ├── slides.json           # source_document: "thesis.json"
+       ├── handout.json          # source_document: "thesis.json"
+       ├── styles/
+       │   ├── university-base.json   # shared fonts, margins, numbering
+       │   └── thesis.json            # {"kind": "document_style", "extends": "styles/university-base.json", ...}
+       └── rules/
+           ├── university-rules.json  # shared limits, headings, punctuation
+           └── department.json        # {"extends": "rules/university-rules.json", ...}
+   ```
+
+2. **Register the starter in `pyproject.toml`** and return its path (optionally with a description):
+
+   ```toml
+   [project.entry-points."docgen.templates"]
+   university-diploma = "my_university_kit:starter"
+   ```
+
+   ```python
+   from pathlib import Path
+
+   def starter():
+       return {
+           "path": Path(__file__).parent / "starter",
+           "description": "University diploma kit (thesis, slides, handout, speech)",
+       }
+   ```
+
+3. **Install and allowlist explicitly** via `DOCGEN_PLUGINS`:
+
+   ```bash
+   python -m pip install ./my-university-kit
+   DOCGEN_PLUGINS=my-university-kit docgen templates list
+   DOCGEN_PLUGINS=my-university-kit docgen init ./my-thesis --template university-diploma
+   ```
+
+See [Installed extensions](../interfaces/AUTOMATION.md#installed-extensions) for plugin trust boundaries and pairing templates with custom `docgen.checks`.
 
 > [!IMPORTANT]
 > `docgen init --from` copies the source directory as-is (including any previous `output/` files). Clean old outputs first if you do not want them copied. The destination must lie outside the source folder; symlinks and special files are rejected.
@@ -131,14 +211,14 @@ In the [interactive editors](../interfaces/INTERACTIVE.md), pick a format and op
 | Validate JSON syntax, files, paths, and links | `docgen validate ./report` |
 | Run editorial rules, typography, and slide overflow checks | `docgen check ./report` |
 | Inspect resolved config, computed metrics, units, and `style_sources` | `docgen inspect ./report --json` |
-| Build only one target from a paired workspace | `docgen build ./report --only presentation` |
+| Build only one target or format from a workspace | `docgen build ./report --only slides` · `docgen build ./report --only document` |
 | Write a single output outside the workspace | `docgen build ./report --only document -o ./result.docx` |
-| Export HTML previews, check report, and PNG charts together | `docgen build ./report --html --report --charts` |
+| Export HTML previews, defense speech, check report, and PNG charts | `docgen build ./report --html --speech --report --charts` |
 | Inspect accepted JSON fields for any schema or component | `docgen schema document` · `docgen describe slide composition` |
 
 ### Default workspace exports
 
-Add `"exports"` to `project.json` to generate extra artifacts on every `docgen build`:
+Add `"exports"` (`html`, `pdf`, `report`, `charts`, `speech`) to `project.json` to generate extra artifacts on every `docgen build`:
 
 ```json
 {
@@ -162,7 +242,7 @@ Add `"exports"` to `project.json` to generate extra artifacts on every `docgen b
 
 ## PDF
 
-Exporting `.pdf` files and running `docgen check --layout` requires either **LibreOffice** or **Microsoft Office on macOS**. Run `docgen doctor` first — it checks what is installed without launching any application or triggering permission prompts:
+Exporting `.pdf` files and running `docgen check --layout` requires either **LibreOffice** or **Microsoft Office on macOS or Windows**. Run `docgen doctor` first — it checks what is installed without launching any application or triggering permission prompts:
 
 ```bash
 docgen doctor
@@ -177,7 +257,7 @@ docgen check ./report --layout
 | 1 (highest) | `--engine auto \| libreoffice \| microsoft` | Explicit CLI flag for this invocation |
 | 2 | `DOCGEN_PDF_ENGINE` environment variable | Default engine across commands |
 | 3 | `DOCGEN_SOFFICE` environment variable | Explicit LibreOffice binary path (selects `libreoffice` when no engine is set) |
-| 4 (fallback) | Default `auto` | Prefers Microsoft Word & PowerPoint independently on macOS; falls back to LibreOffice when an app is missing or macOS Automation is unavailable |
+| 4 (fallback) | Default `auto` | Prefers Microsoft Word & PowerPoint independently on macOS and Windows; falls back to LibreOffice when an app is missing or macOS Automation is unavailable |
 
 ### Engine-specific setup
 
@@ -186,6 +266,9 @@ docgen check ./report --layout
   1. Sign in to Microsoft Word / PowerPoint on macOS.
   2. Under **System Settings → Privacy & Security → Automation**, allow your terminal or editor to control Word and PowerPoint.
   3. When Office prompts **Grant File Access**, approve the offered `~/Library/Caches/docgen/word-pdf` or `powerpoint-pdf` directory. Keep those folders so macOS remembers your grant on future builds.
+- **Microsoft Office on Windows (`--engine microsoft`):**
+  1. Install Microsoft Word and/or PowerPoint locally. `docgen doctor` discovers `WINWORD.EXE` and `POWERPNT.EXE` from the Windows Registry (`App Paths`) and standard Office directories without launching applications.
+  2. Conversion runs via PowerShell COM automation (`Word.Application` / `PowerPoint.Application`) against private temporary copies, refreshes Word TOC/page fields, explicitly closes and quits in `try/finally` with a timeout, and replaces the target PDF atomically.
 
 > [!NOTE]
 > Use the **same PDF engine and installed fonts** for both `--pdf` export and `--layout` checks so page counts match. If PDF conversion fails, any previously generated output files remain intact.

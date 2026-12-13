@@ -99,6 +99,7 @@ class RuleSet(RootConfigModel):
     minimum_font_pt: PositiveNumber | None = None
     style: dict = Field(default_factory=dict)
     require_mentions: bool = False
+    require_slide_notes: bool = False
     limits: list[Limit] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -110,6 +111,8 @@ class RuleSet(RootConfigModel):
         return self
 
     def validate_for(self, kind, style_type):
+        if kind == "document" and self.require_slide_notes:
+            raise ValueError("require_slide_notes requires a presentation")
         if kind == "presentation" and (
             self.required_sections
             or self.order

@@ -104,7 +104,7 @@ def resolve(suffix: str, engine: str | None = None) -> PdfRenderer:
         selected = status["selected"]
         if selected is None:
             raise RuntimeError(
-                f"No PDF engine for {suffix}. Install {microsoft.label(suffix)} on macOS or LibreOffice."
+                f"No PDF engine for {suffix}. Install {microsoft.label(suffix)} on macOS/Windows or LibreOffice."
             )
         return PdfRenderer(suffix, _ADAPTERS[selected], status[selected])
     adapter = _ADAPTERS[preference]
@@ -112,7 +112,7 @@ def resolve(suffix: str, engine: str | None = None) -> PdfRenderer:
     if not application:
         if preference == "microsoft":
             raise RuntimeError(
-                f"{microsoft.label(suffix)} not found. Microsoft PDF export requires macOS and osascript."
+                f"{microsoft.label(suffix)} not found. Microsoft PDF export requires Word/PowerPoint on macOS or Windows."
             )
         raise RuntimeError("LibreOffice not found. Set DOCGEN_SOFFICE to the soffice executable.")
     return PdfRenderer(suffix, adapter, application)

@@ -20,13 +20,15 @@ from docgen.config.data import (
 from .sources import load_dataset
 
 
-def _ordered(graph: dict, kind: str) -> tuple:
+def _ordered(graph: dict, kind: str, known: set[str] | None = None) -> tuple:
+    available = set(graph) | (known or set())
     for name, dependencies in graph.items():
         for dep in dependencies:
-            if dep not in graph:
+            if dep not in available:
                 raise ValueError(f"{kind} {name!r}: unknown {kind} {dep!r}")
+    local_graph = {name: [dep for dep in deps if dep in graph] for name, deps in graph.items()}
     try:
-        return tuple(TopologicalSorter(graph).static_order())
+        return tuple(TopologicalSorter(local_graph).static_order())
     except CycleError as error:
         raise ValueError(f"{kind} dependency cycle: {' -> '.join(error.args[1])}") from error
 
@@ -104,12 +106,14 @@ def _make_view(spec: DatasetView, data: Dataset) -> Dataset:
     return Dataset(columns=columns, rows=rows)
 
 
-def load_datasets(config: DataConfig, root: Path) -> dict[str, Dataset]:
+def load_datasets(
+    config: DataConfig, root: Path, base: dict[str, Dataset] | None = None
+) -> dict[str, Dataset]:
     graph = {
         name: [spec.source] if isinstance(spec, DatasetView) else [] for name, spec in config.datasets.items()
     }
-    result = {}
-    for key in _ordered(graph, "dataset"):
+    result = dict(base) if base else {}
+    for key in _ordered(graph, "dataset", set(result)):
         source = config.datasets[key]
         try:
             if isinstance(source, DatasetFile):
@@ -133,15 +137,18 @@ _DERIVED = {
 }
 
 
-def calculate_metrics(config: DataConfig, datasets: dict[str, Dataset]) -> dict[str, float]:
+def calculate_metrics(
+    config: DataConfig, datasets: dict[str, Dataset], base: dict[str, float] | None = None
+) -> dict[str, float]:
     graph = {
         name: [v for v in (metric.source, metric.other) if isinstance(v, str)]
         if isinstance(metric, DerivedMetric)
         else []
         for name, metric in config.metrics.items()
     }
+    known = dict(base) if base else {}
     result = {}
-    for key in _ordered(graph, "metric"):
+    for key in _ordered(graph, "metric", set(known)):
         metric = config.metrics[key]
         try:
             if isinstance(metric, AggregateMetric):
@@ -153,7 +160,8 @@ def calculate_metrics(config: DataConfig, datasets: dict[str, Dataset]) -> dict[
                     _filtered(dataset, metric.where), column_index(dataset, column), metric.operation
                 )
             else:
-                a, b = [result[v] if isinstance(v, str) else v for v in (metric.source, metric.other)]
+                values = known | result
+                a, b = [values[v] if isinstance(v, str) else v for v in (metric.source, metric.other)]
                 value = number(_DERIVED[metric.operation](a, b))
             result[key] = _rounded(value, metric.round)
         except (ValueError, ArithmeticError) as error:

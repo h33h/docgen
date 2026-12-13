@@ -101,3 +101,57 @@ def test_plugin_starter_containing_symlink_is_rejected(installed, monkeypatch, t
     (installed.root / "escape").symlink_to(tmp_path, target_is_directory=True)
     with pytest.raises(ValueError, match="link"):
         plugins.templates()
+
+
+def test_plugin_template_supports_description_and_multi_target_kit(tmp_path, monkeypatch, capsys):
+    from docgen.cli import main
+
+    pkg_root = tmp_path / "pkg"
+    meta = pkg_root / "uni_kit-1.0.dist-info"
+    meta.mkdir(parents=True)
+    (meta / "METADATA").write_text("Metadata-Version: 2.1\nName: uni-kit\nVersion: 1.0\n")
+    (meta / "entry_points.txt").write_text("[docgen.templates]\ndiploma-kit = uni_kit:starter\n")
+    starter = pkg_root / "starter"
+    starter.mkdir()
+    (starter / "thesis.json").write_text(
+        json.dumps(
+            {
+                "kind": "document",
+                "output": "output/thesis.docx",
+                "sections": [{"type": "content", "title": "Intro", "content": [{"type": "paragraph", "text": "Hi"}]}],
+            }
+        )
+    )
+    (starter / "slides.json").write_text(
+        json.dumps(
+            {
+                "kind": "presentation",
+                "output": "output/slides.pptx",
+                "source_document": "thesis.json",
+                "title": "Defense",
+                "slides": [{"type": "title"}],
+            }
+        )
+    )
+    (starter / "project.json").write_text(
+        json.dumps({"kind": "project", "targets": {"thesis": "thesis.json", "slides": "slides.json"}})
+    )
+    (pkg_root / "uni_kit.py").write_text(
+        "from pathlib import Path\n"
+        "def starter():\n"
+        "    return {'path': Path(__file__).parent / 'starter', 'description': 'University diploma defense kit'}\n"
+    )
+    monkeypatch.syspath_prepend(str(pkg_root))
+    monkeypatch.setenv("DOCGEN_PLUGINS", "uni-kit")
+    importlib.invalidate_caches()
+    try:
+        assert main(["templates", "list"]) == 0
+        out = capsys.readouterr().out
+        assert "diploma-kit" in out and "University diploma defense kit" in out
+        dest = tmp_path / "my-diploma"
+        assert main(["init", str(dest), "--template", "diploma-kit"]) == 0
+        assert (dest / "project.json").is_file()
+        assert main(["build", str(dest)]) == 0
+        assert (dest / "output/thesis.docx").is_file() and (dest / "output/slides.pptx").is_file()
+    finally:
+        sys.modules.pop("uni_kit", None)

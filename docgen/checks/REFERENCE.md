@@ -87,6 +87,7 @@ Attach one or more rule profiles in `rules` on `document.json` or `presentation.
 | `require_figure_captions` | DOCX | Every `figure` or `figure_group` block (or its resource) must have a non-empty caption |
 | `minimum_image_dpi` | DOCX | Embedded raster images must meet a minimum DPI |
 | `minimum_font_pt` | DOCX, PPTX | Prevents overly small text sizes in styles |
+| `require_slide_notes` | PPTX | Emits a warning (`missing_slide_notes`) for every slide missing speaker `notes` (useful when generating defense speeches with `--speech`) |
 | `style` | DOCX, PPTX | Required subset of `style_profile` values to verify against the resolved profile |
 | `limits` | DOCX, PPTX | Minimum and/or maximum bounds on counts, words, slides, duration, or pages |
 
@@ -164,6 +165,7 @@ Static validation cannot see how Word or PowerPoint actually wraps text onto pag
 ```bash
 docgen check ./report --layout
 docgen check ./report --layout --engine libreoffice
+docgen check ./report --layout --fix-tables
 ```
 
 What `--layout` inspects:
@@ -171,7 +173,7 @@ What `--layout` inspects:
   - `pages` and `text_pages` limits from `rules`
   - Empty pages with no extractable text (`empty_page`)
   - Orphan headings near the bottom of a page (`short_after_heading`, governed by `headings.min_lines_after`)
-  - Multi-page tables whose header repeated automatically without a continuation caption (`table_continuation`)
+  - Multi-page tables whose header repeated automatically without a continuation caption (`table_continuation`) — pass `--fix-tables` to iteratively compute the minimal valid `break_before_rows` (never splitting vertical `merges`) and atomically update the source JSON via `save_candidate`
 - **PPTX:**
   - Rendered slide count matching the model (`page_count`)
   - Every non-media text region appearing in the rendered slide PDF (`missing_text`, catching clipped or hidden overflow)

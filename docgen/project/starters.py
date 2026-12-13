@@ -24,7 +24,7 @@ def copy_project(folder: Path, target: Path, *, only: str | None = None) -> Path
     if target.exists() and (not target.is_dir() or any(target.iterdir())):
         raise ValueError(f"target directory is not empty: {target}")
     validate_starter(folder)
-    load_targets(folder, only)
+    load_targets(folder, tool=only)
     shutil.copytree(folder, target, dirs_exist_ok=True)
     return find_source(target, only)
 
@@ -68,7 +68,7 @@ def init_project(
 
     for name in profiles:
         shutil.copyfile(PROFILE_DIR / f"{name}.json", target / "styles" / f"{name}.json")
-    load_targets(source, tool)
+    load_targets(source, tool=tool)
     return source
 
 

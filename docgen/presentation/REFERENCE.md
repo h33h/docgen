@@ -24,8 +24,8 @@ List slides in presentation order inside `slides` (inline array or path to a sep
 
 | Purpose | Slide types |
 |---|---|
-| Opening, agenda, references & closing | `title`, `contents`, `sources`, `thanks` |
-| Prose, lists & callouts | `text`, `bullets`, `two_column`, `quote` |
+| Opening, section breaks, agenda, references & closing | `title`, `section_divider`, `contents`, `sources`, `thanks` |
+| Prose, lists, formulas & callouts | `text`, `bullets`, `two_column`, `formula`, `quote` |
 | [Tables, images & charts](../data/REFERENCE.md#resource-bindings) | `table`, `figure`, `chart`, `gallery`, `charts` |
 | [KPI cards, processes & roadmaps](#metrics-timelines-and-comparison-grids) | `metrics`, `steps`, `timeline` |
 | [Multi-slot custom layouts](#editable-charts-and-compositions) | `composition` |
@@ -33,7 +33,9 @@ List slides in presentation order inside `slides` (inline array or path to a sep
 
 > [!NOTE]
 > - Each bullet list item creates **one paragraph**; insert `\n` inside an item for an internal line break.
-> - Every slide accepts optional speaker `notes` and a positive integer `duration_seconds` (for automatic slide-show timing and presentation duration rules).
+> - Set `"markup": "markdown"` on `text`, `bullets`, `two_column`, `quote`, and composition `text` / `bullets` / `quote` components to render inline **bold**, *italic*, `code`, and safe HTTP(S) hyperlinks as native PPTX runs and semantic HTML, with span-accurate overflow checks.
+> - Use `section_divider` (`title`, optional `subtitle` and `number`) between major chapters, and `formula` (`expression`, `format: "unicode" | "latex"`, optional `caption` / `explanations`) as a slide or composition component to embed native PowerPoint OMML equations.
+> - Every slide accepts optional speaker `notes` and a positive integer `duration_seconds` (used for slide-show timing, duration rules, and defense speech export via `docgen build --speech`).
 > - Long text is **never split automatically** across extra slides — use `docgen check` to spot overflow early.
 
 ---
@@ -61,7 +63,8 @@ This short profile switches to Verdana, left-aligns slide titles in the accent c
 | Setting | How it works |
 |---|---|
 | `color_role` vs `color` | `color_role` (`"text"`, `"title"`, or `"accent"`) tracks the profile palette. An explicit hex `color` (e.g. `"#324152"`) overrides it; set `"color": null` to follow the palette again |
-| Special title roles | `cover_title` styles the opening `title` slide, `title` styles normal slides, and `closing_title` styles `thanks` |
+| Special title roles | `cover_title` styles the opening `title` slide, `title` styles normal slides, `divider_number` / `divider_title` / `divider_subtitle` style `section_divider`, and `closing_title` styles `thanks` |
+| Slide chrome (`slide_number`, `footer`, `logo`) | Enable `slide_number` (`enabled`, `format: "{number} / {total}"`, `box`, `show_on_first`, `show_on_last`), `footer` (`text`, `box`, `show_on_first`, `show_on_last`), and `logo` (`path`, `box`, `show_on_first`, `show_on_last`, verified within project root with image preflight). Style chrome text via `styles.slide_number` and `styles.footer` |
 | Fractional boxes (`layout`) | `x`, `y`, `width`, `height` are fractions (`0.0`–`1.0`) of slide width and height and must stay inside the slide. Set `content_with_subtitle` for slides with a subtitle and `column_gap` between columns |
 | Partial overrides | Overriding one property on a role or box preserves all other defaults for that role or box |
 | Dimensions & padding | `slide_width_inches` / `slide_height_inches` (`1`–`56` in), font sizes (`1`–`4000` pt), `text_margin_inches`, `bullet`, `table_header_fill_color`, `table_cell_fill_color` |
@@ -115,7 +118,7 @@ Combine native PowerPoint charts (editable via embedded Excel workbooks) with bu
 ### Built-in and custom composition layouts
 
 - **Built-in layouts:** `"single"` (slot: `content`) and `"two-columns"` (slots: `left`, `right`). Each slot may be used at most once.
-- **Supported components:** `text` (optional `role`: `body`, `column_title`, `subtitle`, or `caption`), `bullets`, `figure`, `chart`, `table`, `metric`, `step`, and `quote`.
+- **Supported components:** `text` (optional `role`: `body`, `column_title`, `subtitle`, or `caption`, and optional `markup: "markdown"`), `bullets` (optional `markup: "markdown"`), `formula` (`expression`, `format`, optional `caption`), `figure`, `chart`, `table`, `metric`, `step`, and `quote` (optional `markup: "markdown"`).
 - **Custom layouts:** Define named fractional grids in `style_profile.layout.compositions` and reference them via `"layout": "wide-plot"`:
 
 ```json
@@ -256,9 +259,11 @@ flowchart LR
 
 | Syntax | Behavior |
 |---|---|
-| `{"type": "linked", "source": "<id>"}` | Converts a paragraph → text slide, list → bullets, heading → title, figure/table → media slide, or section → bulleted summary. Explicit `title` overrides the inferred title |
+| `{"type": "linked", "source": "<id>"}` | Converts a paragraph → text slide, list → bullets, heading → title, formula → formula slide, figure/table → media slide, or section → bulleted summary. Explicit `title` overrides the inferred title |
 | `{"type": "bullets", "source": "document.<id>"}` (or `text`) | Binds a typed slide directly to a compatible document block instead of repeating `text` / `items` |
 | `{"type": "outline", "roles": ["result"]}` | Expands all elements matching the listed roles in reading order (omitting `roles` includes all supported elements with an ID or role — avoid tagging both a section and its child blocks to prevent duplication) |
+| `{"type": "contents", "from_document": true}` | Populates the agenda automatically from level-1 headings in `source_document` |
+| `{"type": "sources", "from_document": true}` | Populates the sources slide automatically from cited bibliography entries in `source_document` |
 
 > [!TIP]
 > If `presentation.json` omits `resources`, it automatically inherits the resource catalog from `source_document`.
@@ -269,6 +274,7 @@ flowchart LR
 
 Point `base_template` to a project-local `.pptx` file and choose a distinct `output` path:
 
+- **Inspecting a template beforehand:** Run `docgen inspect-template ./template.pptx --json` to list every slide layout, its index, and each placeholder's `idx`, `name`, `type`, and fractional `SlideBox` ready to copy into `template_bindings`. (For Word templates, `docgen inspect-template ./template.docx` lists paragraph/table styles and ordered `{{content}}` / `{{content:...}}` markers.)
 - **Master preservation:** Existing slides in the base deck are kept and generated slides are appended (remove sample slides from a template copy if you only want its masters/layouts). Slide dimensions and background come from the base template.
 - **Selecting layouts (`template_layout`):** Set `template_layout` on a slide to the unique PowerPoint layout name; matching title/body placeholders receive content, falling back to profile boxes.
 - **Explicit placeholder bindings (`template_bindings`):** Map region names to a placeholder's XML index (`p:ph/@idx`) or exact layout placeholder name:

@@ -17,10 +17,11 @@ def _version(path: Path):
 
 
 class Watcher:
-    def __init__(self, source: Path, only=None, *, html=False, pdf=False, engine=None):
+    def __init__(self, source: Path, only=None, *, html=False, pdf=False, speech=False, engine=None, tool=None):
         self.source = Path(source)
         self.only = only
-        self.extras = {"html": html, "pdf": pdf, "engine": engine}
+        self.tool = tool
+        self.extras = {"html": html, "pdf": pdf, "speech": speech, "engine": engine}
         self.inputs: dict[Path, tuple[int, int, int] | None] = {}
         self.manifest: Path | None = None
         self.has_run = False
@@ -46,9 +47,9 @@ class Watcher:
         seen: set[Path] = set()
         try:
             with track_inputs(self.source.resolve(strict=False)) as seen:
-                self.manifest = find_source(self.source, self.only)
+                self.manifest = find_source(self.source, self.only or self.tool)
                 tracked.add(self.manifest)
-                projects = load_targets(self.manifest, self.only)
+                projects = load_targets(self.manifest, self.only, tool=self.tool)
         except Exception:
             tracked.update(seen)
             tracked.update(self.inputs)
@@ -87,8 +88,10 @@ class Watcher:
         return paths
 
 
-def watch(source: Path, only=None, *, html=False, pdf=False, engine=None, prog: str = "docgen"):
-    watcher = Watcher(source, only, html=html, pdf=pdf, engine=engine)
+def watch(
+    source: Path, only=None, *, html=False, pdf=False, speech=False, engine=None, prog: str = "docgen", tool=None
+):
+    watcher = Watcher(source, only, html=html, pdf=pdf, speech=speech, engine=engine, tool=tool)
     last_error = None
     try:
         while True:

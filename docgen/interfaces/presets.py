@@ -133,6 +133,7 @@ def presets(collection, items):
         return {
             "Текст": {"type": "text", "text": "Текст"},
             "Список": {"type": "bullets", "items": ["Пункт"]},
+            "Формула": {"type": "formula", "expression": "E = mc²"},
             "Цитата": {"type": "quote", "text": "Цитата"},
             "Показатель": {"type": "metric", "value": "100", "label": "Показатель"},
             **links,
@@ -140,7 +141,9 @@ def presets(collection, items):
     return {
         "Текст": {"type": "text", "title": "Новый слайд", "text": "Текст"},
         "Обложка": {"type": "title"},
+        "Разделитель раздела": {"type": "section_divider", "number": "01", "title": "Новый раздел"},
         "Список": {"type": "bullets", "title": "Задачи", "items": ["Пункт"]},
+        "Формула": {"type": "formula", "title": "Формула", "expression": "E = mc²"},
         "Цитата": {"type": "quote", "text": "Цитата", "attribution": "Автор"},
         "Этапы": {"type": "steps", "items": [{"title": "Подготовка"}, {"title": "Результаты"}]},
         "Хронология": {"type": "timeline", "items": [{"label": "2026", "title": "Событие"}]},

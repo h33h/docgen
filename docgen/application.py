@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from pathlib import Path
+import re
 
 from pydantic import ValidationError
 
@@ -13,7 +14,9 @@ from docgen.config.paths import (
 )
 from docgen.config.project import Workspace
 from docgen.io import staged_outputs
-from docgen.project.files import read_json, validation_error
+from docgen.project.files import inherit, read_json, validation_error
+
+_TARGET_NAME = re.compile(r"^[\w-]+$")
 
 
 def find_source(source: Path, only: str | None = None) -> Path:
@@ -22,34 +25,97 @@ def find_source(source: Path, only: str | None = None) -> Path:
         return source
     if (source / "project.json").is_file():
         return resolve_project_path(source, Path("project.json"))
-    names = [only] if only else ["document", "presentation"]
+    if only:
+        names = [only] if _TARGET_NAME.fullmatch(only) else []
+    else:
+        names = ["document", "presentation"]
     options = [source / f"{name}.json" for name in names if (source / f"{name}.json").is_file()]
     if len(options) != 1:
         raise ConfigLoadError("pass a config file or create project.json to select targets")
     return resolve_project_path(source, options[0])
 
 
-def load_targets(source: Path, only: str | None = None, *, charts_only=False) -> list[LoadedProject]:
-    source = find_source(source, only)
+def _peek_kind(path: Path) -> str:
+    raw = read_json(path)
+    if not isinstance(raw, dict):
+        raise ConfigLoadError(f"configuration root must be an object: {path}")
+    kind = raw.get("kind")
+    if kind is None and "template" in raw:
+        kind = inherit(path.parent, raw, "template", (path,)).get("kind")
+    if not isinstance(kind, str) or kind not in ("document", "presentation"):
+        raise ConfigLoadError(f"unsupported project kind: {kind!r}")
+    return kind
+
+
+def _validate_workspace_outputs(projects: list[LoadedProject]) -> None:
+    seen_outputs: dict[Path, str] = {}
+    outputs: list[Path] = []
+    for project in projects:
+        out = project.output_path()
+        if out in seen_outputs:
+            raise ConfigLoadError(
+                f"duplicate output path across targets {seen_outputs[out]!r} and {project.target_name!r}: {out}"
+            )
+        seen_outputs[out] = project.target_name
+        outputs.append(out)
+    output_set = set(outputs)
+    for project in projects:
+        if project.config.base_template in output_set:
+            raise ConfigLoadError("base_template cannot also be the output")
+
+
+def load_targets(
+    source: Path, only: str | None = None, *, charts_only=False, tool: str | None = None
+) -> list[LoadedProject]:
+    source = find_source(source, only or tool)
     raw = read_json(source)
     if isinstance(raw, dict) and raw.get("kind") == "project":
         try:
             workspace = Workspace.model_validate(raw)
         except ValidationError as error:
             raise validation_error(source, error) from error
+        entries = workspace.target_entries()
+        resolved = {name: resolve_project_path(source.parent, path) for name, path in entries.items()}
+        if len(set(resolved.values())) != len(resolved):
+            raise ConfigLoadError("duplicate target configuration path in project")
+        if workspace.targets is None:
+            effective = only or tool
+            if tool and only and only != tool:
+                raise ConfigLoadError(f"project has no {only} target for {tool}")
+            selected = [
+                (name, path) for name, path in resolved.items() if not effective or effective == name
+            ]
+        else:
+            if only is not None:
+                if only in resolved:
+                    if tool is not None and _peek_kind(resolved[only]) != tool:
+                        raise ConfigLoadError(f"target {only!r} must have kind {tool!r}")
+                    selected = [(only, resolved[only])]
+                elif only in ("document", "presentation"):
+                    if tool is not None and only != tool:
+                        raise ConfigLoadError(f"expected a {tool} target")
+                    selected = [(name, path) for name, path in resolved.items() if _peek_kind(path) == only]
+                else:
+                    raise ConfigLoadError(f"project has no {only} target")
+            elif tool is not None:
+                selected = [(name, path) for name, path in resolved.items() if _peek_kind(path) == tool]
+            else:
+                selected = list(resolved.items())
+        if not selected:
+            raise ConfigLoadError(f"project has no {only or tool} target")
         result = []
-        for kind in ("document", "presentation"):
-            name = getattr(workspace, kind)
-            if name is None or (only and only != kind):
-                continue
-            loaded = load_project(resolve_project_path(source.parent, name), charts_only=charts_only)
-            if loaded.config.kind != kind:
-                raise ConfigLoadError(f"{name} must have kind {kind!r}")
-            result.append(replace(loaded, exports=frozenset(workspace.exports)))
-        if not result:
-            raise ConfigLoadError(f"project has no {only} target")
+        for name, path in selected:
+            loaded = load_project(path, charts_only=charts_only)
+            if workspace.targets is None and loaded.config.kind != name:
+                raise ConfigLoadError(f"{entries[name]} must have kind {name!r}")
+            if tool is not None and loaded.config.kind != tool:
+                raise ConfigLoadError(f"target {name!r} must have kind {tool!r}")
+            result.append(replace(loaded, name=name, exports=frozenset(workspace.exports)))
+        _validate_workspace_outputs(result)
         return result
     project = load_project(source, charts_only=charts_only)
+    if tool and tool != project.config.kind:
+        raise ConfigLoadError(f"expected a {tool} project")
     if only and only != project.config.kind:
         raise ConfigLoadError(f"expected a {only} project")
     return [project]
@@ -60,7 +126,8 @@ def generate(project: LoadedProject, target: Path):
         try:
             from .document import DocumentGenerator
         except ModuleNotFoundError as error:
-            if error.name in {"docx", "docgen.document"}:
+            name = error.name or ""
+            if name in {"docx", "docgen.document"} or name.startswith(("docx.", "docgen.document.")):
                 raise ImportError(
                     "DOCX generation requires python-docx; install docgen[document], docgen[all], or docgen-doc"
                 ) from error
@@ -70,7 +137,8 @@ def generate(project: LoadedProject, target: Path):
     try:
         from .presentation import PresentationGenerator
     except ModuleNotFoundError as error:
-        if error.name in {"pptx", "docgen.presentation"}:
+        name = error.name or ""
+        if name in {"pptx", "docgen.presentation"} or name.startswith(("pptx.", "docgen.presentation.")):
             raise ImportError(
                 "PPTX generation requires python-pptx; install docgen[presentation], docgen[all], or docgen-slides"
             ) from error
@@ -88,27 +156,52 @@ def build(
     html=False,
     report=False,
     charts=False,
+    speech=False,
     engine=None,
+    tool: str | None = None,
 ) -> list[Path]:
-    projects = load_targets(source, only)
-    return build_loaded(projects, output, pdf=pdf, html=html, report=report, charts=charts, engine=engine)
+    projects = load_targets(source, only, tool=tool)
+    return build_loaded(
+        projects,
+        output,
+        pdf=pdf,
+        html=html,
+        report=report,
+        charts=charts,
+        speech=speech,
+        engine=engine,
+    )
 
 
-def build_loaded(projects, output=None, *, pdf=False, html=False, report=False, charts=False, engine=None):
+def build_loaded(
+    projects,
+    output=None,
+    *,
+    pdf=False,
+    html=False,
+    report=False,
+    charts=False,
+    speech=False,
+    engine=None,
+):
     if not projects:
         raise ValueError("no targets to build")
     exports = frozenset().union(*(p.exports for p in projects))
+    explicit_speech = bool(speech)
     pdf = pdf or "pdf" in exports
     html = html or "html" in exports
     report = report or "report" in exports
     charts = charts or "charts" in exports
+    speech = speech or "speech" in exports
+    if explicit_speech and not any(p.config.kind == "presentation" for p in projects):
+        raise ValueError("speech export requires a presentation target")
     if output and len(projects) > 1:
-        raise ValueError("select --only document or --only presentation when using -o")
+        raise ValueError("select --only <target> when using -o")
     targets = [p.output_path(output) for p in projects]
     if any(p.config.base_template in targets for p in projects):
         raise ValueError("base_template cannot also be the output")
-    if pdf or html or report or charts:
-        return _build_extras(projects, targets, pdf, html, report, charts, engine)
+    if pdf or html or report or charts or (speech and any(p.config.kind == "presentation" for p in projects)):
+        return _build_extras(projects, targets, pdf, html, report, charts, speech, engine)
     if len(projects) == 1:
         return [generate(projects[0], targets[0])]
     with staged_outputs(targets) as paths:
@@ -117,7 +210,7 @@ def build_loaded(projects, output=None, *, pdf=False, html=False, report=False, 
     return targets
 
 
-def _build_extras(projects, targets, pdf, html, report, charts, engine):
+def _build_extras(projects, targets, pdf, html, report, charts, speech, engine):
     from .checks import check
     from .checks.layout import layout_issues
     from .export import render_html, report_html
@@ -126,14 +219,32 @@ def _build_extras(projects, targets, pdf, html, report, charts, engine):
     outputs = list(targets)
     renderers = {p.source: resolve(p.config.output.suffix.lower(), engine) for p in projects} if pdf else {}
     derived = {}
+    speech_projects = {}
+    documents = {p.source: p for p in projects if p.config.kind == "document"}
+    if speech:
+        from .speech import speech_document_project
     for p, path in zip(projects, targets):
+        configured = path == resolve_project_output(p.root, p.config.output)
         for enabled, suffix in ((pdf, ".pdf"), (html, ".html")):
             if enabled:
                 extra = path.with_suffix(suffix)
-                if path == resolve_project_output(p.root, p.config.output):
+                if configured:
                     extra = resolve_project_output(p.root, extra)
                 derived[path, suffix] = extra
                 outputs.append(extra)
+        if speech and p.config.kind == "presentation":
+            speech_docx = path.with_name(f"{path.stem}-speech.docx")
+            if configured:
+                speech_docx = resolve_project_output(p.root, speech_docx)
+            derived[path, "speech_docx"] = speech_docx
+            outputs.append(speech_docx)
+            speech_projects[path] = speech_document_project(p, speech_docx, documents=documents)
+            if html:
+                speech_html = speech_docx.with_suffix(".html")
+                if configured:
+                    speech_html = resolve_project_output(p.root, speech_html)
+                derived[path, "speech_html"] = speech_html
+                outputs.append(speech_html)
     root = targets[0].parent
     configured_first = targets[0] == resolve_project_output(projects[0].root, projects[0].config.output)
     boundary = projects[0].root if configured_first else None
@@ -159,6 +270,13 @@ def _build_extras(projects, targets, pdf, html, report, charts, engine):
             generate(project, staged[output])
             if html:
                 staged[derived[output, ".html"]].write_text(render_html(project), encoding="utf-8")
+            if (output, "speech_docx") in derived:
+                speech_project = speech_projects[output]
+                generate(speech_project, staged[derived[output, "speech_docx"]])
+                if (output, "speech_html") in derived:
+                    staged[derived[output, "speech_html"]].write_text(
+                        render_html(speech_project), encoding="utf-8"
+                    )
             if report:
                 issues.extend(check(project))
             if pdf:

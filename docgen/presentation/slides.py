@@ -3,6 +3,7 @@
 from collections.abc import Iterable
 from pathlib import Path
 
+from lxml import etree
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE, PP_PLACEHOLDER
@@ -12,10 +13,11 @@ from pptx.parts.image import Image
 from pptx.util import Inches, Pt
 
 from docgen.config.common import Alignment
-from docgen.config.presentation_layout import Region, bullet_paragraphs
+from docgen.config.math import MathFormat, latex_xml
+from docgen.config.presentation_layout import Region, bullet_paragraphs, chrome_regions
 from docgen.config.presentation_style import PresentationStyleProfile, SlideBox
 from docgen.config.resources import TableResource
-from docgen.project.markdown import visible_text
+from docgen.project.markdown import inline_spans, visible_text
 
 from .charts import add_chart
 from .template import select_layout
@@ -33,8 +35,25 @@ _ANCHORS = {
 }
 
 
+_A14_NS = "http://schemas.microsoft.com/office/drawing/2010/main"
+_A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+_M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+_XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
+
+
 def _color(value: str) -> RGBColor:
     return RGBColor.from_string(value[1:])
+
+
+def _omath_element(expression: str, math_format: MathFormat) -> etree._Element:
+    if math_format == "latex":
+        return etree.fromstring(latex_xml(expression))
+    omath = etree.Element(f"{{{_M_NS}}}oMath", nsmap={"m": _M_NS})
+    run = etree.SubElement(omath, f"{{{_M_NS}}}r")
+    text = etree.SubElement(run, f"{{{_M_NS}}}t")
+    text.set(_XML_SPACE, "preserve")
+    text.text = expression
+    return omath
 
 
 class SlideFactory:
@@ -98,25 +117,125 @@ class SlideFactory:
                         return shape
         return slide.shapes.add_textbox(*self._box(box))
 
-    def _write_text(self, frame, content: str | tuple[str, ...], role: str):
+    def _write_text(
+        self,
+        frame,
+        content: str | tuple[str, ...],
+        role: str,
+        *,
+        markup: str | None = None,
+        bullet_prefix: str = "",
+    ):
         self._format_frame(frame)
-        if isinstance(content, str):
-            frame.text = content.replace("\r\n", "\n").replace("\r", "\n")
-        else:
-            # PowerPoint uses soft breaks inside a paragraph and newlines between paragraphs.
-            frame.text = "\n".join(
-                item.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\v") for item in content
-            )
-        for paragraph in frame.paragraphs:
-            self._format_paragraph(paragraph, role)
+        if not markup:
+            if isinstance(content, str):
+                frame.text = content.replace("\r\n", "\n").replace("\r", "\n")
+            else:
+                # PowerPoint uses soft breaks inside a paragraph and newlines between paragraphs.
+                frame.text = "\n".join(
+                    f"{bullet_prefix}{item}".replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\v")
+                    for item in content
+                )
+            for paragraph in frame.paragraphs:
+                self._format_paragraph(paragraph, role)
+            return
 
-    def _textbox(self, slide, text: str, box: SlideBox, role: str):
+        style = getattr(self.profile.styles, role)
+        base_font = style.font_name or self.profile.font_name
+        base_color = _color(self.profile.color(role))
+        link_color = _color(self.profile.accent_color)
+        frame.clear()
+        if isinstance(content, str):
+            raw_paragraphs = content.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+            preserve_soft_breaks = False
+        else:
+            raw_paragraphs = [
+                item.replace("\r\n", "\n").replace("\r", "\n") for item in content
+            ]
+            preserve_soft_breaks = True
+
+        for p_index, raw in enumerate(raw_paragraphs):
+            paragraph = frame.paragraphs[0] if p_index == 0 else frame.add_paragraph()
+            self._format_paragraph(paragraph, role)
+            if bullet_prefix:
+                prefix_run = paragraph.add_run()
+                prefix_run.text = bullet_prefix
+                prefix_run.font.name = base_font
+                prefix_run.font.size = Pt(style.font_size_pt)
+                prefix_run.font.bold = style.bold
+                prefix_run.font.italic = style.italic
+                prefix_run.font.color.rgb = base_color
+            lines = raw.split("\n") if preserve_soft_breaks else [raw]
+            for line_index, line in enumerate(lines):
+                if line_index > 0:
+                    paragraph._p.append(etree.Element(f"{{{_A_NS}}}br"))
+                for span in inline_spans(line, markup):
+                    sub_lines = span.text.split("\n")
+                    for sub_index, part in enumerate(sub_lines):
+                        if sub_index > 0:
+                            paragraph._p.append(etree.Element(f"{{{_A_NS}}}br"))
+                        if not part:
+                            continue
+                        run = paragraph.add_run()
+                        run.text = part
+                        run.font.name = "Courier New" if span.code else base_font
+                        run.font.size = Pt(style.font_size_pt)
+                        run.font.bold = True if span.strong else style.bold
+                        run.font.italic = True if span.emphasis else style.italic
+                        run.font.color.rgb = link_color if span.href else base_color
+                        if span.href:
+                            run.hyperlink.address = span.href
+
+    def _textbox(self, slide, text: str, box: SlideBox, role: str, *, markup: str | None = None):
         shape = self._frame(slide, box, role)
-        self._write_text(shape.text_frame, text, role)
+        self._write_text(shape.text_frame, text, role, markup=markup)
         return shape
 
     def _title(self, slide, title: str):
         return self._textbox(slide, title, self.profile.layout.title, "title")
+
+    def formula(self, slide, region: Region):
+        if region.placeholder is not None:
+            shape = slide.placeholders[region.placeholder]
+            geometry = self._box(region.box)
+            if (shape.left, shape.top, shape.width, shape.height) != geometry:
+                shape.left, shape.top, shape.width, shape.height = geometry
+        else:
+            shape = slide.shapes.add_textbox(*self._box(region.box))
+        frame = shape.text_frame
+        self._format_frame(frame)
+        frame.vertical_anchor = _ANCHORS[region.anchor]
+        paragraph = frame.paragraphs[0]
+        self._format_paragraph(paragraph, "formula")
+        wrapper = etree.Element(f"{{{_A14_NS}}}m", nsmap={"a14": _A14_NS})
+        math_para = etree.SubElement(wrapper, f"{{{_M_NS}}}oMathPara", nsmap={"m": _M_NS})
+        omath = _omath_element(region.value, region.math or "unicode")
+        style = self.profile.styles.formula
+        font_name = style.font_name or self.profile.font_name
+        color_hex = self.profile.color("formula")[1:]
+        size_hundredths = str(round(style.font_size_pt * 100))
+        for m_run in omath.iter(f"{{{_M_NS}}}r"):
+            rpr = etree.Element(f"{{{_A_NS}}}rPr", lang="en-US", sz=size_hundredths)
+            if style.bold:
+                rpr.set("b", "1")
+            if style.italic:
+                rpr.set("i", "1")
+            fill = etree.SubElement(rpr, f"{{{_A_NS}}}solidFill")
+            etree.SubElement(fill, f"{{{_A_NS}}}srgbClr", val=color_hex)
+            etree.SubElement(rpr, f"{{{_A_NS}}}latin", typeface=font_name)
+            m_run.insert(0, rpr)
+        math_para.append(omath)
+        paragraph._p.append(wrapper)
+        return shape
+
+    def apply_chrome(self, slide, index: int, total: int) -> None:
+        for region in chrome_regions(self.profile, index, total):
+            if region.role == "logo" and region.image_path is not None:
+                self.picture(slide, region.image_path, region.box)
+            else:
+                shape = slide.shapes.add_textbox(*self._box(region.box))
+                self._write_text(shape.text_frame, region.content, region.role)
+                shape.text_frame.vertical_anchor = _ANCHORS[region.anchor]
 
     def label(self, slide, region: Region):
         if region.role == "rule":
@@ -129,6 +248,9 @@ class SlideFactory:
             for effect in shape.element.xpath("p:style/a:effectRef"):
                 effect.set("idx", "0")
             return
+        if region.role == "formula":
+            self.formula(slide, region)
+            return
         if region.placeholder is not None:
             shape = slide.placeholders[region.placeholder]
             geometry = self._box(region.box)
@@ -136,12 +258,24 @@ class SlideFactory:
                 shape.left, shape.top, shape.width, shape.height = geometry
         else:
             shape = slide.shapes.add_textbox(*self._box(region.box))
-        self._write_text(shape.text_frame, region.content, region.role)
+        self._write_text(
+            shape.text_frame,
+            region.content,
+            region.role,
+            markup=region.markup,
+            bullet_prefix=region.bullet_prefix,
+        )
         shape.text_frame.vertical_anchor = _ANCHORS[region.anchor]
 
-    def _items(self, slide, items: Iterable[str], box: SlideBox, *, slot=False):
+    def _items(self, slide, items: Iterable[str], box: SlideBox, *, slot=False, markup: str | None = None):
         shape = slide.shapes.add_textbox(*self._box(box)) if slot else self._frame(slide, box, "body")
-        self._write_text(shape.text_frame, bullet_paragraphs(self.profile, items), "bullets")
+        self._write_text(
+            shape.text_frame,
+            tuple(items),
+            "bullets",
+            markup=markup,
+            bullet_prefix=f"{self.profile.bullet} ",
+        )
         return shape
 
     def add_title_slide(self, title, subtitle=None, author=None, lines=()):
@@ -155,25 +289,35 @@ class SlideFactory:
     def add_contents_slide(self, title, items):
         return self.add_bullets_slide(title, items)
 
-    def add_text_slide(self, title, text, subtitle=None):
+    def add_text_slide(self, title, text, subtitle=None, *, markup: str | None = None):
         slide = self._blank()
         self._title(slide, title)
         layout = self.profile.layout
         if subtitle:
             self._textbox(slide, subtitle, layout.subtitle, "subtitle")
-        self._textbox(slide, text, layout.content_with_subtitle if subtitle else layout.content, "body")
+        self._textbox(
+            slide,
+            text,
+            layout.content_with_subtitle if subtitle else layout.content,
+            "body",
+            markup=markup,
+        )
         return slide
 
-    def add_bullets_slide(self, title, items, subtitle=None):
+    def add_bullets_slide(self, title, items, subtitle=None, *, markup: str | None = None):
         slide = self._blank()
         self._title(slide, title)
         layout = self.profile.layout
         if subtitle:
             self._textbox(slide, subtitle, layout.subtitle, "subtitle")
-        self._items(slide, items, layout.content_with_subtitle if subtitle else layout.content)
+        self._items(
+            slide, items, layout.content_with_subtitle if subtitle else layout.content, markup=markup
+        )
         return slide
 
-    def add_two_column_slide(self, title, left, right, left_title=None, right_title=None):
+    def add_two_column_slide(
+        self, title, left, right, left_title=None, right_title=None, *, markup: str | None = None
+    ):
         slide = self._blank()
         self._title(slide, title)
         layout = self.profile.layout
@@ -185,7 +329,7 @@ class SlideFactory:
                     x=box.x, y=layout.content.y, width=box.width, height=layout.column_title_height
                 )
                 self._textbox(slide, heading, title_box, "column_title")
-            self._items(slide, items, box, slot=True)
+            self._items(slide, items, box, slot=True, markup=markup)
         return slide
 
     def add_table_slide(self, title, table_resource: TableResource):

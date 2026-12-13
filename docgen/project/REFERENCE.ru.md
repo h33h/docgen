@@ -54,6 +54,36 @@ flowchart TB
 | `resources/metrics.json`, `resources/objects.json` | Формулы показателей, определения таблиц и графиков |
 | `document.json`, `presentation.json` | Корневые конфиги форматов, объединяющие стили, правила, ресурсы и пути вывода |
 
+### Мультицелевые проекты (`targets`)
+
+Чтобы собрать полный комплект материалов к защите (диплом, презентация, раздаточный материал и автореферат) в одном проекте, перечислите именованные цели в поле `targets` файла `project.json` вместо `document`/`presentation`:
+
+```json
+{
+  "kind": "project",
+  "targets": {
+    "thesis": "thesis.json",
+    "slides": "slides.json",
+    "handout": "handout.json",
+    "abstract": "abstract.json"
+  },
+  "exports": ["html", "speech", "report"]
+}
+```
+
+- Дополнительные документы (`handout.json`, `abstract.json`) и презентации (`slides.json`) могут указывать `"source_document": "thesis.json"` и наследовать `variables`, `datasets`, `metrics`, `units`, `resources` и `references` из единого источника.
+- Флаг `--only` принимает имя цели (`--only handout`, `--only slides`) или тип формата (`--only document`, `--only presentation`).
+- `docgen watch` отслеживает зависимости по целям и пересобирает только затронутые артефакты.
+- Коллизии путей вывода и циклы `source_document` проверяются до рендеринга.
+
+### Экспорт речи доклада (`--speech`)
+
+Передайте флаг `--speech` в `docgen build` / `docgen watch` / `docgen preview` (или добавьте `"speech"` в `Workspace.exports`), чтобы из каждой презентации генерировался редактируемый `<slides>-speech.docx` (и `<slides>-speech.html` вместе с `--html`):
+
+- В шапке выводятся итоговое число слайдов и суммарная длительность выступления.
+- Перед заметками каждого слайда выводится заголовок с номером, интервалом тайминга из `duration_seconds` (например `Слайд 3 · 01:15–02:00`) и названием слайда, далее — текст заметок `notes`.
+- Оформление берётся из `DocumentStyleProfile` связанного `source_document` (или нейтрального профиля по умолчанию), а `python-docx` импортируется лениво.
+
 ### Попробуйте внести правку
 
 1. Измените любое значение в столбце `after` файла `resources/results.csv` и пересоберите проект — таблица в отчёте и диаграмма на четвёртом слайде обновятся синхронно.
@@ -116,8 +146,58 @@ flowchart TB
 | Перенести только дизайн | Скопируйте файлы `styles/*.json` или подключите их через `extends` |
 | Скопировать проект целиком | `docgen init ./new-report --from ./report` |
 | Посмотреть доступные стартовые шаблоны | `docgen templates list` |
+| Проинспектировать стили/маркеры DOCX или макеты/заполнители PPTX | `docgen inspect-template ./template.docx` · `docgen inspect-template ./template.pptx --json` |
 | Унаследовать структуру и настройки проекта | Задайте `"template": "base.json"` в `document.json` или `presentation.json` |
 | Использовать готовый фирменный файл Office | Укажите `base_template` для [Word](../document/REFERENCE.ru.md#шаблон-word) или [PowerPoint](../presentation/REFERENCE.ru.md#шаблон-powerpoint) |
+
+### Внешний пакет шаблонов и правил вуза (`docgen.templates` + `extends`)
+
+Ядро `docgen` намеренно содержит только нейтральные стартовые шаблоны (`document`, `presentation`, `research`). Требования конкретного вуза, ГОСТ-стили, фирменные `.docx`/`.pptx` (`base_template`) и комплекты защиты выносятся в отдельный Python-пакет с точкой входа `docgen.templates`:
+
+1. **Соберите автономный каталог шаблона** внутри пакета (без символических ссылок), используя `"extends"` в `styles/*.json` и `rules/*.json` для наложения кафедральных правил поверх общих вузовских:
+
+   ```text
+   my_university_kit/
+   ├── __init__.py
+   └── starter/
+       ├── project.json          # комплект: thesis + slides + handout + abstract
+       ├── thesis.json           # style_profile: "styles/thesis.json", rules: ["rules/department.json"]
+       ├── slides.json           # source_document: "thesis.json"
+       ├── handout.json          # source_document: "thesis.json"
+       ├── styles/
+       │   ├── university-base.json   # общие шрифты, поля, нумерация
+       │   └── thesis.json            # {"kind": "document_style", "extends": "styles/university-base.json", ...}
+       └── rules/
+           ├── university-rules.json  # общие лимиты, заголовки, пунктуация
+           └── department.json        # {"extends": "rules/university-rules.json", ...}
+   ```
+
+2. **Зарегистрируйте шаблон в `pyproject.toml`** и верните путь (опционально с описанием):
+
+   ```toml
+   [project.entry-points."docgen.templates"]
+   university-diploma = "my_university_kit:starter"
+   ```
+
+   ```python
+   from pathlib import Path
+
+   def starter():
+       return {
+           "path": Path(__file__).parent / "starter",
+           "description": "Комплект диплома вуза (пояснительная записка, слайды, раздатка, речь)",
+       }
+   ```
+
+3. **Установите пакет и явно разрешите его** через `DOCGEN_PLUGINS`:
+
+   ```bash
+   python -m pip install ./my-university-kit
+   DOCGEN_PLUGINS=my-university-kit docgen templates list
+   DOCGEN_PLUGINS=my-university-kit docgen init ./my-thesis --template university-diploma
+   ```
+
+Подробнее о границах доверия плагинов и сочетании шаблонов с внешними проверками `docgen.checks` — в разделе [Расширения](../interfaces/AUTOMATION.ru.md#расширения).
 
 > [!IMPORTANT]
 > `docgen init --from` копирует каталог целиком, включая прошлые сборки из `output/`. Удалите лишние артефакты заранее, если не хотите переносить их. Папка назначения должна находиться за пределами шаблона; символические ссылки и специальные файлы не допускаются.
@@ -131,14 +211,14 @@ flowchart TB
 | Проверить JSON, входные файлы, пути и ссылки | `docgen validate ./report` |
 | Проверить правила проекта, типографику и переполнение слайдов | `docgen check ./report` |
 | Посмотреть итоговую конфигурацию, метрики, единицы и `style_sources` | `docgen inspect ./report --json` |
-| Собрать только один формат из общего проекта | `docgen build ./report --only presentation` |
+| Собрать только одну цель или формат из общего проекта | `docgen build ./report --only slides` · `docgen build ./report --only document` |
 | Сохранить один файл за пределами папки проекта | `docgen build ./report --only document -o ./result.docx` |
-| Добавить HTML-просмотр, отчёт проверки и PNG-диаграммы | `docgen build ./report --html --report --charts` |
+| Добавить HTML-просмотр, речь доклада, отчёт проверки и PNG-диаграммы | `docgen build ./report --html --speech --report --charts` |
 | Посмотреть допустимые поля для схемы или компонента | `docgen schema document` · `docgen describe slide composition` |
 
 ### Дополнительные экспорты по умолчанию
 
-Добавьте `"exports"` в `project.json`, чтобы нужные файлы создавались при каждой сборке:
+Добавьте `"exports"` (`html`, `pdf`, `report`, `charts`, `speech`) в `project.json`, чтобы нужные файлы создавались при каждой сборке:
 
 ```json
 {
@@ -162,7 +242,7 @@ flowchart TB
 
 ## PDF
 
-Для экспорта `.pdf` и проверки разметки (`docgen check --layout`) нужен **LibreOffice** или **Microsoft Office на macOS**. Сначала выполните `docgen doctor` — диагностика покажет выбранный движок для каждого формата, не открывая приложения и не запрашивая разрешений:
+Для экспорта `.pdf` и проверки разметки (`docgen check --layout`) нужен **LibreOffice** или **Microsoft Office на macOS или Windows**. Сначала выполните `docgen doctor` — диагностика покажет выбранный движок для каждого формата, не открывая приложения и не запрашивая разрешений:
 
 ```bash
 docgen doctor
@@ -177,7 +257,7 @@ docgen check ./report --layout
 | 1 (высший) | `--engine auto \| libreoffice \| microsoft` | Явный флаг CLI для текущего запуска |
 | 2 | Переменная окружения `DOCGEN_PDF_ENGINE` | Выбор движка по умолчанию |
 | 3 | Переменная окружения `DOCGEN_SOFFICE` | Явный путь к исполняемому файлу LibreOffice (выбирает `libreoffice`, если движок не задан) |
-| 4 (по умолчанию) | Режим `auto` | На macOS независимо выбирает Word и PowerPoint; при отсутствии приложения или запрете автоматизации переходит на LibreOffice |
+| 4 (по умолчанию) | Режим `auto` | На macOS и Windows независимо выбирает Word и PowerPoint; при отсутствии приложения или запрете автоматизации macOS переходит на LibreOffice |
 
 ### Настройка движков
 
@@ -186,6 +266,9 @@ docgen check ./report --layout
   1. Войдите в Microsoft Word / PowerPoint на macOS.
   2. В «Системных настройках» → **Конфиденциальность и безопасность → Автоматизация** разрешите терминалу или редактору управлять Word и PowerPoint.
   3. При запросе **Grant File Access** подтвердите доступ к предложенной папке `~/Library/Caches/docgen/word-pdf` или `powerpoint-pdf`. Не удаляйте эти папки, чтобы разрешения сохранились для следующих сборок.
+- **Microsoft Office на Windows (`--engine microsoft`):**
+  1. Установите локальный Microsoft Word и/или PowerPoint. `docgen doctor` определяет `WINWORD.EXE` и `POWERPNT.EXE` через реестр Windows (`App Paths`) и стандартные пути без запуска приложений.
+  2. Конвертация выполняется через PowerShell и COM-автоматизацию (`Word.Application` / `PowerPoint.Application`) на приватных временных копиях с обновлением оглавления/полей Word, гарантированным закрытием в `try/finally`, таймаутом и атомарной заменой выходного PDF.
 
 > [!NOTE]
 > Используйте **один и тот же движок PDF и одинаковый набор шрифтов** при экспорте и при проверке `--layout`, чтобы разбиение на страницы совпадало. При сбое конвертации предыдущие файлы сохраняются нетронутыми.

@@ -32,9 +32,12 @@ docgen gui ./report
 docgen validate ./report
 docgen check ./report --json
 docgen inspect ./report
-docgen build ./report --html --report --charts
+docgen inspect-template ./template.pptx --json
+docgen build ./report --html --speech --report --charts
+docgen build ./report --only handout
 docgen build ./report --pdf --report --engine auto
 docgen check ./report --layout --engine libreoffice
+docgen check ./report --layout --fix-tables
 docgen schema document -o ./schemas/document.schema.json
 docgen import references ./refs.bib -o ./references.json
 docgen watch ./report --html
@@ -53,7 +56,7 @@ python -m docgen --help
 
 Полную установку даёт `.[all]`, отдельные движки доступны через `.[document]` и `.[presentation]`. Следите за ленивыми импортами. В отдельном окружении сборка одного формата должна проходить без второго движка, включая связанный PPTX по JSON документа.
 
-Для PDF и `check --layout` используйте `docgen.pdf`. Приоритет выбора задают `--engine`, затем `DOCGEN_PDF_ENGINE`, затем явный путь `DOCGEN_SOFFICE` для LibreOffice. По умолчанию `auto` независимо выбирает Word и PowerPoint на macOS, с переходом на LibreOffice при отсутствии приложения или известной проблеме доступа до конвертации. При ошибке конвертации сохраняйте предыдущие файлы и сообщайте об ошибке. Один экземпляр `PdfRenderer` должен обслуживать полную и текстовую версии одной цели. Диагностика `doctor` не запускает приложения и не запрашивает разрешений.
+Для PDF и `check --layout` используйте `docgen.pdf`. Приоритет выбора задают `--engine`, затем `DOCGEN_PDF_ENGINE`, затем явный путь `DOCGEN_SOFFICE` для LibreOffice. По умолчанию `auto` независимо выбирает Word и PowerPoint на macOS и Windows (COM через PowerShell с `try/finally` и таймаутом), с переходом на LibreOffice при отсутствии приложения или известной проблеме доступа macOS до конвертации. При ошибке конвертации сохраняйте предыдущие файлы и сообщайте об ошибке. Один экземпляр `PdfRenderer` должен обслуживать полную и текстовую версии одной цели. Диагностика `doctor` не запускает приложения и не запрашивает разрешений (на Windows проверяет реестр и стандартные пути Office).
 
 Для раздельной поставки запустите `python tools/build_packages.py --out dist/components` с установленными `uv` и `.[dev]`. Пакеты `docgen-core`, `docgen-charts`, `docgen-doc`, `docgen-slides` одной версии владеют разными файлами пространства `docgen`. Проверяйте их в чистых окружениях, отдельно от монолитного пакета. Экспорт графиков из составного проекта должен работать без библиотек Office. Общий код обработки ссылок находится в `project/citations.py`.
 
@@ -120,9 +123,10 @@ docgen/
 ├── application.py         # выбор целей, загрузка, сборка
 ├── project/               # шаблоны, внешние файлы, переменные, Markdown
 ├── interfaces/            # общие команды интерфейсов, Textual, Tk, MCP
-├── checks/                # диагностика, типографика, PDF-разметка
+├── checks/                # диагностика, типографика, PDF-разметка, авторазбиение таблиц
 ├── export.py              # HTML, отчёт
-├── pdf/                   # выбор движка, LibreOffice, Word и PowerPoint на macOS
+├── speech.py              # генерация речи доклада DOCX/HTML из PresentationConfig
+├── pdf/                   # выбор движка, LibreOffice, Word/PowerPoint (macOS/Windows), растеризация PNG
 ├── watch.py               # отслеживание входных файлов по целям
 ├── plugins.py             # разрешённые entry points, внешние проверки и шаблоны
 ├── sdk.py                 # публичный контракт Component API 1
@@ -163,12 +167,12 @@ tests/                     # unit, integration, CLI и smoke tests
 
 - `document` выбирает `DocumentConfig` и выход `.docx`;
 - `presentation` выбирает `PresentationConfig` и выход `.pptx`.
-- `project` выбирает `Workspace` с одной или двумя целями и опциональными `exports`.
+- `project` выбирает `Workspace` с одной или двумя целями (`document`/`presentation`) либо именованным словарём `targets: dict[Key, Path]` и опциональными `exports` (`html`, `pdf`, `report`, `charts`, `speech`).
 - `charts` выбирает `ChartsConfig` для `docgen charts export`.
 
-`template` задаёт наследование конфигурации, `extends` задаёт наследование профиля оформления или правил, `base_template` указывает исходный файл Office. Пути считаются от каталога JSON соответствующей цели. Объекты объединяются рекурсивно, массивы заменяются целиком. Требования к структуре, объёму и оформлению находятся в `rules`. Предметные данные храните в шаблонах. `source_document` связывает слайды с исходным документом по ID и ролям.
+`template` задаёт наследование конфигурации, `extends` задаёт наследование профиля оформления или правил, `base_template` указывает исходный файл Office. Пути считаются от каталога JSON соответствующей цели. Объекты объединяются рекурсивно, массивы заменяются целиком. Требования к структуре, объёму и оформлению находятся в `rules`. Предметные данные храните в шаблонах (или внешних пакетах `docgen.templates`). `source_document` связывает презентации и вторичные документы (раздатка, автореферат) с исходным документом, наследуя `variables`, `datasets`, `metrics`, `units`, `resources` и `references` с защитой от циклов. `--only` принимает имя цели или формат (`document`/`presentation`); `watch` пересобирает только затронутые цели.
 
-`inspect --json` показывает `style_sources` и `metric_units`. Сохраняйте происхождение унаследованных свойств, проверяйте совместимость объявленных `units` до рендеринга. Правила `section_rules`, `headings` (включая `min_subsections` и `forbid_consecutive`), `list_punctuation`, `mentions_before`, `require_figure_captions`, `check_abbreviations`/`ignore_abbreviations` и `forbid_unused` применяются в `check`. Для `pages` и `text_pages` нужна проверка PDF. Объём `text_pages` оценивается отдельной временной сборкой без рисунков, таблиц и исключённых ролей. `--typography --fix` расставляет `\u00a0` для инициалов, сокращений (`рис.`, `табл.`, `с.`, `г.`, `гг.`, `т. е.`, `т. д.`, `и др.`), `№`, `§` и безопасно обрабатывает подключённые `.md` файлы без изменения fenced-блоков, math-блоков, таблиц и URL.
+`inspect --json` показывает `style_sources` и `metric_units` по имени каждой цели. Сохраняйте происхождение унаследованных свойств, проверяйте совместимость объявленных `units` до рендеринга. Правила `section_rules`, `headings` (включая `min_subsections` и `forbid_consecutive`), `list_punctuation`, `mentions_before`, `require_figure_captions`, `check_abbreviations`/`ignore_abbreviations`, `forbid_unused` и `require_slide_notes` (предупреждение для слайдов без `notes`) применяются в `check`. Для `pages` и `text_pages` нужна проверка PDF. Объём `text_pages` оценивается отдельной временной сборкой без рисунков, таблиц и исключённых ролей. `--layout --fix-tables` после PDF-прогона находит таблицы с `table_continuation`, итеративно вычисляет минимальный набор `break_before_rows` без рассечения `merges` и атомарно обновляет JSON через `save_candidate`. `--typography --fix` расставляет `\u00a0` для инициалов, сокращений (`рис.`, `табл.`, `с.`, `г.`, `гг.`, `т. е.`, `т. д.`, `и др.`), `№`, `§` и безопасно обрабатывает подключённые `.md` файлы без изменения fenced-блоков, math-блоков, таблиц и URL. `--speech` (и `"speech"` в `exports`) собирает редактируемую речь доклада `.docx` (и HTML при `--html`) с таймингом из `duration_seconds`, заметками `notes` и `DocumentStyleProfile` через ленивый импорт `python-docx`.
 
 Оформление обоих форматов задаёт `style_profile`: inline объект либо путь к JSON от project root. Маркер профиля обязателен: `kind="document_style"` или `kind="presentation_style"`. Нейтральные значения берите из `config/defaults/document.json` и `config/defaults/presentation.json`. Эти же файлы `docgen init` копирует в `styles/`. В проекте `research` палитра и разрешение диаграмм вынесены в `styles/charts.json` через `chart_style`. Свойство `foreground_color` задаёт цвет текста, осей и соединительных линий Matplotlib. Режим `monochrome` имеет приоритет.
 
@@ -201,9 +205,9 @@ PPTX использует типизированные текстовые рол
 - `prefix` библиографии допускает только поле `{number}`; литеральные скобки экранируются как `{{` и `}}`;
 - уровни списков 0–8 имеют явные OOXML-определения; каждый блок нумерованного списка получает независимый счётчик.
 
-Для PPTX slide models являются discriminated union. Не возвращайтесь к одной модели со множеством необязательных полей: тип слайда должен требовать ровно свои данные.
+Для PPTX slide models являются discriminated union (включая `section_divider`, `formula`, `from_document` для `contents`/`sources`, `markup: "markdown"` на текстовых/списочных слайдах и компонентах, а также компонент `formula` с нативным OMML). `PresentationStyleProfile` поддерживает `slide_number`, `footer` и `logo` (с проверкой границ project root и preflight изображения) и нейтральные defaults в `config/defaults/presentation.json`. `docgen inspect-template <path.docx|pptx> [--json]` инспектирует макеты/заполнители PPTX и стили/маркеры `{{content}}` DOCX. Не возвращайтесь к одной модели со множеством необязательных полей: тип слайда должен требовать ровно свои данные.
 
-Области `composition`, `metrics`, `steps`, `timeline`, `quote`, `gallery`, `charts` и привязки `template_bindings` задаёт `slide_regions` для рендера, проверок и HTML. В PPTX каждый пункт списка остаётся одним абзацем, включая переносы строк внутри пункта. Переполнение оценивается с учётом шрифтов. Общие операции редактора структуры F4 и MCP должны проверять предлагаемое содержимое через загрузчик до атомарной записи и обнаруживать устаревшие правки.
+Области `composition`, `metrics`, `steps`, `timeline`, `quote`, `gallery`, `charts`, `section_divider`, `formula` и привязки `template_bindings` задаёт `slide_regions` для рендера, проверок и HTML. В PPTX каждый пункт списка остаётся одним абзацем, включая переносы строк внутри пункта. Переполнение оценивается с учётом шрифтов и Markdown-спанов. Общие операции редактора структуры F4 и MCP 2.0 (`describe_component`, `read_config_field`/`edit_config_field`, транзакционный `batch_edit`, `check_document`, `render_preview_pages`) должны проверять предлагаемое содержимое через загрузчик до атомарной записи (`staged_outputs`) и обнаруживать устаревшие правки.
 
 Все модели наследуются от `StrictModel` с `extra="forbid"`. Корневые конфиги (`ProjectBase`, `Workspace`, `ChartsConfig`, `DocumentStyleProfile`, `PresentationStyleProfile`, `RuleSet`) наследуются от `RootConfigModel` и принимают необязательный `"$schema"`, сохраняя `extra="forbid"` для всех остальных ключей. Опечатка в JSON должна приводить к понятной ошибке, а не игнорироваться.
 
